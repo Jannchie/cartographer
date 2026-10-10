@@ -163,7 +163,8 @@ export function buildTerrain(p: WorldParams, rng: RNG, kmPerCell: number, sketch
       for (let k = 0; k < K; k++) {
         const dd = d2[k] - d2[i1]
         if (dd > softCut) continue
-        const w = dmath.exp(-dd / 0.012)
+        // 最近的板块 dd = 0，权重恰为 exp(-0) = 1
+        const w = k === i1 ? 1 : dmath.exp(-dd / 0.012)
         bs += w * plates[k].bias
         ws += w
       }

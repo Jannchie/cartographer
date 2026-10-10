@@ -69,8 +69,65 @@ export function quantile(arr: ArrayLike<number>, q: number, filter?: (v: number)
     tmp = Float32Array.from(arr as ArrayLike<number>)
   }
   if (tmp.length === 0) return 0
-  tmp.sort()
-  return tmp[clamp(Math.floor(q * (tmp.length - 1)), 0, tmp.length - 1)]
+  return kth(tmp, clamp(Math.floor(q * (tmp.length - 1)), 0, tmp.length - 1))
+}
+
+/**
+ * 第 k 小的数（会打乱 a）：与 a.sort() 后取 a[k] 结果相同——NaN 排在最后，-0 排在 +0 之前——
+ * 但只做快速选择，不整段排序
+ */
+function kth(a: Float32Array, k: number): number {
+  // NaN 挪到末尾
+  let n = a.length
+  for (let i = 0; i < n; ) {
+    if (a[i] !== a[i]) {
+      n--
+      const t = a[i]
+      a[i] = a[n]
+      a[n] = t
+    } else i++
+  }
+  if (k >= n) return NaN
+  let lo = 0
+  let hi = n - 1
+  let v = NaN
+  while (v !== v) {
+    if (hi <= lo) {
+      v = a[lo]
+      break
+    }
+    // 三数取中作枢轴，Hoare 划分
+    const mid = (lo + hi) >>> 1
+    if (a[mid] < a[lo]) swap(a, mid, lo)
+    if (a[hi] < a[lo]) swap(a, hi, lo)
+    if (a[hi] < a[mid]) swap(a, hi, mid)
+    const pivot = a[mid]
+    let i = lo
+    let j = hi
+    while (i <= j) {
+      while (a[i] < pivot) i++
+      while (a[j] > pivot) j--
+      if (i <= j) {
+        swap(a, i, j)
+        i++
+        j--
+      }
+    }
+    if (k <= j) hi = j
+    else if (k >= i) lo = i
+    else v = a[k]
+  }
+  if (v !== 0) return v
+  // 0 与 -0 比较相等：按排序的次序（负数、-0、+0）定符号
+  let before = 0
+  for (let i = 0; i < n; i++) if (a[i] < 0 || (a[i] === 0 && 1 / a[i] < 0)) before++
+  return k < before ? -0 : 0
+}
+
+function swap(a: Float32Array, i: number, j: number) {
+  const t = a[i]
+  a[i] = a[j]
+  a[j] = t
 }
 
 /** Felzenszwalb 精确欧氏距离变换：返回每格到最近 feature 格（mask=1）的距离 */
