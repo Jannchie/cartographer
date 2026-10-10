@@ -23,6 +23,7 @@ import { gzipSync } from 'node:zlib'
 import { fromFile } from 'geotiff'
 import * as OpenCC from 'opencc-js'
 import { fillRings, lonLatGrid, simplifyLine } from '../src/gen/earth/raster'
+import { writeChars } from './lib/charset'
 import { RIVER_NAMES } from './earth-river-names'
 import { type Feature, geojson as readGeojson, linesOf, ringsOf, timedLog } from './natural-earth'
 
@@ -343,3 +344,5 @@ const feats = buildFeatures(elev)
 const fbin = gzipSync(Buffer.from(JSON.stringify(feats)), { level: 9 })
 writeFileSync(`${OUT}/features.bin`, fbin)
 log(`矢量：河流 ${feats.rivers.length} 段，地物 ${feats.places.length} 个，${(fbin.length / 1024).toFixed(0)} KB`)
+// 地名用字（字体模板层的字表，见 scripts/subset-fonts.ts）
+log(`字表：${writeChars(OUT, [JSON.stringify(feats)])} 字（地名改了要重跑 pnpm fonts）`)

@@ -22,6 +22,7 @@ import * as OpenCC from 'opencc-js'
 import { pinyin } from 'pinyin-pro'
 import { fillRings } from '../src/gen/earth/raster'
 import { regionPlane } from '../src/gen/earth/region'
+import { writeChars } from './lib/charset'
 import { geojson as readGeojson, timedLog } from './natural-earth'
 import { buildRegionGrid } from './region-grid'
 
@@ -330,3 +331,5 @@ mkdirSync(OUT, { recursive: true })
 const abin = gzipSync(Buffer.from(JSON.stringify(admin)), { level: 9 })
 writeFileSync(`${OUT}/admin.bin`, abin)
 log(`admin.bin ${(abin.length / 1048576).toFixed(1)} MB`)
+// 地名用字（字体模板层的字表，见 scripts/subset-fonts.ts）
+log(`字表：${writeChars(OUT, [JSON.stringify(admin)])} 字（地名改了要重跑 pnpm fonts）`)
