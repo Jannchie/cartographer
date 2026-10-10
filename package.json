@@ -38,7 +38,8 @@
     "video": "tsx video/record.ts",
     "check:dmath": "tsx scripts/check-dmath.ts",
     "check:arch": "tsx scripts/check-arch.ts",
-    "release:notes": "tsx scripts/release-notes.ts"
+    "release:notes": "tsx scripts/release-notes.ts",
+    "stress": "tsx scripts/stress.ts"
   },
   "dependencies": {
     "@jannchie/icons": "^0.5.0",
