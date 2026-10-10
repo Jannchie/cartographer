@@ -2588,7 +2588,7 @@ function historyWards(ctx: Ctx, S: WardStage, walk: number[], arterials: P[][]):
   }
   // 按人口补足：各户的口数不一（大宅人多、陋屋人少，见 people.ts）
   const demand = (t: number) => t
-  let life = schedule(forms, { from: 30, until: P, demand })
+  let life = schedule(forms, { from: Math.min(30, P), until: P, demand })
   if (!h.lazy) {
     // 成长史：出现过的占位盖成真的，再整个调度一遍（里面的田、树会被后来进来的农户压掉，要和别的形态一起按时间排）
     for (const [f, sp] of later) {
@@ -2599,7 +2599,7 @@ function historyWards(ctx: Ctx, S: WardStage, walk: number[], arterials: P[][]):
       f.base = real.base
       later.delete(f)
     }
-    life = schedule(forms, { from: 30, until: P, demand })
+    life = schedule(forms, { from: Math.min(30, P), until: P, demand })
   } else for (const [f, sp] of later) {
     const l = life.get(f.pieces[0])
     if (!l || l.died !== Infinity) continue
