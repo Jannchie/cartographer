@@ -4,6 +4,7 @@ import './style.css'
 import './ui/world/genWorker'
 import { bootPlugins } from './packs/boot'
 import { enabledPlugins, resetDisabledPlugins } from './ui/plugins'
+import './render/fonts'
 
 /**
  * 入口：先启动插件，再载入并挂载界面。界面的模块在求值时就读注册表（默认参数、地址里的参数、选项列表），

@@ -14,7 +14,7 @@ import { DEFAULT_SETTLEMENT, LAYOUT_DEFAULT, WARD_NAMES, type Culture, type Sett
 import { app, download, downloadPng, initialQuery, paramSig, registerRoute, replaceParams, resolveRefs, stored, storedJson, storeGet, storeSet, syncRoute, type Notice } from '../app'
 import { UndoStack } from '../undo'
 import { ensureWorld, getWorld, sameProbe } from '../world/world'
-import { mapFontsReady } from '../fonts'
+import { svgWithFonts } from '../../render/fonts'
 import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
 import { t } from '../i18n'
@@ -390,22 +390,13 @@ export async function run() {
   await refresh(true)
 }
 
-/** 先等地图字体样式表（@font-face 规则没到时 document.fonts.load 会直接返回），再等这幅图要用的字；两者合计最多等 wait 毫秒 */
-async function settleFonts(s: Settlement, id: SettleStyleId, wait: number): Promise<{ ready: boolean; later: Promise<unknown> }> {
-  const lg = lang
-  const t0 = performance.now()
-  const sheet = await Promise.race([mapFontsReady().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), wait))])
-  if (sheet) return ensureSettleFonts(s, id, lg, Math.max(0, wait - (performance.now() - t0)))
-  return { ready: false, later: mapFontsReady().then(() => ensureSettleFonts(s, id, lg, 0)).then((f) => f.later) }
-}
-
 /** 还在下载字体、到齐后要重画的风格（风格|语言） */
 const fontWait = new Set<string>()
 /** wait：最多等字体多久（毫秒）；成长动画、拖动这类逐帧刷新只等一下，免得每帧都卡在下载字体上 */
 async function listFor(s: Settlement, id: SettleStyleId, wait = 2500) {
   let l = cache.get(id)
   if (l) return l
-  const fonts = await settleFonts(s, id, wait)
+  const fonts = await ensureSettleFonts(s, id, lang, wait)
   // 字体没等到就先用回退字体画；到齐以后这种风格的图作废、还在看它就重画。每种风格与语言只等一个（成长动画逐帧都会走到这里）
   const k = `${id}|${lang}`
   if (!fonts.ready && !fontWait.has(k)) {
@@ -724,7 +715,7 @@ export async function exportPng() {
 export async function exportSvg() {
   if (!st) return
   const list = await listFor(st, ss.style, 60000)
-  download(new Blob([list.toSVG()], { type: 'image/svg+xml' }), `${fileBase()}.svg`)
+  download(new Blob([await svgWithFonts(list)], { type: 'image/svg+xml' }), `${fileBase()}.svg`)
 }
 
 // —— 命名区域：区域视图里改名、拖边界；改动按"生成这座城的参数"存在本机，同一座城下次打开还在 ——

@@ -12,8 +12,6 @@ import { fieldsOf, Layers, type VectorFields } from './layers'
 import { rgb } from '../../palette'
 import { Recorder } from './recorder'
 
-const FONT_CSS =
-  'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@400;600&family=Noto+Sans+SC:wght@400;600&family=Noto+Serif+JP:wght@400;600&family=Noto+Sans+JP:wght@400;600&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap'
 
 /**
  * 政区着色：按国家或文化的配色给陆地上色。同色的区域互不相邻，一种颜色追踪一次；
@@ -137,9 +135,10 @@ export async function buildAtlasBase(world: World, rivers: SmoothRiver[], id: St
   const M = marginOf(theme, S)
   const list = new DisplayList(MW + M * 2, MH + M * 2, M, MW, MH)
   list.labelK = atlasLabelK(S)
-  const extraCss = currentFontPreset().css
-  const imports = [FONT_CSS, ...(extraCss ? [`https://fonts.googleapis.com/css2?${extraCss}&display=swap`] : [])]
-  list.head = `<title>${world.worldName}</title><style>${imports.map((u) => `@import url('${u.replace(/&/g, '&amp;')}');`).join('')}</style>`
+  // 自托管的字体由导出方内联（render/fonts.ts 的 svgWithFonts），导出的文件离线也是同样的字形；字体方案另要的族仍从 Google Fonts 引入
+  const presetCss = currentFontPreset().css
+  const css = presetCss ? `<style>@import url('https://fonts.googleapis.com/css2?${presetCss.replace(/&/g, '&amp;')}&amp;display=swap');</style>` : ''
+  list.head = `<title>${world.worldName}</title>${css}`
   // 纸底
   list.path('page', `M0 0L${list.width} 0L${list.width} ${list.height}L0 ${list.height}Z`, { fill: { color: rgb(theme.paper), alpha: 1 } })
 
@@ -228,8 +227,4 @@ export function withLabels(base: AtlasBase, areas: AtlasOpts['areas']): DisplayL
   drawMapLabels(rec as unknown as CanvasRenderingContext2D, fieldsFor(base.world, base.S), theme, areas, base.reserved, base.opts.political)
   list.segments.push(...src.segments.slice(cut))
   return list
-}
-
-export async function renderAtlasSvg(world: World, rivers: SmoothRiver[], id: StyleId, opts: AtlasOpts, measurer: CanvasRenderingContext2D, S = 2): Promise<string> {
-  return (await buildAtlasVector(world, rivers, id, opts, measurer, S)).toSVG()
 }

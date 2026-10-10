@@ -422,7 +422,13 @@ export class DisplayList {
   }
 
   // —————————————————— SVG ——————————————————
-  toSVG(): string {
+  /** 导出到 SVG 的文字项（字体内联时按它们挑字体，见 render/fonts.ts 的 svgFontStyle） */
+  *texts(): Generator<TextItem> {
+    for (const seg of this.segments) for (const it of seg.items) if (it.k === 'text' && !it.optional?.zoom) yield it
+  }
+
+  /** extraHead：附加在 head 后面的内容（如内联字体的 <style>） */
+  toSVG(extraHead = ''): string {
     const out: string[] = []
     const defs: string[] = []
     for (const [id, c] of this.clips)
@@ -440,6 +446,7 @@ export class DisplayList {
     return (
       `<svg xmlns="http://www.w3.org/2000/svg" width="${this.width}" height="${this.height}" viewBox="0 0 ${this.width} ${this.height}">` +
       this.head +
+      extraHead +
       `<defs>${defs.join('')}</defs>` +
       out.join('\n') +
       `</svg>`

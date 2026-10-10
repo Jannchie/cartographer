@@ -19,6 +19,7 @@ import { drawRoads } from './roads'
 import { drawAdmin } from './admin'
 import { drawPolitical } from './political'
 import { drawGlyphs } from './glyphs'
+import { loadFonts } from '../fonts'
 import { LabelLayer } from './labels'
 import { atlasStyles, currentFontPreset, themeById, themeCjk, type AtlasOpts, type StyleId, type Theme } from './styles'
 
@@ -55,16 +56,11 @@ export async function ensureFonts(world: World, id: StyleId) {
     for (const f of [themeCjk(t), themeCjk(t, true)]) fams.add(f.split(',')[0].trim())
     text = [...world.labels.map((l) => placeName(l)), ...world.realms.map((r) => placeName(r)), worldTitle(world), tr('{name}舆地全图', { name: '' }), tr('种子 {seed}', { seed: '' }), tr('公里'), tr('海拔（米）')].join('') + world.params.seed
   }
-  const loads: Promise<unknown>[] = []
-  for (const fam of fams) {
-    for (const style of ['400', '600', 'italic 400']) loads.push(document.fonts.load(`${style} 20px ${fam}`, text))
-  }
-  if (t.cartouche === 'ink') loads.push(document.fonts.load(`400 20px "Ma Shan Zheng"`, text))
-  try {
-    await Promise.all(loads)
-  } catch {
-    // 字体加载失败时回退到系统字体
-  }
+  const fonts: string[] = []
+  for (const fam of fams) for (const style of ['400', '600', 'italic 400']) fonts.push(`${style} 20px ${fam}`)
+  if (t.cartouche === 'ink') fonts.push(`400 20px "Ma Shan Zheng"`)
+  // 超时或失败时用回退字体
+  await loadFonts(fonts, text)
 }
 
 const fieldCache = new WeakMap<World, Fields>()

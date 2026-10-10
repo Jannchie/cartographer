@@ -2332,10 +2332,9 @@ function probeCard(list: DisplayList, th: SettleTheme, measurer: CanvasRendering
 /** 图框里、地图范围以外的底色 */
 export const settleBackdrop = (style: SettleStyleId) => settleThemes.get(style).ground
 
-/** 字体加载：中文按实际用到的字取子集 */
 /**
- * 等这幅图要用的字体（只下载图上出现的字）。最多等 wait 毫秒：中日文字体按字切成上百个子集，
- * 大城的地名多、网络慢时要下很久，超时就先用回退字体画，返回 false；later 在字体全部到齐（或失败）时兑现，调用方据此重画
+ * 等这幅图要用的字体。最多等 wait 毫秒：中日文字体每个字重有几百 KB，网络慢时要下一会儿，
+ * 超时就先用回退字体画，返回 false；later 在字体全部到齐（或失败）时兑现，调用方据此重画
  */
 export async function ensureSettleFonts(st: Settlement, style: SettleStyleId, lg: Lang = 'zh', wait = 2500): Promise<{ ready: boolean; later: Promise<unknown> }> {
   const th = settleThemes.get(style)

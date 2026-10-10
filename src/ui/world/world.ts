@@ -36,7 +36,7 @@ import { UndoStack } from '../undo'
 import { t } from '../i18n'
 import { ensurePlugins } from '../plugins'
 import { isTypingTarget, undoKey } from '../../render/keys'
-import { mapFontsReady } from '../fonts'
+import { svgWithFonts } from '../../render/fonts'
 import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
 
@@ -1103,7 +1103,6 @@ async function refreshAtlas(quiet = false) {
   takeStale()
   if (!atlasCache.has(atlasKey(w, style)) && !quiet) {
     Object.assign(ws.loading, { show: true, frac: 1, stage: t('矢量绘制{style}', { style: t(themeById(style).name) }) })
-    await mapFontsReady()
     await ensureFonts(w, style)
     await new Promise((r) => setTimeout(r, 20))
     if (job !== atlasJob || w !== world) return
@@ -1239,7 +1238,6 @@ export async function exportPng() {
   if (ws.mode === 'holo' && holo) return downloadPng(holo.snapshot(), exportName(w, `holo-${ws.holo.palette}`, 'png'))
   // 由矢量显示列表按 2 倍分辨率栅格化
   const style = ws.atlasStyle
-  await mapFontsReady()
   await ensureFonts(w, style)
   const list = await buildList(w, style)
   if (!viewer) viewer = markRaw(new AtlasViewer(els.v2))
@@ -1251,11 +1249,10 @@ export async function exportSvg() {
   if (!world) return
   const w = world
   Object.assign(ws.loading, { show: true, frac: 1, stage: t('矢量化：追踪等值线与区域轮廓') })
-  await mapFontsReady()
   await ensureFonts(w, ws.atlasStyle)
   await new Promise((r) => setTimeout(r, 20))
   try {
-    const svg = (await buildList(w, ws.atlasStyle)).toSVG()
+    const svg = await svgWithFonts(await buildList(w, ws.atlasStyle))
     download(new Blob([svg], { type: 'image/svg+xml' }), exportName(w, ws.atlasStyle, 'svg'))
   } finally {
     if (!ws.busy) ws.loading.show = false
@@ -2309,7 +2306,6 @@ onLang(async () => {
   ws.probe = null
   if (!world) return
   showStats(world)
-  await mapFontsReady()
   await document.fonts.load(`600 20px ${lang === 'ja' ? '"Noto Serif JP"' : '"Noto Serif SC"'}`, worldTitle(world) + [...world.labels, ...world.realms].map((l) => placeName(l)).join(''))
   atlasCache.clear()
   if (paperMode()) refreshAtlas()

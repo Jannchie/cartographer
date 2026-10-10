@@ -18,7 +18,7 @@ import { changedBoxes } from '../../settlement/history'
 import type { Settlement } from '../../settlement/types'
 import { lang } from '../../i18n'
 import { app, download, downloadPng, initialQuery, registerRoute, storeGet, storeSet, stored, syncRoute, type Notice } from '../app'
-import { mapFontsReady } from '../fonts'
+import { svgWithFonts } from '../../render/fonts'
 import { t } from '../i18n'
 import { isTypingTarget, undoKey } from '../../render/keys'
 import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
@@ -904,8 +904,7 @@ function wantFonts(st: Settlement) {
   const key = `${gs.style}|${lang}|${st.labels.length}`
   if (key === fontKey) return
   fontKey = key
-  void mapFontsReady()
-    .then(() => ensureSettleFonts(st, gs.style, lang, 3000))
+  void ensureSettleFonts(st, gs.style, lang, 3000)
     .then((f) => (f.ready ? undefined : f.later))
     .then(() => key === fontKey && draw())
 }
@@ -1033,8 +1032,8 @@ export function exportPng() {
   if (!viewer) return
   downloadPng(viewer.rasterize(2), fileName('png'))
 }
-export function exportSvg() {
-  if (shown) download(new Blob([shown.toSVG()], { type: 'image/svg+xml' }), fileName('svg'))
+export async function exportSvg() {
+  if (shown) download(new Blob([await svgWithFonts(shown)], { type: 'image/svg+xml' }), fileName('svg'))
 }
 export function exportState() {
   download(new Blob([JSON.stringify(gs.state)], { type: 'application/json' }), fileName('json'))
