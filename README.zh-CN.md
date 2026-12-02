@@ -6,6 +6,12 @@
 
 <p align="center"><a href="README.md">English</a> · <b>中文</b> · <a href="README.ja.md">日本語</a></p>
 
+<p align="center">
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/tokens.svg?project=cartographer&amp;range=all&amp;lang=zh-CN" alt="Harness Tokens" /></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/cost.svg?project=cartographer&amp;range=all&amp;lang=zh-CN" alt="Harness 费用" /></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/hours.svg?project=cartographer&amp;range=all&amp;lang=zh-CN" alt="Harness 时长" /></a>
+</p>
+
 Cartographer 依次模拟板块碰撞、流水侵蚀、季风降水与河网汇流，生成成因可解释的大陆地形，并以纸质地图或 3D 沙盘呈现。选择世界地图上的任一城镇即可生成其街区平面图：街巷依地形布设，城墙、宫殿、寺社、市集、港口与农田按所属文明的形制配置。
 
 适用于小说、桌面角色扮演游戏与游戏设定的地图制作。相同种子始终生成相同的世界；城镇规模可连续调节，扩张过程中既有建筑保持不变。地图可导出为 PNG 与 SVG，全部参数保存在 URL 中，共享链接即可复现同一张地图。
@@ -148,3 +154,5 @@ pnpm showcase                                                      # 重新生�
 ## 许可证
 
 代码以 [MIT](LICENSE) 许可证发布。脚本生成的数据沿用其来源的许可，来源列于各脚本与 [video/README.md](video/README.md)。
+
+[![harl models](https://harl.jannchie.com/card/jannchie/models.svg?project=cartographer&range=all&lang=zh-CN)](https://harl.jannchie.com/u/jannchie?project=cartographer)

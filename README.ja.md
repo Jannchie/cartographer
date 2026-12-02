@@ -6,6 +6,12 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">中文</a> · <b>日本語</b></p>
 
+<p align="center">
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/tokens.svg?project=cartographer&amp;range=all&amp;lang=ja" alt="Harness トークン" /></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/cost.svg?project=cartographer&amp;range=all&amp;lang=ja" alt="Harness 費用" /></a>
+  <a href="https://harl.jannchie.com/u/jannchie?project=cartographer"><img src="https://harl.jannchie.com/badge/jannchie/hours.svg?project=cartographer&amp;range=all&amp;lang=ja" alt="Harness 時間" /></a>
+</p>
+
 Cartographer はプレートの衝突、河川侵食、モンスーン降水、河川網の形成を順に模擬し、成因と整合する大陸地形を生成して、紙の地図または 3D ジオラマとして描画する。世界地図上の町を選択すると、その街区図が生成される。街路は地形に沿って配置され、城壁・宮殿・寺社・市場・港湾・田畑は当該文明の形式に従って配置される。
 
 小説、テーブルトーク RPG、ゲーム設定資料の地図作成を用途とする。同一のシードからは常に同一の世界が生成される。町の規模は連続的に調整でき、拡大の過程で既存の建物は位置を保つ。地図は PNG および SVG で出力できる。全パラメータは URL に保持されるため、共有したリンクから同一の地図を再現できる。
@@ -148,3 +154,5 @@ pnpm showcase                                                      # この READ
 ## ライセンス
 
 コードは [MIT](LICENSE) ライセンスで公開する。スクリプトが生成するデータは元データのライセンスに従う。出典は各スクリプトと [video/README.md](video/README.md) に記載している。
+
+[![harl models](https://harl.jannchie.com/card/jannchie/models.svg?project=cartographer&range=all&lang=ja)](https://harl.jannchie.com/u/jannchie?project=cartographer)
