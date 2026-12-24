@@ -4,22 +4,25 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { NOISE_GLSL } from './glsl'
 import { createSky } from './sky'
 import { cjkFont, lang } from '../../i18n'
+import type { Daylight } from './daylight'
 
 /**
  * 沙盘作为一件摆在桌上的实物：
  * - 四周剖面：褶皱的沉积岩层（随地表抬升上拱）、表土与草皮、海床沉积、底部结晶基底
  * - 海水剖面：随深度吸收变暗，近水面有焦散光纹与水面亮线
  * - 胡桃木底座（清漆）+ 黄铜包边 + 刻字铭牌
- * - 深色亚麻桌面（聚光灯一样的光池，向外沉进暗处）+ 展厅背景
+ * - 亚麻桌面（聚光灯一样的光池，向外融进展厅的地面）+ 自下而上打光的弧形背景墙
  */
 
 const srgb = (hex: string) => new THREE.Color(hex)
 
-/** 夜里的展厅背景：深藏青（线性色，终合成会再提亮曝光） */
-const GALLERY_NIGHT_HORIZON = new THREE.Color().setRGB(0.0032, 0.0042, 0.0095)
-const GALLERY_NIGHT_TOP = new THREE.Color().setRGB(0.0016, 0.0024, 0.0065)
-/** 暮光时地平线的暖粉 */
-const TWILIGHT_GLOW = new THREE.Color().setRGB(0.009, 0.0045, 0.005)
+/** 展厅背景墙的顶部与地面（线性色）：白天是暖灰，入夜是深藏青（终合成会再提亮曝光） */
+const WALL_TOP_DAY = new THREE.Color().setRGB(0.02, 0.0195, 0.0195)
+const WALL_TOP_NIGHT = new THREE.Color().setRGB(0.0016, 0.0024, 0.0065)
+const FLOOR_DAY = new THREE.Color().setRGB(0.03, 0.0265, 0.023)
+const FLOOR_NIGHT = new THREE.Color().setRGB(0.0022, 0.0028, 0.0055)
+/** 背景墙亮带向上衰减的尺度（仰角的正弦） */
+const COVE_FALL = 0.22
 
 /**
  * onBeforeCompile 的公共部分：顶点着色器传出世界坐标 vWp，片元着色器带上噪声函数，
@@ -43,7 +46,7 @@ function createStrataMaterial() {
   const uniforms = {
     uBase: { value: -4 },
     uPal: {
-      value: ['#d2b184', '#8d877d', '#c08f55', '#ddd2b6', '#a08066', '#b57a5c', '#b0a58f', '#7c7064'].map(srgb),
+      value: ['#c8b491', '#8f8a82', '#b39a72', '#d6cdb8', '#9a8672', '#a5826c', '#aea593', '#7d756b'].map(srgb),
     },
   }
   mat.onBeforeCompile = (sh) => {
@@ -75,7 +78,12 @@ function createStrataMaterial() {
           // 结晶基底：底部四分之一换成带斑点的深色花岗岩
           float bdepth = vWp.y - uBase;
           float basement = 1.0 - smoothstep(0.55, 0.85, bdepth + (fbm3(vec2(s * 0.4, 1.7)) - 0.5) * 0.6);
-          vec3 granite = vec3(0.12, 0.115, 0.11) * (0.8 + 0.5 * step(0.82, hash12(floor(vec2(s, vWp.y) * 26.0))));
+          // 晶粒：两种大小、边缘不规则的浅色长石与暗色云母；远看比像素还细时退成平均色
+          vec2 gq = vec2(s, vWp.y) * 22.0;
+          float gfine = 1.0 - smoothstep(0.35, 1.2, length(fwidth(gq)));
+          float feld = smoothstep(0.6, 0.68, vnoise(gq) * 0.65 + vnoise(gq * 2.7 + 9.0) * 0.35);
+          float mica = smoothstep(0.62, 0.7, vnoise(gq * 1.6 + 31.0) * 0.6 + vnoise(gq * 4.1 + 5.0) * 0.4);
+          vec3 granite = vec3(0.12, 0.115, 0.11) * mix(0.92, 0.82 + 0.6 * feld - 0.35 * mica, gfine);
           c = mix(c, granite, basement);
           if (vTop > 0.0) {
             // 陆地：草皮 → 腐殖质表土 → 渐变到母岩
@@ -172,9 +180,11 @@ function createSeaSectionMaterial() {
 function walnutMaterial(env: THREE.Texture) {
   const mat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
-    roughness: 0.42,
-    clearcoat: 0.45,
-    clearcoatRoughness: 0.22,
+    // 漆面的高光要收着：太亮时斜照的日光把深色木纹洗成一片灰
+    roughness: 0.62,
+    specularIntensity: 0.5,
+    clearcoat: 0.16,
+    clearcoatRoughness: 0.3,
     envMap: env,
     envMapIntensity: 0.25,
   })
@@ -200,21 +210,25 @@ function walnutMaterial(env: THREE.Texture) {
   return mat
 }
 
-/** 弧形背景墙的参数（桌面材质与背景穹顶共用）：uCoveFall 为 0 时关闭 */
+/** 弧形背景墙与展厅地面的参数（桌面材质与背景穹顶共用，桌面边缘处两者相接） */
 interface CoveUniforms {
+  uFloor: { value: THREE.Color }
   uCoveH: { value: THREE.Color }
   uCoveTop: { value: THREE.Color }
   uCoveFall: { value: number }
+  /** 墙上太阳方位的那团暖光：方向与颜色 */
+  uCoveSun: { value: THREE.Vector3 }
+  uCoveSunColor: { value: THREE.Color }
 }
 
-/** 桌面：深色亚麻，光池外沉进暗处；有弧形背景墙时，掠射角上映出背景墙的亮带（远处与背景接上，没有一道黑边） */
+/** 桌面：亚麻，光池外融进展厅地面的颜色；掠射角上映出背景墙的亮带（远处与背景接上，没有一道黑边） */
 function tableMaterial(radius: number, cove: CoveUniforms) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0 })
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uR = { value: radius }
     Object.assign(sh.uniforms, cove)
     shadeByWorldPos(sh, {
-      fragDecl: 'uniform float uR;\nuniform vec3 uCoveH;\nuniform vec3 uCoveTop;\nuniform float uCoveFall;\nfloat gFall;',
+      fragDecl: 'uniform float uR;\nuniform vec3 uCoveH;\nuniform vec3 uCoveTop;\nuniform vec3 uFloor;\nuniform float uCoveFall;\nuniform vec3 uCoveSun;\nuniform vec3 uCoveSunColor;\nfloat gFall;',
       color: /* glsl */ `
         {
           // 亚麻织纹：经纬两向的细密起伏 + 粗细不匀的纱线
@@ -222,25 +236,27 @@ function tableMaterial(radius: number, cove: CoveUniforms) {
           float warp = 0.5 + 0.5 * sin(p.x * 6.2832) * (0.7 + 0.3 * vnoise(vec2(p.x * 0.3, p.y * 0.02)));
           float weft = 0.5 + 0.5 * sin(p.y * 6.2832) * (0.7 + 0.3 * vnoise(vec2(p.x * 0.02, p.y * 0.3)));
           float weave = mix(warp, weft, step(0.5, fract((floor(p.x) + floor(p.y)) * 0.5)));
-          vec3 c = vec3(0.034, 0.032, 0.03) * (0.92 + 0.12 * weave) * (0.85 + 0.3 * fbm3(vWp.xz * 0.08)) * (0.94 + 0.12 * vnoise(vWp.xz * 3.1));
+          vec3 c = vec3(0.074, 0.066, 0.057) * (0.92 + 0.12 * weave) * (0.85 + 0.3 * fbm3(vWp.xz * 0.08)) * (0.94 + 0.12 * vnoise(vWp.xz * 3.1));
           // 光池：离沙盘越远越暗（连同高光一起压，掠射角的菲涅耳反光不会把远处桌面照亮）
           float r = length(vWp.xz) / uR;
-          gFall = exp(-r * r * 1.6);
+          gFall = exp(-r * r * 0.9);
           diffuseColor.rgb = c;
         }`,
     })
     sh.fragmentShader = sh.fragmentShader.replace(
       '#include <opaque_fragment>',
-      /* glsl */ `outgoingLight *= gFall;
-      if (uCoveFall > 0.0) {
-        // 视线与桌面夹角的正弦；反射方向的仰角与它相同，背景墙在那个仰角上的亮度乘菲涅耳反射率
-        float ce = clamp(normalize(cameraPosition - vWp).y, 0.0, 1.0);
-        outgoingLight += mix(uCoveTop, uCoveH, exp(-ce / uCoveFall)) * (0.04 + 0.96 * pow(1.0 - ce, 5.0));
-      }
+      /* glsl */ `// 展厅的漫射光：沙盘的影子里也留着一点底色，不是一块死黑
+      outgoingLight = mix(uFloor, outgoingLight + uFloor * 0.35, gFall);
+      // 视线与桌面夹角的正弦；反射方向的仰角与它相同，背景墙在那个仰角上的亮度乘菲涅耳反射率
+      float ce = clamp(normalize(cameraPosition - vWp).y, 0.0, 1.0);
+      vec3 cv = normalize(vWp - cameraPosition);
+      float caz = max(dot(normalize(cv.xz + 1e-5), normalize(uCoveSun.xz + 1e-5)), 0.0);
+      vec3 wall = mix(uCoveTop, uCoveH, exp(-ce / uCoveFall)) + uCoveSunColor * caz * caz * caz * exp(-ce / (uCoveFall * 1.4));
+      outgoingLight += wall * (0.04 + 0.96 * pow(1.0 - ce, 5.0));
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'table'
+  mat.customProgramCacheKey = () => 'table-2'
   return mat
 }
 
@@ -309,59 +325,53 @@ export class Diorama {
   private env: THREE.Texture
   private pmrem: THREE.PMREMGenerator
   private sky = createSky()
-  private cove: CoveUniforms = { uCoveH: { value: new THREE.Color(0, 0, 0) }, uCoveTop: { value: new THREE.Color(0, 0, 0) }, uCoveFall: { value: 0 } }
+  private cove: CoveUniforms = {
+    uFloor: { value: FLOOR_DAY.clone() },
+    uCoveH: { value: new THREE.Color(0, 0, 0) },
+    uCoveTop: { value: WALL_TOP_DAY.clone() },
+    uCoveFall: { value: COVE_FALL },
+    uCoveSun: { value: new THREE.Vector3(0, 1, 0) },
+    uCoveSunColor: { value: new THREE.Color(0, 0, 0) },
+  }
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.pmrem = new THREE.PMREMGenerator(renderer)
     this.env = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    // 展厅背景：近地面最暗，往上是一点点暖灰，没有日晕
+    // 背景穹顶与桌面共用同一组颜色
     const u = this.sky.mat.uniforms
-    u.uHorizon.value.setRGB(0.0035, 0.0038, 0.0045)
-    u.uTop.value.setRGB(0.012, 0.012, 0.013)
-    u.uSunColor.value.setRGB(0, 0, 0)
+    u.uHorizon = this.cove.uCoveH
+    u.uTop = this.cove.uCoveTop
+    u.uCove = this.cove.uCoveFall
+    u.uFloor = this.cove.uFloor
+    u.uSun = this.cove.uCoveSun
+    u.uSunColor = this.cove.uCoveSunColor
     this.stage.add(this.sky.mesh, this.stageContent)
     this.group.add(this.content, this.stage)
   }
 
-  /** 光照强度与太阳颜色（海水剖面是自发光的着色器，要跟着太阳变） */
-  setLight(k: number, sun: THREE.Color) {
-    this.seaSection.uniforms.uLight.value = k
-    this.seaSection.uniforms.uSunColor.value.copy(sun)
-  }
-
   /**
-   * 展厅背景随昼夜：白天是暗灰的展厅，黄昏地平线透一点暖粉，入夜变成深藏青的星空（带月亮）。
-   * night：夜的程度 0~1；stars：星空 0~1；moonUp：月亮在天上的程度；twilight：暮光 0~1
+   * 按时刻铺开展台的光照：海水剖面（自发光的着色器）跟着太阳变；背景是一面自下而上打光的弧形墙——
+   * 贴地一条亮带（取天色，去掉大半饱和度），向上暗下去；桌面在掠射角上映出这条亮带。
+   * 日出日落时太阳方位上一团暖光，入夜变成深藏青的星空（带月亮）。任何机位的背景都有明暗，不会是一片死黑
    */
-  setSky(night: number, stars: number, moonDir: THREE.Vector3, moonUp: number, twilight: number) {
+  setDaylight(dl: Daylight) {
+    this.seaSection.uniforms.uLight.value = dl.light
+    this.seaSection.uniforms.uSunColor.value.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0.25 * dl.moonUp : dl.sunFade)
     const u = this.sky.mat.uniforms
-    // 夜里终合成会提亮曝光：背景的线性值要压低，才不会比白天的展厅还亮
-    u.uHorizon.value.setRGB(0.0035, 0.0038, 0.0045).lerp(GALLERY_NIGHT_HORIZON, night).add(TWILIGHT_GLOW.clone().multiplyScalar(twilight))
-    u.uTop.value.setRGB(0.012, 0.012, 0.013).lerp(GALLERY_NIGHT_TOP, night)
-    u.uStars.value = stars
-    u.uMoon.value.copy(moonDir)
-    u.uMoonK.value = moonUp * night
+    const h = this.cove.uCoveH.value.copy(dl.skyHorizon)
+    const l = 0.2126 * h.r + 0.7152 * h.g + 0.0722 * h.b
+    // 去饱和后略偏暖：展厅的墙，不是天空
+    h.lerp(this.tmp.setRGB(l * 1.05, l, l * 0.94), 0.72).multiplyScalar(0.26)
+    h.setRGB(Math.max(h.r, 0.0032), Math.max(h.g, 0.0042), Math.max(h.b, 0.0095))
+    this.cove.uCoveTop.value.copy(WALL_TOP_DAY).lerp(WALL_TOP_NIGHT, dl.night)
+    this.cove.uFloor.value.copy(FLOOR_DAY).lerp(FLOOR_NIGHT, dl.night)
+    u.uSun.value.copy(dl.sunDir)
+    u.uSunColor.value.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0 : dl.sunFade * (1 - Math.min(1, Math.max(0, dl.sunEl / 20))) * 0.22)
+    u.uStars.value = dl.stars
+    u.uMoon.value.copy(dl.moonDir)
+    u.uMoonK.value = dl.moonUp * dl.night
   }
-
-  /**
-   * 弧形背景墙（在 setSky 之后调用，覆盖它定下的背景色）：低机位平视时，地平线以上不是一片纯黑的虚空，
-   * 而是一面自下而上打光的展厅背景墙——贴地一条亮带（horizon），向上按 fall（仰角正弦的尺度）衰减到 top；
-   * 桌面在掠射角上映出这条亮带。glow 是太阳方位上的一团暖光（日出日落）。fall 为 0 时关闭，回到暗灰的展厅。
-   * 世界沙盘不调用这个方法，背景不变
-   */
-  setCove(horizon: THREE.Color, top: THREE.Color, fall: number, sunDir?: THREE.Vector3, glow?: THREE.Color) {
-    const u = this.sky.mat.uniforms
-    u.uCove.value = fall
-    this.cove.uCoveFall.value = fall
-    if (fall <= 0) return
-    u.uHorizon.value.copy(horizon)
-    u.uTop.value.copy(top)
-    this.cove.uCoveH.value.copy(horizon)
-    this.cove.uCoveTop.value.copy(top)
-    if (sunDir) u.uSun.value.copy(sunDir)
-    if (glow) u.uSunColor.value.copy(glow)
-    else u.uSunColor.value.setRGB(0, 0, 0)
-  }
+  private tmp = new THREE.Color()
 
   set time(t: number) {
     this.seaSection.uniforms.uTime.value = t

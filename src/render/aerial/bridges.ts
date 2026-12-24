@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Road, World } from '../../gen/types'
 import { riverThreshold } from '../../gen/hydrology'
 import type { SmoothRiver } from '../rivers'
+import { riverHalfWidth } from './rivers3d'
 
 /** 桥面宽度（世界单位）：与 3D 道路遮罩里看得见的土路宽度一致 */
 const WIDTH: Record<Road['kind'], number> = { major: 0.06, minor: 0.044, sea: 0 }
@@ -53,6 +54,8 @@ export function buildBridges(world: World, rivers: SmoothRiver[], SX: number, SZ
       pz.push(toZ(road.pts[i * 2 + 1]))
       if (i) arc.push(arc[i - 1] + Math.hypot(px[i] - px[i - 1], pz[i] - pz[i - 1]))
     }
+    const spans: [number, number][] = []
+    const mine: [number, number][] = []
     for (let i = 0; i < n - 1; i++) {
       const ax = road.pts[i * 2], ay = road.pts[i * 2 + 1], bx = road.pts[i * 2 + 2], by = road.pts[i * 2 + 3]
       const seen = new Set<number>()
@@ -66,21 +69,32 @@ export function buildBridges(world: World, rivers: SmoothRiver[], SX: number, SZ
             if (t === null) continue
             const hx = ax + (bx - ax) * t
             const hy = ay + (by - ay) * t
-            // 同一处（道路在接头处断开、重叠）只架一座
+            // 同一处（几条路重叠）只架一座；同一条路上挨着的交点在下面并跨
             if (done.some(([x0, y0]) => Math.hypot(x0 - hx, y0 - hy) < 1.2)) continue
-            done.push([hx, hy])
-            if (heightAt(toX(hx), toZ(hy)) < 0) continue
             // 河面半宽（世界单位，与 rivers3d 的水面一致）；斜交时沿路方向更长
-            const f = Math.max(0, s.fl / thr)
-            const half = cell * Math.min(0.55, 0.05 + 0.11 * Math.log2(1 + f)) * 1.3
+            const half = cell * riverHalfWidth(s.fl, thr) * 1.3
             const rdx = bx - ax, rdy = by - ay, sdx = s.bx - s.ax, sdy = s.by - s.ay
             const sin = Math.abs(rdx * sdy - rdy * sdx) / ((Math.hypot(rdx, rdy) || 1) * (Math.hypot(sdx, sdy) || 1))
             const e = Math.min(half * 2.2, half / Math.max(0.35, sin)) + 0.035
             const s0 = arc[i] + (arc[i + 1] - arc[i]) * t
-            sweep(parts.pos, px, pz, arc, s0 - e, s0 + e, WIDTH[road.kind], heightAt)
+            // 河口附近的河床会切到海平面以下，两条河也可能并着流：桥头往外挪到干的岸上，挪不到就不架
+            const from = bank(px, pz, arc, s0 - e, -1, heightAt)
+            const to = bank(px, pz, arc, s0 + e, 1, heightAt)
+            if (from === null || to === null) continue
+            mine.push([hx, hy])
+            spans.push([from, to])
           }
         }
       }
+    }
+    done.push(...mine)
+    // 并流的两条河、河曲连着过两次：相邻的跨度并成一座
+    spans.sort((a, b) => a[0] - b[0])
+    for (let k = 0; k < spans.length; ) {
+      const [from, first] = spans[k++]
+      let to = first
+      while (k < spans.length && spans[k][0] < to + 0.03) to = Math.max(to, spans[k++][1])
+      sweep(parts.pos, px, pz, arc, from, to, WIDTH[road.kind], heightAt)
     }
   }
   if (!parts.pos.length) return null
@@ -92,6 +106,19 @@ export function buildBridges(world: World, rivers: SmoothRiver[], SX: number, SZ
   mesh.castShadow = true
   mesh.receiveShadow = true
   return mesh
+}
+
+/** 从弧长 s 沿 dir 方向找最近的岸（地表高出海面），最远找 0.12；找不到为 null */
+function bank(px: number[], pz: number[], arc: number[], s: number, dir: 1 | -1, heightAt: (x: number, z: number) => number): number | null {
+  const total = arc[arc.length - 1]
+  for (let d = 0; d <= 0.12; d += 0.015) {
+    const at = Math.min(total, Math.max(0, s + dir * d))
+    let k = 0
+    while (k < arc.length - 2 && arc[k + 1] < at) k++
+    const t = (at - arc[k]) / (arc[k + 1] - arc[k] || 1)
+    if (heightAt(px[k] + (px[k + 1] - px[k]) * t, pz[k] + (pz[k + 1] - pz[k]) * t) > 0.002) return at
+  }
+  return null
 }
 
 /** 桥身截面（u 横向、v 竖向，相对桥面）：两侧矮护栏 + 桥面 + 下方的拱腹厚度 */
@@ -130,7 +157,8 @@ function sweep(out: number[], px: number[], pz: number[], arc: number[], s0: num
   }
   const N = Math.max(8, Math.ceil((s1 - s0) / 0.012))
   const pts = Array.from({ length: N + 1 }, (_, k) => at(s0 + ((s1 - s0) * k) / N))
-  const ground = pts.map((p) => heightAt(p.x, p.z))
+  // 水下的地方按水面算
+  const ground = pts.map((p) => Math.max(0, heightAt(p.x, p.z)))
   // 桥面高度：两端贴着路面（真实地表），中段按正弦拱起，且任何一点都高出下方地表 / 河面
   // 拱只比路面高一点点：远看是路的延续，近看才看出桥身
   const lift = 0.0015

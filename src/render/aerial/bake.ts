@@ -73,9 +73,9 @@ export class TerrainBake {
           float amp = detailAmp(b0, length(gB) * uVScale);
           vec3 er = amp > 0.0 ? erosionNoise(xz, gB * uVScale, 4, 2.3) : vec3(0.0);
           if (uOct > 4 && amp > 0.0) {
-            // 高清块：更多、更细的冲沟层，边缘渐变回粗网格的 4 层结果
+            // 高清块：更多、更细的冲沟层，边缘渐变回粗网格的 4 层结果（最外一圈与粗网格搭接，见 PATCH_LAP）
             vec2 ff = min(f, 1.0 - f);
-            float w = smoothstep(0.0, 0.12, min(ff.x, ff.y));
+            float w = smoothstep(0.04, 0.15, min(ff.x, ff.y));
             // 细层按常规衰减太弱，放大一倍，近看才有清晰的小冲沟与刃脊
             er += (erosionNoise(xz, gB * uVScale, uOct, 2.3) - er) * w * 2.2;
           }

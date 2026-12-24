@@ -167,6 +167,7 @@ const MARCH_FRAG = /* glsl */ `
   uniform vec4 uMapRect;
   uniform float uFrame;
   uniform vec4 uSub;
+  uniform float uView;
   varying vec2 vUv;
 
   ${HASH12_GLSL}
@@ -257,11 +258,13 @@ const MARCH_FRAG = /* glsl */ `
     vec3 col = vec3(0.0);
     float trans = 1.0;
     float firstHit = -1.0;
+    // 推近看某处时，镜头与视点之间的云让开，免得整块盖住要看的城镇；视点之外、天边的云照旧，全景不受影响
+    float zoomed = 1.0 - smoothstep(32.0, 62.0, uView);
     for (int i = 0; i < 128; i++) {
       if (i >= N) break;
       vec3 p = uCamPos + dir * t;
       // 离镜头很近的云淡出：贴近拍摄（手动拉近或巡览）时不会糊一脸云
-      float d = density(p, false) * smoothstep(2.5, 8.0, t);
+      float d = density(p, false) * smoothstep(2.5, 8.0, t) * mix(1.0, smoothstep(uView * 0.95, uView * 1.6, t), zoomed);
       if (d > 0.003) {
         if (firstHit < 0.0) firstHit = t;
         // 向太阳的自阴影
@@ -335,6 +338,7 @@ export class VolumetricClouds implements CloudLayer {
         uSteps: { value: 44 },
         uMapRect: { value: new THREE.Vector4(-SX / 2, -SZ / 2, SX, SZ) },
         uFrame: { value: 0 },
+        uView: { value: 1e3 },
         uSub: { value: new THREE.Vector4(1, 1, 1, 1) },
       },
     })

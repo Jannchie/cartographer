@@ -139,6 +139,23 @@ export interface FloraKit {
   kitchenHedge: boolean
 }
 
+/** 世界沙盘上的微缩城镇（aerial/miniatures.ts）；颜色为 sRGB */
+export interface MiniKit {
+  /** 民居的屋顶：两坡、四坡或平顶 */
+  roof: 'gable' | 'hip' | 'flat'
+  /** 城区：棋盘街巷（方城）或向心的几圈街屋（圆城） */
+  plan: 'grid' | 'organic'
+  walls: string[]
+  roofs: string[]
+  /** 城心的地标：教堂的尖塔、层塔、天守、清真寺的穹顶 */
+  landmark: 'spire' | 'pagoda' | 'keep' | 'dome'
+  landmarkRoof?: string
+  /** 城墙与石台的石色 */
+  rampart: string
+  /** 一栋民居的面阔、进深、高（世界沙盘单位，沙盘宽 100） */
+  size: [number, number, number]
+}
+
 /** 一种文明在沙盘上的全套做法 */
 export interface TownKit {
   /** 层高（米）：民居按"层数 × 层高"起墙，着色器按它分层排窗 */
@@ -155,6 +172,8 @@ export interface TownKit {
   harbor: HarborKit
   props: PropsKit
   flora: FloraKit
+  /** 世界沙盘上的微缩城镇；不给时用通用的样子 */
+  mini?: MiniKit
 }
 
 /** 扩展点：沙盘套件，按文明 id 登记（同一个 id 重复登记视为错误） */

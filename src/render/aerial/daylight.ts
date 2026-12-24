@@ -5,11 +5,10 @@ import { smoothstep } from '../../gen/util'
  * 昼夜：时刻 → 太阳 / 月亮的方向与整套光照参数（纯函数，不碰场景）。
  *
  * 日轨是一条过"东""西"两点的大圆：正午太阳在 (方位 az, 高度 A)——正是原来的"太阳方位 / 太阳高度"，
- * 于是默认的 12:00 与改版前的画面完全一样；早上 6 点从 az+90° 升起，傍晚 6 点在 az−90° 落下，
+ * 早上 6 点从 az+90° 升起，傍晚 6 点在 az−90° 落下，
  * 夜里太阳沉到地平线以下，同一条轨道的另一半。月亮取满月：永远在太阳正对面。
  *
- * 白天（太阳高于 2°）的各项数值与原先 updateSun 的公式逐项一致；
- * 往下依次是暮光（地平线暖粉、天顶紫蓝）→ 蓝调时刻 → 夜（深藏青，月光蓝灰）。
+ * 太阳落到地平线以下依次是暮光（地平线暖粉、天顶紫蓝）→ 蓝调时刻 → 夜（深藏青，月光蓝灰）。
  */
 
 export const DEFAULT_TIME = 12
@@ -67,6 +66,8 @@ const HEMI_TWILIGHT = new THREE.Color('#d6aec4')
 const HEMI_GOLDEN = new THREE.Color('#e9c9a8')
 const HEMI_NIGHT = new THREE.Color('#7f95cc')
 const HEMI_GROUND_NIGHT = new THREE.Color('#2e2e40')
+/** 被主光照亮的地面的平均反照率（线性色）：算地面反弹光用，不必跟地表逐像素一致 */
+const GROUND_BOUNCE = lin(0.3, 0.27, 0.19)
 /** 月光：蓝灰 */
 const MOON = lin(0.45, 0.6, 1.0)
 /** 太阳贴着地平线时的深橙红 */
@@ -82,7 +83,7 @@ const DUSK: [number, THREE.Color, THREE.Color][] = [
 /** 夜里提亮的曝光倍数（约 +0.75 EV） */
 const NIGHT_EXPOSURE = 1.7
 /** 月光强度（太阳正午为 3.8） */
-const MOON_INTENSITY = 0.3
+const MOON_INTENSITY = 0.62
 
 /** 时刻（小时）→ 太阳方向（单位向量）。az、noon：正午的方位与高度（度） */
 export function sunDirection(hours: number, azDeg: number, noonDeg: number, out = new THREE.Vector3()) {
@@ -106,12 +107,12 @@ export function daylight(hours: number, azDeg: number, noonDeg: number): Dayligh
   const el = (Math.asin(clamp(sunDir.y, -1, 1)) * 180) / Math.PI
   const moonEl = -el
 
-  // —— 白天的公式（与改版前一致） ——
+  // —— 白天 ——
   const warm = 1 - clamp((el - 4) / 40)
   const sunColor = lin(1, 0.95 - 0.2 * warm, 0.86 - 0.36 * warm)
   // 贴着地平线时再红一些
   sunColor.lerp(SUN_LOW, Math.max(1 - smoothstep(-2, 3, el), 0.35 * smoothstep(14, 2, el)))
-  const k = clamp(Math.sin((Math.max(el, 0) * Math.PI) / 180) * 2.2, 0.15, 1)
+  const k = clamp(Math.sin((Math.max(el, 0) * Math.PI) / 180) * 2.2, 0.32, 1)
   // 太阳落到地平线下 3° 时直射光熄灭
   const sunFade = smoothstep(-3, 2, el)
   const ks = k * sunFade
@@ -163,9 +164,13 @@ export function daylight(hours: number, azDeg: number, noonDeg: number): Dayligh
     skyTop.lerp(lin(0.1, 0.1, 0.18).multiplyScalar(skyTop.r + skyTop.g + skyTop.b), golden * 0.3)
   }
   const hemiSky = HEMI_SKY.clone().lerp(HEMI_GOLDEN, golden * 0.5).lerp(HEMI_TWILIGHT, twilight * 0.6).lerp(HEMI_NIGHT, 1 - day)
-  const hemiGround = HEMI_GROUND.clone().lerp(HEMI_GROUND_NIGHT, 1 - day)
-  const nightHemi = 0.06 + 0.04 * moonUp
-  const hemiIntensity = (nightHemi + (0.42 + 0.3 * ks - nightHemi) * day) * (1 - 0.25 * golden)
+  // 天光比直射光暗得晚：太阳落下后天空仍亮着一阵，地面不会一下沉进黑里
+  const skyDay = smoothstep(-16, 1, el)
+  const nightHemi = 0.2 + 0.08 * moonUp
+  const hemiIntensity = (nightHemi + (0.62 + 0.36 * ks - nightHemi) * skyDay) * (1 - 0.25 * golden)
+  // 半球光的"地面"一侧补上被主光照亮的地面的反弹：山的背阴面、屋檐底下、墙的暗面主要靠它，带地面的暖色
+  const bounce = keyColor.clone().multiply(GROUND_BOUNCE).multiplyScalar((keyIntensity * Math.max(0, keyDir.y) * 0.55) / Math.max(hemiIntensity, 1e-3))
+  const hemiGround = HEMI_GROUND.clone().lerp(HEMI_GROUND_NIGHT, 1 - day).add(bounce)
 
   // —— 自发光着色器的亮度、云与空气透视里的直射光 ——
   const nightLight = 0.1 + 0.06 * moonUp
@@ -196,7 +201,8 @@ export function daylight(hours: number, azDeg: number, noonDeg: number): Dayligh
     stars: 1 - smoothstep(-14, -5, el),
     moonUp,
     twilight,
-    exposure: 1 + (NIGHT_EXPOSURE - 1) * (1 - smoothstep(-12, 0, el)),
+    // 太阳一低就开始补：黄金时刻地面受光少，不补会整幅发灰
+    exposure: 1 + (NIGHT_EXPOSURE - 1) * (1 - smoothstep(-6, 24, el)) + 0.55 * smoothstep(24, 6, el) * smoothstep(-9, 3, el),
     shadowSoft: moonKey ? 1.8 : 1,
   }
 }

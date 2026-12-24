@@ -1,25 +1,29 @@
 import * as THREE from 'three'
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import type { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { isSettlement, reliefKm, type Label, type World } from '../gen/types'
 import { buildDetailMask, buildMaterialMask } from './aerial/mask'
 import { createTerrainMaterial, type TerrainUniforms } from './aerial/terrainMaterial'
 import { VolumetricClouds } from './aerial/volumetric'
 import { PostPipeline } from './aerial/post'
 import type { GpuTimer } from './aerial/gpuTimer'
-import { adaptMotionScale, createCanvasRenderer, fitCanvas, keyNavStep, PerfOverlay } from './aerial/stage'
+import { adaptMotionScale, createCanvasRenderer, fitCanvas, PerfOverlay } from './aerial/stage'
 import { CameraTour, type TourPoi } from './aerial/tour'
 import { QUALITIES, type Look, type QualityId } from './aerial/looks'
+import { CameraRig } from './aerial/cameraRig'
 import { Diorama } from './aerial/diorama'
+import { shoreRelief } from './aerial/lakeShore'
+import { installShadowRotation, rotateShadow } from './aerial/softShadow'
 import { TerrainBake } from './aerial/bake'
 import { RoadMask } from './aerial/roads3d'
 import { buildBridges } from './aerial/bridges'
 import { placeName, t, worldTitle } from '../i18n'
 import { createRiverMesh, RiverCarve } from './aerial/rivers3d'
 import type { SmoothRiver } from './rivers'
-import { createRiverWaterMaterial, createWaterMaterial } from './water'
+import { createLakeMaterial, createRiverWaterMaterial, createWaterMaterial } from './water'
 import { isTypingTarget, navKey } from './keys'
 import { daylight, type Daylight } from './aerial/daylight'
 import { CityLights } from './aerial/cityLights'
+import { Miniatures } from './aerial/miniatures'
 
 export interface View3DOptions {
   exaggeration: number
@@ -64,7 +68,9 @@ export class Scene3D {
   readonly renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   camera: THREE.PerspectiveCamera
-  controls: OrbitControls
+  /** 镜头：视角控件直接用它 */
+  readonly rig: CameraRig
+  readonly controls: OrbitControls
   private sun: THREE.DirectionalLight
   private hemi: THREE.HemisphereLight
   private group = new THREE.Group()
@@ -105,9 +111,6 @@ export class Scene3D {
   private roadMask: RoadMask | null = null
   private riverList: SmoothRiver[] = []
   private lastInteract = 0
-  /** 按住的导航键（见 keyNav） */
-  private navHeld = new Set<string>()
-  private navFast = false
   private frame = 0
   /** 性能读数（按 P 开关）：帧率、GPU 耗时（EXT_disjoint_timer_query_webgl2） */
   private perf: PerfOverlay
@@ -131,6 +134,11 @@ export class Scene3D {
   private dl: Daylight
   /** 夜里的城市灯火 */
   private lights = new CityLights()
+  /** 微缩模型：森林与城镇 */
+  private minis = new Miniatures()
+  private mask: Uint8Array | null = null
+  /** 画出来的高度：世界高度，只把直壁般的湖岸削缓 */
+  private relief: Float32Array = new Float32Array(0)
   /** 上次重画阴影贴图时的主光方向（昼夜循环时按角度节流） */
   private shadowDir = new THREE.Vector3()
   private shadowMoon = false
@@ -142,7 +150,7 @@ export class Scene3D {
   private clock = new THREE.Clock()
   private opts: View3DOptions
   private labelLayer: HTMLDivElement
-  private labelEls: { el: HTMLDivElement; pos: THREE.Vector3; kind: string; w: number; h: number; src: Label }[] = []
+  private labelEls: { el: HTMLDivElement; pos: THREE.Vector3; kind: string; w: number; h: number; src: Label; x: number; y: number }[] = []
   private SZ = 62.5
   active = true
 
@@ -156,16 +164,12 @@ export class Scene3D {
     this.perf = new PerfOverlay(container, timer)
 
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.05, 6000)
-    this.camera.position.set(0, 50, 60)
-    this.controls = new OrbitControls(this.camera, this.renderer.domElement)
-    this.controls.enableDamping = true
-    this.controls.dampingFactor = 0.07
-    this.controls.maxPolarAngle = Math.PI * 0.47
-    this.controls.minDistance = 3
-    this.controls.maxDistance = 260
-    this.controls.screenSpacePanning = false
-    this.controls.zoomToCursor = true
+    // 镜头在动时记下时刻：静止后降帧、停稳后才烘焙高清块（见下）
+    const touch = () => (this.lastInteract = performance.now())
+    this.rig = new CameraRig(this.camera, this.renderer.domElement, touch)
+    this.controls = this.rig.controls
 
+    installShadowRotation()
     this.sun = new THREE.DirectionalLight(0xfff1dc, 3.1)
     this.sun.castShadow = true
     const sc = this.sun.shadow.camera
@@ -185,6 +189,7 @@ export class Scene3D {
     this.diorama = new Diorama(this.renderer)
     this.scene.add(this.diorama.group)
     this.scene.add(this.lights.object)
+    this.scene.add(this.minis.group)
 
     this.labelLayer = document.createElement('div')
     this.labelLayer.className = 'labels3d'
@@ -210,15 +215,10 @@ export class Scene3D {
     this.post.setLook(this.opts.look)
     this.updateSun()
     // 交互检测：镜头静止 1.5 秒后降到 30 fps（水波、云的缓慢变化看不出差别）
-    const touch = () => (this.lastInteract = performance.now())
-    // 巡览中用户一动鼠标（拖、滚轮）就交还手动控制
-    const takeOver = () => this.tour.active && this.stopTour()
-    this.renderer.domElement.addEventListener('pointerdown', takeOver)
-    this.renderer.domElement.addEventListener('wheel', takeOver, { passive: true })
-    // 镜头的变化由后期管线自己比对矩阵发现，这里只管降帧
-    this.controls.addEventListener('change', touch)
+    // 巡览中用户一动镜头就交还手动控制
+    this.rig.onUserInput = () => this.stopTour()
     this.renderer.domElement.addEventListener('pointerdown', touch)
-    this.renderer.domElement.addEventListener('wheel', touch, { passive: true })
+    this.bindPlaces()
     // 对焦跟随鼠标：悬停处的地面就是焦点；拖动时焦点不跟着跑，离开画布回到旋转中心
     this.renderer.domElement.addEventListener('pointermove', (e) => {
       if (e.buttons || this.tour.active) return
@@ -235,6 +235,7 @@ export class Scene3D {
     const loop = (now: number) => {
       requestAnimationFrame(loop)
       this.trackRefresh(now)
+      this.rig.enabled = this.active && !this.tour.active
       if (!this.active) return
       const dt = this.lastRaf2 ? (now - this.lastRaf2) / 1000 : 0
       this.lastRaf2 = now
@@ -245,10 +246,8 @@ export class Scene3D {
         this.focusPoint = this.tour.subject
         this.tourFade.style.opacity = String(this.tour.fade)
         this.lastInteract = performance.now()
-      } else {
-        this.keyNav(Math.min(dt, 0.05))
-        this.controls.update()
-      }
+        this.rig.report()
+      } else if (this.rig.update(Math.min(dt, 0.05))) touch()
       this.frame++
       if (performance.now() - this.lastInteract > 1500 && this.frame % 2) return
       // 没有 GPU 计时扩展时退回用帧间隔估计（包含了 CPU 与等待，偏保守）
@@ -261,6 +260,7 @@ export class Scene3D {
       this.diorama.time = t
       this.timer.begin('高清块烘焙')
       this.updatePatch()
+      this.minis.update(this.camera.position)
       this.renderFrame()
       this.timer.frameEnd()
       this.perf.tick(this.renderer.domElement, () => ` · 刷新 ${(1000 / this.refreshMs).toFixed(0)} Hz · 移动缩放 ${this.motionScale.toFixed(2)}`)
@@ -268,50 +268,14 @@ export class Scene3D {
     }
     requestAnimationFrame(loop)
     window.addEventListener('keydown', (e) => {
-      this.navFast = e.shiftKey
       if (!this.active || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e)) return
       if (e.key === 'p' || e.key === 'P') this.togglePerf()
       else if (e.key === 't' || e.key === 'T') this.toggleTour()
       else if (this.tour.active && (e.key === 'ArrowRight' || e.key === 'n' || e.key === 'N')) this.tour.next()
       else if (this.tour.active && e.key === 'Escape') this.stopTour()
-      else {
-        const k = navKey(e)
-        if (!k) return
-        e.preventDefault()
-        // 巡览中按导航键：交还手动控制
-        if (this.tour.active) this.stopTour()
-        this.navHeld.add(k)
-        this.lastInteract = performance.now()
-      }
+      // 巡览中按导航键：交还手动控制（巡览时镜头自己的键盘导航是关着的）
+      else if (this.tour.active && (navKey(e) || e.key === 'Home')) this.stopTour()
     })
-    window.addEventListener('keyup', (e) => {
-      this.navFast = e.shiftKey
-      const k = navKey(e)
-      if (k) this.navHeld.delete(k)
-    })
-    window.addEventListener('blur', () => this.navHeld.clear())
-  }
-
-  /**
-   * 键盘导航（每帧按住的键推进一步）：方向键 / WASD 沿地面平移（前后按镜头朝向），Q / E 绕目标转，
-   * PageUp / PageDown 抬高、压低视角，+ / − 推近拉远。速度随镜头距离，按住 Shift 三倍
-   */
-  /** keyNav 每帧复用的临时量 */
-  private navSph = new THREE.Spherical()
-  private keyNav(dt: number) {
-    const held = this.navHeld
-    if (!held.size || !dt) return
-    const cam = this.camera
-    const target = this.controls.target
-    const zoom = keyNavStep(held, cam, target, dt, this.navFast, [0.05, this.controls.maxPolarAngle])
-    if (zoom) {
-      const sph = this.navSph.setFromVector3(this.tmp.copy(cam.position).sub(target))
-      sph.radius = Math.min(this.controls.maxDistance, Math.max(this.controls.minDistance, sph.radius * Math.exp(zoom * 1.4 * (this.navFast ? 3 : 1) * dt)))
-      sph.phi = Math.min(this.controls.maxPolarAngle, Math.max(0.05, sph.phi))
-      cam.position.setFromSpherical(sph).add(target)
-    }
-    cam.lookAt(target)
-    this.lastInteract = performance.now()
   }
 
   // —— 昼夜 ——
@@ -343,6 +307,10 @@ export class Scene3D {
   startTour() {
     if (!this.world || this.tour.active) return
     this.pointer = null
+    this.rig.release()
+    // 运镜会贴得很近：近平面收到最小
+    this.camera.near = 0.05
+    this.camera.updateProjectionMatrix()
     this.tour.start(this.camera, this.controls.target)
     this.onTourChange?.(true)
   }
@@ -473,12 +441,14 @@ export class Scene3D {
     this.focusDist = prevFocus > 0 && !moved ? prevFocus + (want - prevFocus) * 0.18 : want
     const focus = this.focusDist
     // 焦点越近弥散圆越大（固定镜头拍更小的物体），拉近时微缩感更强
-    const aperture = this.opts.dof * 22 * Math.min(1.8, Math.sqrt(60 / focus))
+    const aperture = this.opts.dof * 22 * Math.min(1.25, Math.sqrt(60 / focus))
     // 移动中缩小渲染，静止时全分辨率累积成片
     const scale = moved ? this.motionScale : 1
     this.lastScale = moved ? scale : 0
     this.timer.tag = this.lastScale
     this.lights.viewportHeight = this.container.clientHeight * this.renderer.getPixelRatio() * scale
+    rotateShadow(this.sun, moved ? 0 : this.post.samples)
+    if (this.clouds) this.clouds.march.uniforms.uView.value = this.rig.distance
     this.post.render(this.renderer, this.scene, cam, focus, aperture, this.opts.clouds ? this.clouds : null, this.timer, scale)
   }
 
@@ -503,6 +473,7 @@ export class Scene3D {
     if (!px) return
     this.clouds?.setSize(px.w, px.h)
     this.post.setSize(px.w, px.h)
+    this.rig.resized()
     this.labelsDirty = true
   }
 
@@ -550,6 +521,8 @@ export class Scene3D {
       this.clouds.march.uniforms.uSteps.value = q.cloudSteps
       this.clouds.scale = q.cloudScale
     }
+    this.minis.setDensity(q.trees)
+    this.renderer.shadowMap.needsUpdate = true
     this.applyShadow()
     this.resize()
   }
@@ -621,8 +594,7 @@ export class Scene3D {
       u.uSkyTop.value.copy(dl.skyTop)
       u.uSkyHorizon.value.copy(dl.skyHorizon)
     }
-    this.diorama.setLight(dl.light, this.tmpColor.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0.25 * dl.moonUp : dl.sunFade))
-    this.diorama.setSky(dl.night, dl.stars, dl.moonDir, dl.moonUp, dl.twilight)
+    this.diorama.setDaylight(dl)
     if (this.terrainU) {
       this.terrainU.uSun.value.copy(d)
       this.terrainU.uNightGlow.value = dl.cityLights
@@ -648,7 +620,6 @@ export class Scene3D {
     this.post.setExposureComp(dl.exposure, dl.night)
     this.lights.level = dl.cityLights
   }
-  private tmpColor = new THREE.Color()
   /** 最近一次烘焙的地表高度采样（读回按块缓存，重建几何前一直有效） */
   private bakedFn: ((x: number, z: number) => number) | null = null
 
@@ -677,7 +648,8 @@ export class Scene3D {
     this.riverMat = null
 
     const { W, H } = world
-    const ht = new THREE.DataTexture(world.elevation, W, H, THREE.RedFormat, THREE.FloatType)
+    this.relief = shoreRelief(world)
+    const ht = new THREE.DataTexture(this.relief as Float32Array<ArrayBuffer>, W, H, THREE.RedFormat, THREE.FloatType)
     ht.magFilter = THREE.LinearFilter
     ht.minFilter = THREE.LinearFilter
     ht.flipY = false
@@ -697,7 +669,8 @@ export class Scene3D {
     const roughTex = new THREE.CanvasTexture(rough)
     roughTex.flipY = false
     this.maskTex?.dispose()
-    const mk = new THREE.DataTexture(buildMaterialMask(world), W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
+    this.mask = buildMaterialMask({ ...world, elevation: this.relief })
+    const mk = new THREE.DataTexture(this.mask, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
     mk.magFilter = THREE.LinearFilter
     mk.minFilter = THREE.LinearFilter
     mk.needsUpdate = true
@@ -737,7 +710,7 @@ export class Scene3D {
     this.roadMask.renderRoads(this.renderer, world, new THREE.Vector2(SX, this.SZ))
     uniforms.uRoads.value = this.roadMask.rt.texture
     this.waterMat.uniforms.uRoads.value = this.roadMask.rt.texture
-    this.water = new THREE.Mesh(new THREE.BufferGeometry(), this.waterMat)
+    this.water = new THREE.Mesh(new THREE.BufferGeometry(), [this.waterMat, createLakeMaterial(this.waterMat)])
     this.water.renderOrder = 2
     this.group.add(this.water)
     this.post.comp.uniforms.uBox.value.set(-SX / 2, -this.SZ / 2, SX / 2, this.SZ / 2)
@@ -830,10 +803,16 @@ export class Scene3D {
     const base = -4.8 * vs - 1.2
     this.group.add(...this.skirts(w, vs, base))
     this.diorama.setBase(base)
+    const hx = SX / 2
+    const hz = this.SZ / 2
+    const floor = this.diorama.tableY
+    const ground = (x: number, z: number) => (Math.abs(x) <= hx && Math.abs(z) <= hz ? Math.max(0, this.heightAt(x, z)) : floor)
+    // 地面之上只有微缩的树和房子：包络取树高，不逐棵求交
+    this.rig.setWorld({ ground, field: { ceiling: (x, z) => ground(x, z) + 0.15, raycast: () => -1 }, hx, hz, floor, top: 1, K: RIG_K })
     for (const l of this.labelEls) l.pos.y = this.labelY(l.kind, l.pos.x, l.pos.z)
     this.labelsDirty = true
     // 城市灯火钉在真实地表上（随垂直夸张重建）
-    this.lights.build(w, { SX, SZ: this.SZ, height: baked })
+    this.buildPlaces()
     this.buildClouds()
     this.applyLook()
   }
@@ -929,7 +908,7 @@ export class Scene3D {
     const y0 = Math.max(0, Math.min(w.H - 2, Math.floor(gy)))
     const fx = Math.min(1, Math.max(0, gx - x0))
     const fy = Math.min(1, Math.max(0, gy - y0))
-    const e = w.elevation
+    const e = this.relief
     const i = y0 * w.W + x0
     const h = (e[i] * (1 - fx) + e[i + 1] * fx) * (1 - fy) + (e[i + w.W] * (1 - fx) + e[i + w.W + 1] * fx) * fy
     return h * this.vScale
@@ -990,6 +969,8 @@ export class Scene3D {
     const GH = Math.ceil((H - 1) / step) + 1
     const pos = new Float32Array(GW * GH * 3)
     const uv = new Float32Array(GW * GH * 2)
+    /** 离最近湖格的远近：湖里 1，两格半以外 0 */
+    const cover = new Float32Array(GW * GH)
     const dx = SX / (W - 1)
     const dz = this.SZ / (H - 1)
     for (let gy = 0; gy < GH; gy++) {
@@ -997,15 +978,19 @@ export class Scene3D {
         const cx = Math.min(W - 1, gx * step)
         const cy = Math.min(H - 1, gy * step)
         let lv = -Infinity
+        let near = 0
         for (let oy = -2; oy <= 2; oy++) {
           for (let ox = -2; ox <= 2; ox++) {
             const x = cx + ox, y = cy + oy
             if (x < 0 || y < 0 || x >= W || y >= H) continue
             const v = water[y * W + x]
-            if (!Number.isNaN(v) && v > lv) lv = v
+            if (Number.isNaN(v)) continue
+            if (v > lv) lv = v
+            if (v > 0.002) near = Math.max(near, 1 - Math.hypot(ox, oy) / 2.5)
           }
         }
         const k = gy * GW + gx
+        cover[k] = near
         pos[k * 3] = cx * dx - SX / 2
         pos[k * 3 + 1] = lv === -Infinity ? -40 : lv * vs
         pos[k * 3 + 2] = cy * dz - this.SZ / 2
@@ -1016,7 +1001,21 @@ export class Scene3D {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2))
-    g.setIndex(gridIndex(GW, GH))
+    g.setAttribute('aCover', new THREE.BufferAttribute(cover, 1))
+    // 碰到湖的格子单成一组，用湖泊材质；其余（海与陆地下面）仍是一整张
+    const grid = gridIndex(GW, GH).array as Uint32Array
+    const sea: number[] = []
+    const lake: number[] = []
+    for (let i = 0; i < grid.length; i += 6) {
+      const [a, c, b] = [grid[i], grid[i + 1], grid[i + 2]]
+      const d = grid[i + 5]
+      const on = pos[a * 3 + 1] > 0 || pos[b * 3 + 1] > 0 || pos[c * 3 + 1] > 0 || pos[d * 3 + 1] > 0
+      const to = on ? lake : sea
+      for (let j = 0; j < 6; j++) to.push(grid[i + j])
+    }
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(sea.concat(lake)), 1))
+    g.addGroup(0, sea.length, 0)
+    g.addGroup(sea.length, lake.length, 1)
     g.computeBoundingSphere()
     return g
   }
@@ -1097,7 +1096,18 @@ export class Scene3D {
     if (!this.world) return
     this.buildLabels()
     // 地点增删、挪动后灯火跟着走
-    if (this.bakedFn) this.lights.build(this.world, { SX, SZ: this.SZ, height: this.bakedFn })
+    this.buildPlaces()
+  }
+
+  /** 随地点变的实物：夜里的灯火、微缩的城镇与森林（城镇占地处不种树） */
+  private buildPlaces() {
+    const w = this.world
+    const height = this.bakedFn
+    if (!w || !height || !this.patch) return
+    this.lights.build(w, { SX, SZ: this.SZ, height })
+    this.minis.build(w, { SX, SZ: this.SZ, vs: this.vScale, mask: this.mask!, rivers: this.riverList, height, terrain: this.terrainU!, patch: this.patch.u })
+    this.renderer.shadowMap.needsUpdate = true
+    this.post.reset()
   }
 
   /** 只改了某个地点的名字：换那一个地名的文字，不重建整层 */
@@ -1116,6 +1126,7 @@ export class Scene3D {
     this.labelEls = []
     const kinds = new Set(['continent', 'island', 'ocean', 'sea', 'range', 'city', 'capital', 'lake'])
     const sorted = [...w.labels].filter((l) => kinds.has(l.kind)).sort((a, b) => b.weight - a.weight)
+    this.marked = null
     for (const l of sorted.slice(0, 60)) {
       if (l.kind === 'island' && l.weight < 800) continue
       const el = document.createElement('div')
@@ -1125,7 +1136,7 @@ export class Scene3D {
       const z = this.toZ(l.y)
       const pos = new THREE.Vector3(x, this.labelY(l.kind, x, z), z)
       this.labelLayer.appendChild(el)
-      this.labelEls.push({ el, pos, kind: l.kind, w: 0, h: 0, src: l })
+      this.labelEls.push({ el, pos, kind: l.kind, w: 0, h: 0, src: l, x: -1, y: -1 })
     }
     for (const l of this.labelEls) {
       l.w = l.el.offsetWidth
@@ -1138,7 +1149,9 @@ export class Scene3D {
   /** 地名锚点高度：城镇标点钉在地面上，海名贴海面，山脉、大陆等区域名悬在上空 */
   private labelY(kind: string, x: number, z: number) {
     if (kind === 'ocean' || kind === 'sea') return 0.3
-    if (kind === 'city' || kind === 'capital') return this.heightAt(x, z) + 0.01
+    // 悬在微缩城镇的塔尖之上，不挡住城
+    if (kind === 'capital') return this.heightAt(x, z) + 0.5
+    if (kind === 'city') return this.heightAt(x, z) + 0.32
     return this.heightAt(x, z) + 0.6
   }
 
@@ -1168,7 +1181,8 @@ export class Scene3D {
       const vis = this.tmp.z < 1 && Math.abs(this.tmp.x) < 1.1 && Math.abs(this.tmp.y) < 1.1
       // 按缩放层级显隐：远看只显示大地名，近看显示城市
       const minor = l.kind === 'city' || l.kind === 'lake' || l.kind === 'island'
-      const show = vis && (!minor || dist < 70) && !(l.kind === 'continent' && dist < 18)
+      const show = vis && (!minor || dist < 70) && !(l.kind === 'continent' && dist < 18) && !this.behindHills(l.pos)
+      l.x = -1
       l.el.style.opacity = show ? '1' : '0'
       if (!show) continue
       const x = (this.tmp.x * 0.5 + 0.5) * wpx
@@ -1190,9 +1204,73 @@ export class Scene3D {
         continue
       }
       boxes.push(b0, b1, b2, b3)
+      l.x = x
+      l.y = y
       const dot = l.kind === 'capital' ? 3.5 : l.kind === 'city' ? 2.5 : 0
       l.el.style.transform = `translate(${x.toFixed(1)}px, ${(y + dot).toFixed(1)}px) translate(-50%, -100%)`
     }
+  }
+
+  // —— 点选地点 ——
+  /** 点了城镇的地名或标点（点在别处为 null） */
+  onPlace: ((l: Label | null) => void) | null = null
+  private marked: HTMLElement | null = null
+
+  /** 屏幕坐标处的城镇地名：框略放大，手指也点得中 */
+  private placeAt(clientX: number, clientY: number): Label | null {
+    if (!this.opts.labels) return null
+    const r = this.renderer.domElement.getBoundingClientRect()
+    const x = clientX - r.left
+    const y = clientY - r.top
+    for (const l of this.labelEls) {
+      if ((l.kind !== 'city' && l.kind !== 'capital') || l.x < 0) continue
+      if (Math.abs(x - l.x) < Math.max(16, l.w / 2 + 6) && y > l.y - l.h - 6 && y < l.y + 12) return l.src
+    }
+    return null
+  }
+
+  private bindPlaces() {
+    const dom = this.renderer.domElement
+    let down: { x: number; y: number } | null = null
+    dom.addEventListener('pointerdown', (e) => (down = e.button === 0 && e.isPrimary && !this.tour.active ? { x: e.clientX, y: e.clientY } : null))
+    dom.addEventListener('pointerup', (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) this.onPlace?.(this.placeAt(e.clientX, e.clientY))
+      down = null
+    })
+    dom.addEventListener('pointermove', (e) => {
+      if (!e.buttons) dom.style.cursor = this.placeAt(e.clientX, e.clientY) ? 'pointer' : ''
+    })
+  }
+
+  /** 标出一个地点的地名（null 取消）；fly 时镜头飞过去 */
+  markPlace(l: Label | null, fly = false) {
+    this.marked?.classList.remove('sel')
+    const e = l && this.labelEls.find((x) => x.src === l)
+    this.marked = e ? e.el : null
+    this.marked?.classList.add('sel')
+    if (l && fly) {
+      const x = this.toX(l.x)
+      const z = this.toZ(l.y)
+      this.stopTour()
+      this.rig.flyTo(new THREE.Vector3(x, Math.max(0, this.heightAt(x, z)), z), l.kind === 'capital' ? 5.5 : 4.2)
+    }
+  }
+
+  /** 地名是否被山挡在后面：沿视线取样比较地形高度（俯角大时不会被挡，直接略过） */
+  private behindHills(p: THREE.Vector3): boolean {
+    const c = this.camera.position
+    const dx = p.x - c.x
+    const dy = p.y - c.y
+    const dz = p.z - c.z
+    if (-dy > Math.hypot(dx, dz) * 0.7) return false
+    for (let k = 1; k < 40; k++) {
+      const f = k / 40
+      const x = c.x + dx * f
+      const z = c.z + dz * f
+      if (Math.abs(x) > SX / 2 || Math.abs(z) > this.SZ / 2) continue
+      if (this.heightAt(x, z) > c.y + dy * f + 0.08) return true
+    }
+    return false
   }
 
   /** 屏幕坐标 → 格坐标 */
@@ -1232,17 +1310,15 @@ export class Scene3D {
     return null
   }
 
-  resetCamera() {
-    this.camera.position.set(0, 50, 60)
-    this.controls.target.set(0, 0, 0)
-  }
-
   snapshot(): string {
     this.renderFrame()
     return this.renderer.domElement.toDataURL('image/png')
   }
 
 }
+
+/** 镜头的尺度（见 CameraRig 的 K）：最近能推到约 2.5 个单位，离地至少 0.3 */
+const RIG_K = 0.25
 
 /** 高清块网格分辨率 */
 const PATCH_N = 513

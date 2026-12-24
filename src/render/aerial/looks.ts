@@ -36,13 +36,13 @@ export interface Look {
 const BASE: Look = {
   ev: 0,
   temp: 0,
-  saturation: 1.12,
-  contrast: 1.22,
+  saturation: 1.1,
+  contrast: 1.1,
   fade: 0,
   bloom: 0.08,
   halation: 0,
   aberration: 0,
-  vignette: 0.28,
+  vignette: 0.2,
   grain: 0.035,
   grainSize: 1,
   shadowTint: [0.97, 0.99, 1.04],
@@ -122,11 +122,13 @@ export interface Quality {
   accumulate: number
   /** 动态分辨率：镜头移动时渲染缩放的下限（静止时总是全分辨率） */
   minScale: number
+  /** 世界沙盘上树的数量比例 */
+  trees: number
 }
 
 export const QUALITIES: { id: QualityId; name: string; q: Quality }[] = [
-  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, accumulate: 6, minScale: 0.45 } },
-  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, accumulate: 8, minScale: 0.5 } },
-  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, accumulate: 12, minScale: 0.55 } },
-  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, accumulate: 24, minScale: 0.7 } },
+  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, accumulate: 6, minScale: 0.45, trees: 0.35 } },
+  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, accumulate: 8, minScale: 0.5, trees: 0.6 } },
+  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, accumulate: 12, minScale: 0.55, trees: 1 } },
+  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, accumulate: 24, minScale: 0.7, trees: 1 } },
 ]

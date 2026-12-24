@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { NOISE_GLSL } from './aerial/glsl'
+import { BICUBIC_GLSL, NOISE_GLSL } from './aerial/glsl'
 import { BAKED_GLSL } from './aerial/bake'
 import { CARVE_GLSL } from './aerial/rivers3d'
 
@@ -38,8 +38,8 @@ export function createWaterMaterial(
       uSunColor: { value: new THREE.Color(1, 0.95, 0.85) },
       uSkyTop: { value: new THREE.Color('#3f6fa8') },
       uSkyHorizon: { value: new THREE.Color('#bcd3e6') },
-      uDeep: { value: new THREE.Color('#0a3470') },
-      uLake: { value: new THREE.Color('#1f5560') },
+      uDeep: { value: new THREE.Color('#12384a') },
+      uLake: { value: new THREE.Color('#2a5358') },
       uLight: { value: 1 },
       uFogColor: { value: new THREE.Color('#bcd3e6') },
       uFogDensity: { value: 0 },
@@ -59,8 +59,11 @@ export function createWaterMaterial(
 }
 
 const WATER_VERT = /* glsl */ `
+  attribute float aCover;
+  varying float vCover;
   varying vec3 vWorld;
   void main() {
+    vCover = aCover;
     vec4 w = modelMatrix * vec4(position, 1.0);
     vWorld = w.xyz;
     gl_Position = projectionMatrix * viewMatrix * w;
@@ -73,18 +76,21 @@ const RIVER_VERT = /* glsl */ `
   attribute float side;
   attribute float aMouth;
   attribute float aFloor;
+  attribute float aAlong;
   attribute vec2 aCenter;
   ${BAKED_GLSL}
   ${CARVE_GLSL}
   varying vec3 vWorld;
   varying float vSide;
   varying float vMouth;
+  varying float vAlong;
   void main() {
     // 水面：中线处原地面（烘焙高度 + 下切）往下 55% 的下切深度；横向水平，两岸由地形决定
     float c = carveAt(aCenter);
     float h = bakedAt(aCenter).x + c * 0.45;
     vec3 p = vec3(position.x, max(h, aFloor) * uVScale + 0.0008, position.z);
     vSide = side;
+    vAlong = aAlong;
     vMouth = aMouth;
     vWorld = p;
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
@@ -116,8 +122,13 @@ const WATER_FRAG = /* glsl */ `
       #ifdef RIVER
       varying float vSide;
       varying float vMouth;
+      varying float vAlong;
+      #endif
+      #ifdef LAKE
+      varying float vCover;
       #endif
       ${NOISE_GLSL}
+      ${BICUBIC_GLSL}
       ${BAKED_GLSL}
 
       float waves(vec2 p, float lod) {
@@ -141,6 +152,11 @@ const WATER_FRAG = /* glsl */ `
         float depth = level - terrain;
         // 陆地上方：透明提前返回。不用 discard——着色器里有 discard 又写深度时 GPU 无法做提前深度测试，
         // 整张水面（铺满全图，陆地下面也有）的每个像素都会先跑完这段很重的着色再被地形挡掉
+        #ifdef LAKE
+        // 湖面网格比湖大一圈：出湖口下游的地面低于湖面，多出来的水在这里淡出（湖很小，用 discard 不碍事，也不挡住底下的河）
+        float cover = smoothstep(0.02, 0.38, vCover + (vnoise(vWorld.xz * 9.0) - 0.5) * 0.25);
+        if (depth < 0.0 || (level > 0.002 && cover < 0.02)) discard;
+        #endif
         if (depth < 0.0) { gl_FragColor = vec4(0.0); return; }
         #ifdef RIVER
         // 河道：按海水的算法着色，只是水更浑；越近河口越接近海水
@@ -162,7 +178,10 @@ const WATER_FRAG = /* glsl */ `
         float h0 = waves(p, lod);
         float hx = waves(p + vec2(e, 0.0), lod);
         float hz = waves(p + vec2(0.0, e), lod);
-        vec3 n = normalize(vec3(-(hx - h0) / e * 0.05, 1.0, -(hz - h0) / e * 0.05));
+        // 远看时涟漪比像素还细：把起伏收平，散开的反光由下面放宽的高光瓣承担，否则海面是一片颗粒噪点
+        float fine = smoothstep(0.02, 0.12, fw);
+        float slope = 0.05 * (1.0 - 0.9 * fine);
+        vec3 n = normalize(vec3(-(hx - h0) / e * slope, 1.0, -(hz - h0) / e * slope));
 
         vec3 V = normalize(cameraPosition - vWorld);
         vec3 L = normalize(uSunDir);
@@ -204,9 +223,33 @@ const WATER_FRAG = /* glsl */ `
         float diff = (max(L.y, 0.0) * 0.8 + 0.2) * cs;
         vec3 body = bed * T * diff * 1.08 + scatter * (1.0 - T) * (0.6 + 0.4 * cs);
         // 浅水的阳光焦散
-        float caust = dm > 8.0 ? 0.0 : pow(abs(sin(P.x * 38.0 + h0 * 9.0) * sin(P.y * 41.0 - hx * 9.0)), 6.0) * (1.0 - smoothstep(1.0, 8.0, dm)) * lod;
+        // 两层缓缓错动的噪声脊线相叠，成一张连着的光网
+        float caust = 0.0;
+        if (dm < 8.0 && lod > 0.0) {
+          // 光网要比房子细得多，疏了像在水底乱画的线圈；细过像素时淡出
+          vec2 q = P * 44.0 + (vec2(vnoise(P * 21.0), vnoise(P * 21.0 + 31.0)) - 0.5) * 1.8;
+          float fine = 1.0 - smoothstep(0.2, 0.55, length(fwidth(q)));
+          float c1 = 1.0 - abs(vnoise(q + vec2(uTime * 0.16, uTime * 0.09)) * 2.0 - 1.0);
+          float c2 = 1.0 - abs(vnoise(q * 1.37 - vec2(uTime * 0.12, uTime * 0.15) + 7.0) * 2.0 - 1.0);
+          caust = pow(max(c1, c2 * 0.92), 6.0) * (0.35 + 0.65 * c1 * c2) * fine * (1.0 - smoothstep(1.0, 8.0, dm)) * smoothstep(0.2, 1.2, dm) * lod * 0.7;
+        }
         body += vec3(0.9, 1.0, 0.95) * caust * 0.12 * cs;
         body *= uLight;
+
+        #ifdef RIVER
+        // 近看河面：顺流拉长的水纹往下游走，中流深、两边浅而透；入海前隐去
+        float flowK = (1.0 - smoothstep(0.004, 0.02, fw)) * (1.0 - vMouth);
+        if (flowK > 0.0) {
+          vec2 fq = vec2(vAlong, vSide);
+          float st = vnoise(fq * vec2(13.0, 3.0) - vec2(uTime * 0.45, 0.0)) * 0.6 + vnoise(fq * vec2(34.0, 6.5) - vec2(uTime * 0.9, 4.0)) * 0.4;
+          float shoal = smoothstep(0.35, 0.8, abs(vSide) + (st - 0.5) * 0.25);
+          body *= 1.0 + ((st - 0.5) * 0.7 - 0.12) * flowK;
+          body = mix(body, body * vec3(1.25, 1.2, 0.95) + bed * diff * uLight * 0.16, shoal * 0.7 * flowK);
+          n = normalize(n + vec3(st - 0.5, 0.0, 0.5 - st) * 0.22 * flowK);
+          // 水面上零星的亮纹
+          body += vec3(0.75, 0.88, 0.9) * uLight * diff * smoothstep(0.66, 0.82, st) * 0.16 * flowK;
+        }
+        #endif
 
         // —— 反射 ——
         vec3 R = reflect(-V, n);
@@ -223,10 +266,14 @@ const WATER_FRAG = /* glsl */ `
         // 高光抗锯齿：法线在一个像素内变化越大，高光瓣放得越宽（按能量归一，总亮度不变），
         // 否则亚像素的闪点会在镜头移动时逐帧跳动
         vec3 dn = fwidth(n);
-        float nv = min(dot(dn, dn) * 4.0, 1.0);
+        float nv = min(dot(dn, dn) * 4.0 + 0.02 * fine, 1.0);
         float e1 = 900.0 / (1.0 + 900.0 * nv);
         float e2 = 120.0 / (1.0 + 120.0 * nv);
         float spec = pow(nh, e1) * 3.5 * (e1 + 2.0) / 902.0 + pow(nh, e2) * 0.35 * (e2 + 2.0) / 122.0 + pow(nh, 14.0) * 0.04;
+        #ifdef RIVER
+        // 窄河的反光收着些：整段河面一齐过曝就成了一条白带
+        spec = spec * 0.45 / (1.0 + spec * 1.2);
+        #endif
         col += uSunColor * spec * sunUp * cs;
 
         // —— 碎浪 ——
@@ -260,7 +307,10 @@ const WATER_FRAG = /* glsl */ `
         #ifndef RIVER
         // 航线：海面上一道淡白虚线
         if (uRoadOn > 0.5 && !lake && !outside) {
-          float route = texture2D(uRoads, uv).g;
+          float route = min(texBicubic(uRoads, uv, vec2(textureSize(uRoads, 0)), dFdx(uv), dFdy(uv)).g * 1.45, 1.0);
+          // 拉近时只留条带正中的细线，也更淡：不然一段虚线比城还粗
+          float close = 1.0 - smoothstep(0.004, 0.03, fw);
+          route = mix(route, smoothstep(0.78, 1.0, route) * 0.4, close);
           col = mix(col, vec3(0.92, 0.96, 0.97) * uLight, route * 0.55);
         }
         #endif
@@ -283,7 +333,11 @@ const WATER_FRAG = /* glsl */ `
         #ifdef RIVER
         // 河岸柔边；入海后与下面的海水叠在一起，逐渐隐去
         alpha *= 1.0 - smoothstep(0.85, 1.0, abs(vSide));
-        alpha *= 1.0 - smoothstep(0.35, 1.0, vMouth);
+        alpha *= 1.0 - smoothstep(0.1, 0.8, vMouth);
+        #endif
+
+        #ifdef LAKE
+        if (lake) alpha *= cover;
         #endif
 
         // 空气透视
@@ -296,6 +350,18 @@ const WATER_FRAG = /* glsl */ `
         #include <colorspace_fragment>
       }
     `
+
+/** 湖泊材质：同一个水体着色器，另按离湖的远近淡出（uniform 与海水共用） */
+export function createLakeMaterial(water: THREE.ShaderMaterial) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: true,
+    defines: { LAKE: 1 },
+    uniforms: water.uniforms,
+    vertexShader: WATER_VERT,
+    fragmentShader: WATER_FRAG,
+  })
+}
 
 /**
  * 河流材质：与海水、湖水同一个水体着色器（#define RIVER），共用全部 uniform，

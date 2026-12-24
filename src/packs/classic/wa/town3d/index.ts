@@ -33,4 +33,5 @@ export const kit: TownKit = {
     haystack: { foot: 0.9, body: 0.7, top: 1.6 },
   },
   flora,
+  mini: { roof: 'gable', plan: 'grid', walls: ['#8a7055', '#e2dccd', '#a08a6c'], roofs: ['#4a5057', '#565b61', '#6d5f4e'], landmark: 'keep', landmarkRoof: '#4d5f66', rampart: '#8c8a84', size: [0.064, 0.048, 0.05] },
 }

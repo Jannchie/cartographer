@@ -33,6 +33,7 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uFogDensity;
   uniform float uFogHeight;
   uniform vec4 uBox;
+  uniform float uBoxTop;
   uniform vec4 uSub;
   uniform sampler2D uAO;
   uniform float uAoAmt;
@@ -71,10 +72,11 @@ const COMPOSITE_FRAG = /* glsl */ `
       vec3 rd = wp - uCamPos;
       float t = length(rd);
       rd /= t;
-      // 空气只在沙盘上方的方柱里：视线与方柱求交，只积分这一段（桌面、底座不被染成天色）
+      // 空气只在沙盘上方的方柱里：视线与方柱求交，只积分这一段（桌面、底座不被染成天色）。
+      // 方柱有顶：从高处俯视时视线只穿过薄薄一层，画面通透；平视时穿过整层，远处才蒙霾
       vec3 inv = 1.0 / mix(rd, vec3(1e-6), vec3(lessThan(abs(rd), vec3(1e-6))));
       vec3 b0 = (vec3(uBox.x, -1.0, uBox.y) - uCamPos) * inv;
-      vec3 b1 = (vec3(uBox.z, 1e4, uBox.w) - uCamPos) * inv;
+      vec3 b1 = (vec3(uBox.z, uBoxTop, uBox.w) - uCamPos) * inv;
       vec3 tn = min(b0, b1);
       vec3 tf = max(b0, b1);
       float ta = max(max(max(tn.x, tn.y), tn.z), 0.0);
@@ -418,6 +420,8 @@ export interface CloudLayer {
 const hdr = (w = 1, h = 1) =>
   new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })
 
+const near = (a: THREE.Matrix4, b: THREE.Matrix4) => a.elements.every((v, i) => Math.abs(v - b.elements[i]) < 1e-5)
+
 export class PostPipeline {
   readonly sceneRT: THREE.WebGLRenderTarget
   private hdrRT = hdr()
@@ -474,6 +478,7 @@ export class PostPipeline {
       uFogDensity: { value: 0.035 },
       uFogHeight: { value: 0.5 },
       uBox: { value: new THREE.Vector4(-1e4, -1e4, 1e4, 1e4) },
+      uBoxTop: { value: 10 },
       uSub: { value: this.sub },
       uAO: { value: this.empty },
       uAoAmt: { value: 0 },
@@ -639,10 +644,14 @@ export class PostPipeline {
     this.samples = 0
   }
 
-  /** 镜头（位置、朝向、投影）自上一帧起是否变了；变了就重新累积 */
+  /**
+   * 镜头（位置、朝向、投影）是否变了；变了就重新累积。
+   * 位置与朝向留 1e-5 的容差（约百分之几个像素）：停住的镜头每帧仍要过一遍落地约束，末几位小数会来回跳，
+   * 逐位比较会把它一直当成在动，画面就停在低分辨率、不累积的状态。比的是上次认定的位置，慢慢挪也不会漏。
+   */
   cameraChanged(camera: THREE.PerspectiveCamera) {
     camera.updateMatrixWorld()
-    if (this.lastView.equals(camera.matrixWorld) && this.lastProj.equals(camera.projectionMatrix)) return false
+    if (near(this.lastView, camera.matrixWorld) && this.lastProj.equals(camera.projectionMatrix)) return false
     this.lastView.copy(camera.matrixWorld)
     this.lastProj.copy(camera.projectionMatrix)
     this.samples = 0
