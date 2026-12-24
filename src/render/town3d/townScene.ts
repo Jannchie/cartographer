@@ -6,7 +6,7 @@ import type { MapLabel, Settlement } from '../../settlement/types'
 import { isTypingTarget } from '../keys'
 import { PostPipeline } from '../aerial/post'
 import type { GpuTimer } from '../aerial/gpuTimer'
-import { adaptMotionScale, createCanvasRenderer, fitCanvas, PerfOverlay } from '../aerial/stage'
+import { adaptMotionScale, createCanvasRenderer, fitCanvas, intervalCost, PerfOverlay, SlowGuard } from '../aerial/stage'
 import { QUALITIES, type Look, type QualityId } from '../aerial/looks'
 import { Diorama } from '../aerial/diorama'
 import { daylight, type Daylight } from '../aerial/daylight'
@@ -152,6 +152,9 @@ export class TownScene {
   private detailTimer = 0
   private bakeTimer = 0
   private motionScale = 1
+  private slow = new SlowGuard()
+  /** 缩放降到底仍然卡：交给界面降一档画质 */
+  onSlow: (() => void) | null = null
   private lastScale = 0
   /** 指针在画面上的位置（鼠标悬停、拖动时）：对焦在它所指的表面上；没有时对在画面中心 */
   private pointer: { x: number; y: number } | null = null
@@ -604,7 +607,6 @@ export class TownScene {
   private applyQuality() {
     const q = this.quality
     const cap = this.renderer.capabilities
-    this.renderer.setPixelRatio(Math.min(q.pixelRatio, window.devicePixelRatio))
     this.post.setQuality(q, cap.maxSamples)
     this.shadows.setSize(Math.min(q.shadowMap, cap.maxTextureSize))
     this.applyShadowSoft()
@@ -658,6 +660,8 @@ export class TownScene {
     this.raf = 0
     if (!this.active || !this.ready) return
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0
+    // 没有 GPU 计时扩展时退回用帧间隔估计（上一帧也在移动才算数）
+    if (!this.timer.supported && this.lastScale > 0 && this.lastFrame) this.adaptScale(now - this.lastFrame, this.lastScale, true)
     this.lastFrame = now
     let busy: boolean
     if (this.tour.active) {
@@ -766,8 +770,12 @@ export class TownScene {
   }
 
   /** 按一帧移动中的实测耗时调节缩放（同世界沙盘，目标 60 fps） */
-  private adaptScale(ms: number, scale: number) {
-    this.motionScale = adaptMotionScale(this.motionScale, ms, scale, 1000 / 60, this.quality.minScale)
+  private adaptScale(ms: number, scale: number, interval = false) {
+    if (interval && ms > 400) return
+    const target = 1000 / 60
+    const min = this.quality.minScale
+    if (this.slow.feed(ms, scale, min)) this.onSlow?.()
+    this.motionScale = adaptMotionScale(this.motionScale, interval ? intervalCost(ms, target) : ms, scale, target, min)
   }
 
   /** 地面高清块跟着视点（镜头停稳后）：一次画一级，还有没画的再醒一帧接着画 */
@@ -889,7 +897,7 @@ export class TownScene {
   }
 
   private resize() {
-    const px = fitCanvas(this.renderer, this.camera, this.container)
+    const px = fitCanvas(this.renderer, this.camera, this.container, this.quality.pixelRatio)
     if (!px) return
     this.post.setSize(px.w, px.h)
     this.u.uMinNdc.value = 4 / Math.max(1, px.h)

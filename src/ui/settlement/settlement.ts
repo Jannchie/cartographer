@@ -30,7 +30,8 @@ import { narrow } from '../sheet'
 import { defaultRegions, type SettleRegion } from '../../settlement/regions'
 import { TownScene, type Town3DOptions } from '../../render/town3d/townScene'
 import { buildTown } from '../../render/town3d/massing'
-import { LOOKS, QUALITIES, type Look, type QualityId } from '../../render/aerial/looks'
+import { LOOKS, type Look } from '../../render/aerial/looks'
+import { lowerQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
 
 /**
@@ -89,7 +90,9 @@ export type SettleTab = 'gen' | 'features' | 'style' | 'stats' | 'areas'
 export type SettleMode = 'map' | 'areas' | 'sandbox'
 
 /** 沙盘选项：存在本机（与世界沙盘的选项分开）；其中的地面风格是对聚落图主题的引用 */
-const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: string }>('town3d', { ground: groundStyles }, startNotices)
+const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: string; qualityPicked: boolean }>('town3d', { ground: groundStyles }, startNotices)
+/** 画质是自己选的（早先的存档没记这一项：不是默认的「高」就算选过）：自动降档不动它 */
+let qualityPicked = town3dSaved.qualityPicked ?? (!!town3dSaved.quality && town3dSaved.quality !== 'high')
 const lookOf = (id: string): Look => structuredClone((LOOKS.find((l) => l.id === id) ?? LOOKS[0]).look)
 export const ss = reactive({
   params: initialParams,
@@ -140,7 +143,7 @@ export const ss = reactive({
     dof: town3dSaved.dof ?? 0.2,
     stage: town3dSaved.stage ?? true,
     labels: town3dSaved.labels ?? true,
-    quality: (QUALITIES.some((q) => q.id === town3dSaved.quality) ? town3dSaved.quality : 'high') as QualityId,
+    quality: startQuality('town', qualityPicked ? town3dSaved.quality : null),
     shadowSoftness: town3dSaved.shadowSoftness ?? 2,
     look: lookOf(town3dSaved.lookId ?? LOOKS[0].id),
     lookId: town3dSaved.lookId ?? LOOKS[0].id,
@@ -868,6 +871,12 @@ async function showTown() {
     try {
       town = markRaw(new TownScene(townHost, townOpts()))
       town.onTourChange = (on) => (ss.touring = on)
+      town.onSlow = () => {
+        const q = qualityPicked ? null : lowerQuality('town', ss.town.quality)
+        if (!q) return
+        ss.town.quality = q
+        town?.setOptions({ quality: q })
+      }
       town.rig.onView = (deg, top) => (ss.compass = { deg, top })
       town.onSnapshot = (s) => {
         st = markRaw(s)
@@ -915,6 +924,7 @@ let townSaveTimer = 0
 export function setTown3d(patch: Partial<typeof ss.town>) {
   const look = dioramaOf(ss.town.ground)
   Object.assign(ss.town, patch)
+  if (patch.quality) qualityPicked = true
   if (patch.ground) {
     town?.setGroundStyle(patch.ground)
     // 体块的配色取地面主题的沙盘配色：换了一套配色就重建体块
@@ -928,7 +938,7 @@ export function setTown3d(patch: Partial<typeof ss.town>) {
   clearTimeout(townSaveTimer)
   townSaveTimer = window.setTimeout(() => {
     const { look: _look, ...save } = toRaw(ss.town)
-    storeSet('town3d', JSON.stringify(save))
+    storeSet('town3d', JSON.stringify({ ...save, qualityPicked }))
   }, 300)
 }
 export function pickTownLook(id: string) {
