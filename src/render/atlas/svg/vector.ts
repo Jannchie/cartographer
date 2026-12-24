@@ -170,7 +170,7 @@ export async function buildAtlasBase(world: World, rivers: SmoothRiver[], id: St
   })
   const mapRect = `M0 0L${MW} 0L${MW} ${MH}L0 ${MH}Z`
   if (theme.paperTexture !== false) {
-    list.path('map', mapRect, { fill: { pattern: 'blotP', alpha: 1 }, opacity: brown ? 0.5 : 0.45 })
+    list.path('map', mapRect, { fill: { pattern: 'blotP', alpha: 1 }, opacity: theme.paperTexture ?? (brown ? 0.5 : 0.45) })
     list.path('map', mapRect, { fill: { pattern: 'grainP', alpha: 1 }, opacity: brown ? 0.5 : 0.3 })
   }
   list.filters.set(

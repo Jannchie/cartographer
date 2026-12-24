@@ -32,7 +32,7 @@ export const atlasLabelK = (S: number) => 2 / S
 
 /** 带避让的注记排布：按重要度依次放置，放不下就在附近换位，再不行就舍弃 */
 /** 默认不描边的注记：大字直接压在浅色底图上 */
-const NO_HALO = ['ocean', 'sea', 'bay', 'continent']
+const NO_HALO = ['ocean', 'sea', 'bay']
 
 export class LabelLayer {
   private placed: Box[] = []
@@ -103,7 +103,7 @@ export class LabelLayer {
       case 'bay':
         return base(f(`${it} 500`, 1, zh ? L.display : L.text), L.water, 0.18, false)
       case 'continent':
-        return base(f('600', 4 + 3 * logT(share, 0.02, 0.25), L.display), L.land, 0.55, true)
+        return base(f('600', 4 + 3 * logT(share, 0.02, 0.25), L.display), L.land, 0.55 + 0.75 * logT(share, 0.02, 0.25), true)
       case 'realm':
         return base(f('600', 2 + 3 * logT(share, 0.004, 0.08), L.display), L.land, 0.35, true)
       case 'island':
@@ -593,10 +593,12 @@ export class LabelLayer {
       const r = Math.max(30 * k, Math.min(120 * k, l.span * S * 0.25))
       const offs = [[0, 0], [0, -r * 0.5], [0, r * 0.5], [-r, 0], [r, 0], [-r, -r * 0.6], [r, r * 0.6], [r, -r * 0.6], [-r, r * 0.6], [-2 * r, 0], [2 * r, 0], [0, -r], [0, r]]
       const water = l.kind === 'ocean' || l.kind === 'sea'
+      // 大陆名、洋名略微倾斜时看着像没摆正：倾角小就放平
+      const angle = st.vertical || flat || ((it.kind === 'continent' || it.kind === 'ocean') && Math.abs(l.angle) < 0.22) ? 0 : l.angle
       for (const [ox, oy] of offs) {
         const i = Math.round(l.y + oy / S) * world.W + Math.round(l.x + ox / S)
         if (water && !(world.elevation[i] < 0)) continue
-        if (this.text(name, l.x * S + ox, l.y * S + oy, st.vertical || flat ? 0 : l.angle, st, true, undefined, water, undefined, areaOf(it))) break
+        if (this.text(name, l.x * S + ox, l.y * S + oy, angle, st, true, undefined, water, undefined, areaOf(it))) break
       }
     }
   }

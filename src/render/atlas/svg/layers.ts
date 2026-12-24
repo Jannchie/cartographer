@@ -49,14 +49,14 @@ export class Layers {
   /** 填充"场 ≥ level"的区域 */
   fill(field: ArrayLike<number>, level: number, color: string, opacity = 1, o: LayerOpt = {}) {
     const d = pathData(contours(field, this.W, this.H, level, true, this.grid(field, true)), this.S, { closed: true, tol: o.tol ?? 0.35, minArea: o.minArea ?? 1.5 })
-    this.list.path('map', d, { fill: toFill(color, opacity), stroke: o.stroke, filter: o.filter, clip: o.clip })
+    this.list.path('map', d, { fill: toFill(color, opacity), stroke: o.stroke && { ...o.stroke, fine: true }, filter: o.filter, clip: o.clip })
     return d
   }
 
   /** 等值线 */
   line(field: ArrayLike<number>, level: number, color: string, width: number, opacity = 1, dash?: number[], o: LayerOpt = {}) {
     const d = pathData(contours(field, this.W, this.H, level, false, this.grid(field, false)), this.S, { closed: true, tol: o.tol ?? 0.35, minArea: 0.8 })
-    this.list.path('map', d, { stroke: { color, alpha: opacity, width, dash, cap: 'round', join: 'round' }, filter: o.filter })
+    this.list.path('map', d, { stroke: { color, alpha: opacity, width, dash, cap: 'round', join: 'round', fine: true }, filter: o.filter })
   }
 
   /** 整个地图框的矩形 */

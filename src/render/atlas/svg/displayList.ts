@@ -23,7 +23,12 @@ export interface Stroke {
   dash?: number[]
   cap?: CanvasLineCap
   join?: CanvasLineJoin
+  /** 放大地图时线宽长得比地图慢（岸线、等值线）：照地图放大的话近看成了粗黑边，把窄海峡挤死。只影响屏幕上的预览，导出的图不变 */
+  fine?: boolean
 }
+
+/** 线宽开始放慢的倍率（屏幕上的 CSS 像素 ÷ 页面像素）；再往上按倍率的平方根长 */
+const FINE_FROM = 1.1
 
 export interface PathItem {
   k: 'path'
@@ -446,8 +451,9 @@ export class DisplayList {
    * 绘制到 Canvas：scale 为页面像素 → 画布像素的缩放，(ox, oy) 为页面原点在画布上的位置。
    * 只绘制包围盒与画布可见区相交的指令；only 给出时只画这一层（图框模式下地图与图廓分开画）。
    * mapText 为假时不画地图里的注记（查看器把它们另画在注记层上，见 renderLabels）。
+   * zoom 是屏幕上看到的倍率（与像素比、导出分辨率无关），fine 的线按它收细；整张导出时不给
    */
-  render(ctx: CanvasRenderingContext2D, scale: number, ox: number, oy: number, only?: 'page' | 'map', mapText = true) {
+  render(ctx: CanvasRenderingContext2D, scale: number, ox: number, oy: number, only?: 'page' | 'map', mapText = true, zoom = 1) {
     const cw = ctx.canvas.width
     const ch = ctx.canvas.height
     // 可见区（页面坐标）
@@ -455,6 +461,7 @@ export class DisplayList {
     const vy0 = -oy / scale
     const vx1 = (cw - ox) / scale
     const vy1 = (ch - oy) / scale
+    this.fineK = Math.min(1, Math.sqrt(FINE_FROM / zoom))
     ctx.save()
     ctx.setTransform(scale, 0, 0, scale, ox, oy)
     this.resetText()
@@ -772,6 +779,7 @@ export class DisplayList {
     return out
   }
 
+  private fineK = 1
   private drawPath(ctx: CanvasRenderingContext2D, it: PathItem) {
     if (!it.p2d) it.p2d = new Path2D(it.d)
     ctx.save()
@@ -815,7 +823,7 @@ export class DisplayList {
     if (s) {
       ctx.globalAlpha = it.opacity * s.alpha
       ctx.strokeStyle = s.color
-      ctx.lineWidth = s.width
+      ctx.lineWidth = s.fine ? s.width * this.fineK : s.width
       ctx.lineCap = s.cap ?? 'butt'
       ctx.lineJoin = s.join ?? 'miter'
       ctx.setLineDash(s.dash ?? [])

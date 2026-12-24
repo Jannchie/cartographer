@@ -134,8 +134,8 @@ export interface Theme {
   political: PoliticalLook
   /** 政区专题风格：政区开关为"无"时也按这个模式着色 */
   politicalDefault?: PoliticalMode
-  /** 纸纹（水渍、颗粒），默认有；游戏地图这类非纸质风格关掉 */
-  paperTexture?: boolean
+  /** 纸纹（水渍、颗粒），默认有，false 关掉（游戏地图这类非纸质的风格）。数字是水渍的浓淡（默认 0.45）：底色浅而冷的图上水渍像没擦净的污迹，要淡 */
+  paperTexture?: false | number
   /** 做旧（矢量版）：水渍偏褐、四角有焦边 */
   aged?: boolean
   labels: LabelTheme
