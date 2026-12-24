@@ -57,6 +57,8 @@ export class AtlasViewer {
   private detail = document.createElement('canvas')
   private labels = document.createElement('canvas')
   private labelsRaf = 0
+  /** 图廓层里压在地图上的图廓件（舞台坐标），注记让开 */
+  private keepOut: [number, number, number, number][] = []
   /** 地图层的容器：图框模式下按图框内框裁切 */
   private wrap = document.createElement('div')
   private chromeCanvas = document.createElement('canvas')
@@ -171,6 +173,7 @@ export class AtlasViewer {
     if (!w || !h) return
     const box = this.frameBox()
     const list = this.chrome(w, h, box, this.view.k)
+    this.keepOut = list.keepOut
     const cc = this.chromeCanvas
     fitCanvas(cc, w, h, dpr)
     const ctx = cc.getContext('2d')!
@@ -347,7 +350,7 @@ export class AtlasViewer {
     // 图框模式下只有图框内框露出来：面状注记挪位时只在这里面找地方
     const f = this.chrome ? this.frameBox() : null
     const vis: [number, number, number, number] | undefined = f ? [f.x * dpr, f.y * dpr, (f.x + f.w) * dpr, (f.y + f.h) * dpr] : undefined
-    list.renderLabels(ctx, k * dpr, x * dpr, y * dpr, kl / k, vis, MIN_LABEL_PX * dpr, dpr)
+    list.renderLabels(ctx, k * dpr, x * dpr, y * dpr, kl / k, vis, MIN_LABEL_PX * dpr, dpr, this.chrome ? this.keepOut.map((b) => [b[0] * dpr, b[1] * dpr, b[2] * dpr, b[3] * dpr]) : [])
   }
 
   private resetTiles() {

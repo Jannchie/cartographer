@@ -108,6 +108,8 @@ interface LabelFrame {
   moved: Map<LabelArea, [number, number] | null>
   slid: Map<[number, number][], number>
   curves: Map<[number, number][], Curve>
+  /** 图廓件占的位置（段坐标），面状注记挪开 */
+  avoid: BBox[]
   /** 登记一组画了的注记的包围盒 */
   take: (b: BBox) => void
 }
@@ -373,6 +375,8 @@ export class DisplayList {
   furniture = false
   /** 注记按设计字号显示时的倍率（每页面像素多少 CSS 像素）：地图注记的页面字号 = 设计字号 ÷ labelK（见 labelSize） */
   labelK = 1
+  /** 图廓层：压在地图上的图廓件（比例尺）占的位置，放大了的地图注记要让开（页面坐标） */
+  keepOut: BBox[] = []
   private patternCache = new Map<string, CanvasPattern>()
   /** 沿路径可滑动的注记：路径的累计弧长、整条注记的半长与字的半径（段坐标，首次画注记时统计） */
   private curves: Map<[number, number][], Curve> | null = null
@@ -503,9 +507,10 @@ export class DisplayList {
    * 只画地图里的注记（连同带锚点的符号），每条注记以锚点为中心再缩放 s 倍（相对地图；查看器按字号体系算出，见 AtlasViewer.drawLabels）。
    * 参数与 render 相同（整张页面坐标 → 画布）。
    * s ≤ 1 时注记比排布时小，彼此不会压到；s > 1 时按排布时的优先顺序占位，压到已画注记的这一帧不画（放大地图后再出现）。
+   * 放大了的注记越出地图边的往里收（见 inward），也不画在 keepOut（画布坐标）里。
    * minPx：屏幕上的最小字号（画布像素）；缩放后仍低于它的注记（附注、测深数字）单独放大到它，同样不压已画的注记。
    */
-  renderLabels(ctx: CanvasRenderingContext2D, scale: number, ox: number, oy: number, s: number, vis?: BBox, minPx = 0, dpr = 1) {
+  renderLabels(ctx: CanvasRenderingContext2D, scale: number, ox: number, oy: number, s: number, vis?: BBox, minPx = 0, dpr = 1, keepOut: readonly BBox[] = []) {
     const cw = ctx.canvas.width
     const ch = ctx.canvas.height
     const x0 = -ox / scale - this.M
@@ -527,6 +532,7 @@ export class DisplayList {
       // 沿路径滑动的注记这一帧的中点弧长（同一条注记算一次）
       slid: new Map(),
       curves: this.curves ?? (this.curves = this.collectCurves()),
+      avoid: [],
       take: () => {},
     }
     ctx.save()
@@ -558,6 +564,8 @@ export class DisplayList {
       if (!keys) big.push(b)
       else for (const k of keys) (grid.get(k) ?? grid.set(k, []).get(k)!).push(b)
     }
+    const toSeg = (b: BBox): BBox => [(b[0] - ox) / scale - this.M, (b[1] - oy) / scale - this.M, (b[2] - ox) / scale - this.M, (b[3] - oy) / scale - this.M]
+    frame.avoid = keepOut.map(toSeg)
     const hits = (b: BBox) => {
       if (big.some((q) => overlap(b, q))) return true
       const keys = cellsOf(b)
@@ -574,6 +582,7 @@ export class DisplayList {
       if (gs > 1.0001) grown.push([g, gs])
       else this.drawGroup(ctx, g, gs, frame)
     }
+    for (const b of frame.avoid) frame.take(b)
     for (const [g, gs] of grown) this.drawGroup(ctx, g, gs, frame, hits)
     // 可省略的注记最后按 rank 占位：还没放大到它那一层的、整组在视口外的先跳过（这类注记数量多，逐组细算太费）
     const css = scale / dpr
@@ -635,6 +644,7 @@ export class DisplayList {
       box[3] = Math.max(box[3], d)
     }
     const fs = g.fs
+    const [ex, ey] = s > 1.0001 ? this.inward(g, s, edgePad(frame)) : [0, 0]
     for (const it of g.items) {
       const b = it.bbox
       if (it.k !== 'text') {
@@ -687,9 +697,10 @@ export class DisplayList {
       if (it.area) {
         const key = it.area
         let d = moved.get(key)
-        if (d === undefined) moved.set(key, (d = placeLabel(key, gx, gy, s, v, scale)))
+        if (d === undefined) moved.set(key, (d = placeLabel(key, gx, gy, s, v, scale, frame.avoid)))
         if (d) [dx, dy] = d
       }
+      if (!dx && !dy) [dx, dy] = [ex, ey]
       const cx = (b[0] + b[2]) / 2
       const cy = (b[1] + b[3]) / 2
       grow(gx + dx + (cx - hw0 - gx) * s, gy + dy + (cy - hh0 - gy) * s, gx + dx + (cx + hw0 - gx) * s, gy + dy + (cy + hh0 - gy) * s)
@@ -713,6 +724,37 @@ export class DisplayList {
     if (hits && hits(box)) return
     frame.take(box)
     for (const f of plan) f()
+  }
+
+  /**
+   * 一组注记放大 s 倍后越出地图边（会被裁掉半截）时，字要平移多少才整条留在图里。
+   * 名字写在符号一侧的（城名在圆点右边）翻到另一侧；其余的贴着边往里收。只看地图自己的边，拖动平移时不会跳
+   */
+  private inward(g: LabelGroup, s: number, pad: number): [number, number] {
+    const T: BBox = [Infinity, Infinity, -Infinity, -Infinity]
+    let mark: [number, number] | null = null
+    for (const it of g.items) {
+      if (it.k !== 'text') {
+        mark = it.g!
+        continue
+      }
+      if (it.along) return [0, 0]
+      const [gx, gy] = it.g ?? anchorOf(it)
+      const b = it.bbox
+      T[0] = Math.min(T[0], gx + (b[0] + 3 - gx) * s)
+      T[1] = Math.min(T[1], gy + (b[1] + g.fs * 0.65 - gy) * s)
+      T[2] = Math.max(T[2], gx + (b[2] - 3 - gx) * s)
+      T[3] = Math.max(T[3], gy + (b[3] - g.fs * 0.65 - gy) * s)
+    }
+    const into = (a: number, b: number, size: number) => (b - a > size - pad * 2 ? 0 : a < pad ? pad - a : b > size - pad ? size - pad - b : 0)
+    const dx = into(T[0], T[2], this.MW)
+    const dy = into(T[1], T[3], this.MH)
+    if (!mark) return [dx, dy]
+    if (!dx) return [0, 0]
+    // 字在符号上方或下方（横向盖过符号）时照样往里收，在左右两侧时翻面
+    if (T[0] < mark[0] && T[2] > mark[0]) return [dx, 0]
+    const flip = mark[0] * 2 - T[0] - T[2]
+    return into(T[0] + flip, T[2] + flip, this.MW) ? [0, 0] : [flip, 0]
   }
 
   private collectCurves() {
@@ -908,8 +950,12 @@ function splitPath(it: PathItem): PathItem[] | null {
 /** 面状注记上次挪到的位置（段坐标）：还放得下就不动，拖动平移时注记不跟着视口乱跳 */
 const lastSpot = new WeakMap<LabelArea, [number, number]>()
 
-/** 以 (x, y) 为中心、半宽 hw 半高 hh 的框整个在 v 里、盖住的位图格子都在区域里 */
-function fits(m: AreaMask, x: number, y: number, hw: number, hh: number, v: BBox) {
+/** 以 (x, y) 为中心、半宽 hw 半高 hh 的框压到 avoid 里的哪一个 */
+const blocked = (avoid: readonly BBox[], x: number, y: number, hw: number, hh: number) => avoid.some((b) => x - hw < b[2] && x + hw > b[0] && y - hh < b[3] && y + hh > b[1])
+
+/** 以 (x, y) 为中心、半宽 hw 半高 hh 的框整个在 v 里、不压 avoid、盖住的位图格子都在区域里 */
+function fits(m: AreaMask, x: number, y: number, hw: number, hh: number, v: BBox, avoid: readonly BBox[]) {
+  if (blocked(avoid, x, y, hw, hh)) return false
   if (x - hw < v[0] || x + hw > v[2] || y - hh < v[1] || y + hh > v[3]) return false
   const i0 = Math.floor((x - hw - m.x0) / m.cell)
   const i1 = Math.floor((x + hw - m.x0) / m.cell)
@@ -927,12 +973,12 @@ function fits(m: AreaMask, x: number, y: number, hw: number, hh: number, v: BBox
  *   上一帧的位置仍放得下、又不比新找的远出太多时留在原地，免得来回跳
  * 露出来的部分哪里都放不下时返回 null（照原位置画，露多少算多少）
  */
-function placeLabel(A: LabelArea, gx: number, gy: number, s: number, v: BBox, scale: number): [number, number] | null {
+function placeLabel(A: LabelArea, gx: number, gy: number, s: number, v: BBox, scale: number, avoid: readonly BBox[]): [number, number] | null {
   const hw = (A.w * s) / 2
   const hh = (A.h * s) / 2
   const m = A.mask
   // 原位置整条露着：不动（排版时定好的位置，不再按区域检查——片区名常比片区还宽）
-  if (gx - hw >= v[0] && gx + hw <= v[2] && gy - hh >= v[1] && gy + hh <= v[3]) return remember(A, gx, gy, gx, gy)
+  if (gx - hw >= v[0] && gx + hw <= v[2] && gy - hh >= v[1] && gy + hh <= v[3] && !blocked(avoid, gx, gy, hw, hh)) return remember(A, gx, gy, gx, gy)
   if (v[2] - v[0] < hw * 2 || v[3] - v[1] < hh * 2) return forget(A)
   // 区域里最宽敞处也放不下、区域根本不在视口里：不必找
   const room = roomOf(m)
@@ -941,11 +987,11 @@ function placeLabel(A: LabelArea, gx: number, gy: number, s: number, v: BBox, sc
   if (o[2] < v[0] || o[0] > v[2] || o[3] < v[1] || o[1] > v[3]) return forget(A)
   const cx = Math.min(v[2] - hw, Math.max(v[0] + hw, gx))
   const cy = Math.min(v[3] - hh, Math.max(v[1] + hh, gy))
-  if (fits(m, cx, cy, hw, hh, v)) return remember(A, cx, cy, gx, gy)
-  const found = nearestFit(m, cx, cy, hw, hh, v, scale)
+  if (fits(m, cx, cy, hw, hh, v, avoid)) return remember(A, cx, cy, gx, gy)
+  const found = nearestFit(m, cx, cy, hw, hh, v, scale, avoid)
   if (!found) return forget(A)
   const prev = lastSpot.get(A)
-  if (prev && fits(m, prev[0], prev[1], hw, hh, v) && Math.hypot(prev[0] - cx, prev[1] - cy) <= Math.hypot(found[0] - cx, found[1] - cy) + 40 / scale)
+  if (prev && fits(m, prev[0], prev[1], hw, hh, v, avoid) && Math.hypot(prev[0] - cx, prev[1] - cy) <= Math.hypot(found[0] - cx, found[1] - cy) + 40 / scale)
     return [prev[0] - gx, prev[1] - gy]
   return remember(A, found[0], found[1], gx, gy)
 }
@@ -962,7 +1008,7 @@ function forget(A: LabelArea) {
  * 离 (cx, cy) 最近的放得下的点：先按粗格（格子钉在段坐标上，半个字高、至少 16 个屏幕像素）一圈圈往外找，
  * 找到后在它周围按 3 个屏幕像素的细格再找一遍最近的
  */
-function nearestFit(m: AreaMask, cx: number, cy: number, hw: number, hh: number, v: BBox, scale: number): [number, number] | null {
+function nearestFit(m: AreaMask, cx: number, cy: number, hw: number, hh: number, v: BBox, scale: number, avoid: readonly BBox[]): [number, number] | null {
   const C = Math.max(hh, 16 / scale)
   // 以一点为中心放得下，那一点离区域外至少有半宽、半高里较小的那个（距离场先筛，省掉多数 fits）
   const room = roomOf(m)
@@ -994,7 +1040,7 @@ function nearestFit(m: AreaMask, cx: number, cy: number, hw: number, hh: number,
         const x = i * C
         const y = j * C
         const d = Math.hypot(x - cx, y - cy)
-        if (d < bd && roomy(x, y) && fits(m, x, y, hw, hh, v)) {
+        if (d < bd && roomy(x, y) && fits(m, x, y, hw, hh, v, avoid)) {
           bd = d
           best = [x, y]
         }
@@ -1007,7 +1053,7 @@ function nearestFit(m: AreaMask, cx: number, cy: number, hw: number, hh: number,
   for (let y = by - C; y <= by + C; y += F)
     for (let x = bx - C; x <= bx + C; x += F) {
       const d = Math.hypot(x - cx, y - cy)
-      if (d < bd && roomy(x, y) && fits(m, x, y, hw, hh, v)) {
+      if (d < bd && roomy(x, y) && fits(m, x, y, hw, hh, v, avoid)) {
         bd = d
         best = [x, y]
       }
@@ -1142,6 +1188,9 @@ export function polylineOf(line: [number, number][]): Polyline {
 }
 
 /** 文字自己的位置（段坐标）：带变换的换算过去 */
+/** 注记离地图边至少留 6 个屏幕像素（段坐标） */
+const edgePad = (f: LabelFrame) => 6 / f.scale
+
 function anchorOf(it: TextItem): [number, number] {
   const m = it.m
   return m ? [m[0] * it.x + m[2] * it.y + m[4], m[1] * it.x + m[3] * it.y + m[5]] : [it.x, it.y]

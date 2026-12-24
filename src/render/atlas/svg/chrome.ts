@@ -98,7 +98,9 @@ export function buildAtlasChrome(
     drawCompass(ctx, theme, c.cx, c.cy, c.r)
   }
   // 比例尺：每屏幕像素的公里数随缩放倍率变
-  drawScaleBarAt(ctx, theme, S, world.kmPerCell / geo.s, FW - 150 * S, FH - 24 * S, SCALE_NICE_KM)
+  const [bx, by] = [FW - 150 * S, FH - 24 * S]
+  const bar = drawScaleBarAt(ctx, theme, S, world.kmPerCell / geo.s, bx, by, SCALE_NICE_KM)
+  list.keepOut.push([X + bx - bar / 2 - 10 * k, Y + by - 18 * k, X + bx + bar / 2 + 36 * k, Y + by + 10 * k])
   if (ornaments) {
     drawCartouche(ctx, world, theme, S, FW)
     drawLegend(ctx, world, theme, S, FH)
