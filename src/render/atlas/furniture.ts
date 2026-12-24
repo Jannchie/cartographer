@@ -234,6 +234,12 @@ export function drawScaleBarAt(ctx: CanvasRenderingContext2D, theme: Theme, S: n
   const len = kmLen / kmPx
   ctx.save()
   ctx.translate(x - len / 2, y)
+  ctx.font = `500 ${11 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
+  // 纸色底衬：尺子常落在陆地上，刻度与地貌混在一起读不出
+  ctx.globalAlpha = 0.85
+  ctx.fillStyle = rgb(theme.paper)
+  ctx.fillRect(-12 * k, -20 * k, len + ctx.measureText(t('公里')).width + 29 * k, 32 * k)
+  ctx.globalAlpha = 1
   ctx.strokeStyle = theme.ink
   ctx.lineWidth = 1 * k
   const segs = 4
@@ -243,7 +249,7 @@ export function drawScaleBarAt(ctx: CanvasRenderingContext2D, theme: Theme, S: n
   }
   ctx.strokeRect(0, 0, len, 5 * k)
   ctx.fillStyle = theme.ink
-  ctx.font = `500 ${11 * k}px ${theme.labels.text}`
+  ctx.font = `500 ${11 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'bottom'
   for (let s = 0; s <= segs; s += 2) ctx.fillText(`${(kmLen / segs) * s}`, (len / segs) * s, -3 * k)
@@ -383,19 +389,28 @@ export function drawCartouche(ctx: CanvasRenderingContext2D, world: World, theme
       const size = 30 * k
       const x = MW - 44 * k
       const y = 34 * k
+      // 纸色底衬，靠里的两边晕开：陆地伸到这一角时，题名与印不和海岸线、地名叠在一起
+      const wash = (x0: number, y1: number) => {
+        ctx.save()
+        ctx.fillStyle = rgb(theme.paper)
+        ctx.globalAlpha = 0.3
+        for (let i = 0; i < 6; i++) ctx.fillRect(x0 + i * 3 * k, 0, MW - x0 - i * 3 * k, y1 - i * 3 * k)
+        ctx.restore()
+      }
       ctx.fillStyle = theme.ink
       ctx.font = `400 ${size}px ${theme.labels.display}, ${themeCjk(theme)}`
       ctx.textAlign = 'center'
       ctx.textBaseline = 'top'
       if (lang === 'en') {
+        ctx.font = `400 ${size * 0.8}px ${theme.labels.display}, ${themeCjk(theme)}`
+        const len = ctx.measureText(zhTitle).width
+        wash(x - size * 1.7, y + len + 20 * k)
         ctx.save()
         ctx.translate(x, y)
         ctx.rotate(Math.PI / 2)
         ctx.textAlign = 'left'
         ctx.textBaseline = 'middle'
-        ctx.font = `400 ${size * 0.8}px ${theme.labels.display}, ${themeCjk(theme)}`
         ctx.fillText(zhTitle, 0, 0)
-        const len = ctx.measureText(zhTitle).width
         ctx.font = `400 ${13 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
         ctx.fillText(t('种子 {seed}', { seed: world.params.seed }), 0, size * 0.9)
         ctx.restore()
@@ -403,8 +418,9 @@ export function drawCartouche(ctx: CanvasRenderingContext2D, world: World, theme
         break
       }
       const chars = [...zhTitle]
-      chars.forEach((c, i) => ctx.fillText(c, x, y + i * size * 1.12))
       const bottom = y + chars.length * size * 1.12
+      wash(x - size * 1.7, bottom + 84 * k)
+      chars.forEach((c, i) => ctx.fillText(c, x, y + i * size * 1.12))
       // 落款小字
       ctx.font = `400 ${13 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
       const sign = [...t('种子 {seed}', { seed: world.params.seed })]
@@ -503,10 +519,10 @@ export function drawLegend(ctx: CanvasRenderingContext2D, world: World, theme: T
     ctx.lineWidth = 1 * k
     ctx.strokeRect(x, y, w, h)
     ctx.fillStyle = theme.ink
-    ctx.font = `600 ${13 * k}px ${theme.labels.display}`
+    ctx.font = `600 ${13 * k}px ${theme.labels.display}, ${themeCjk(theme)}`
     ctx.textBaseline = 'middle'
     ctx.fillText(lang === 'zh' || lang === 'ja' ? t('国家') : 'REALMS', x + 12 * k, y + 16 * k)
-    ctx.font = `500 ${12.5 * k}px ${theme.labels.text}`
+    ctx.font = `500 ${12.5 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
     rs.forEach((r, i) => {
       const yy = y + 34 * k + i * row
       ctx.fillStyle = rgb(theme.political.palette[r.color])
@@ -535,7 +551,7 @@ export function drawLegend(ctx: CanvasRenderingContext2D, world: World, theme: T
     }
     ctx.strokeRect(bx, y + 14 * k, bw, 12 * k)
     ctx.fillStyle = theme.ink
-    ctx.font = `500 ${10.5 * k}px ${theme.labels.text}`
+    ctx.font = `500 ${10.5 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
     ctx.textAlign = 'center'
     ctx.textBaseline = 'top'
     for (let v = 0; v <= maxH; v++) ctx.fillText(`${v * 1000}`, bx + (v / maxH) * bw, y + 30 * k)

@@ -136,7 +136,7 @@ export class TileCache {
   render(z: number, i: number, j: number) {
     const c = document.createElement('canvas')
     c.width = c.height = T
-    this.list.render(cpuContext(c), this.scaleOf(z), -i * T, -j * T, this.only, false)
+    this.list.render(cpuContext(c), this.scaleOf(z), -i * T, -j * T, this.only, false, this.scaleOf(z) / (window.devicePixelRatio || 1))
     this.tiles.set(key(z, i, j), c)
     const max = Math.max(MIN_TILES, this.need * 2)
     while (this.tiles.size > max) this.tiles.delete(this.tiles.keys().next().value!)

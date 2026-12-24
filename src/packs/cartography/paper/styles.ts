@@ -14,6 +14,7 @@ const vector = () => import('./vector')
 export const ATLAS_STYLES: Theme[] = [
   {
     id: 'physical',
+    paperTexture: 0.16,
     political: POL_PHYSICAL,
     name: '自然地理',
     desc: '分层设色 · 晕渲',
@@ -50,7 +51,7 @@ export const ATLAS_STYLES: Theme[] = [
     ink: '#4a3624',
     pixel: fantasyPixel,
     vector: () => vector().then((m) => m.fantasy),
-    river: { color: 'rgba(48, 70, 88, 0.95)', width: 1.15, minFlow: 2, fitCoast: true },
+    river: { color: 'rgba(78, 104, 106, 0.95)', width: 1.15, minFlow: 2, fitCoast: true },
     roads: { color: 'rgba(74, 54, 36, 0.92)', width: 1.7, dash: [2, 3.2], sea: 'rgba(74, 54, 36, 0.5)', seaDash: [6, 5] },
     frame: 'ornate',
     compass: 'ornate',
@@ -74,6 +75,7 @@ export const ATLAS_STYLES: Theme[] = [
   },
   {
     id: 'nautical',
+    paperTexture: 0.14,
     political: POL_NAUTICAL,
     name: '航海图',
     desc: '测深 · 恒向线',
@@ -161,12 +163,14 @@ export const ATLAS_STYLES: Theme[] = [
       city: '#2b2a27',
       halo: 'rgba(237, 230, 211, 0.8)',
       vertical: [],
+      noHalo: ['ocean', 'sea', 'bay', 'continent'],
       caps: false,
       city_marker: 'square',
     },
   },
   {
     id: 'topo',
+    paperTexture: 0.05,
     political: POL_TOPO,
     name: '等高线',
     desc: '现代地形图',
@@ -199,6 +203,7 @@ export const ATLAS_STYLES: Theme[] = [
   },
   {
     id: 'political',
+    paperTexture: 0.1,
     political: POL_ATLAS,
     politicalDefault: 'realms',
     name: '政区地图集',

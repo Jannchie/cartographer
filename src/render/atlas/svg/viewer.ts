@@ -297,7 +297,7 @@ export class AtlasViewer {
   private paintCell({ c, x, y }: Cell) {
     const ctx = cpuContext(c)
     ctx.clearRect(0, 0, c.width, c.height)
-    this.list!.render(ctx, this.baseScale, -x, -y, this.chrome ? 'map' : undefined, false)
+    this.list!.render(ctx, this.baseScale, -x, -y, this.chrome ? 'map' : undefined, false, this.baseScale / (window.devicePixelRatio || 1))
   }
 
   /** 按导出分辨率整张栅格化（PNG 导出用） */
