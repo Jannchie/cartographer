@@ -15,7 +15,15 @@ const isLang = (s: string | null | undefined): s is Lang => s === 'zh' || s === 
 /** 初始语言：链接里的 lang= 参数 > 上次手动选择 > 浏览器语言偏好列表 > 英文 */
 function detect(): Lang {
   const q = /[?&]lang=([a-z]+)/.exec(location.hash + location.search)?.[1]
-  if (isLang(q)) return q
+  if (isLang(q)) {
+    // 链接指定的语言记下来：地址随后会被规整掉（不再带 lang=），刷新时仍是这种语言
+    try {
+      localStorage.setItem('lang', q)
+    } catch {
+      // 无痕模式等
+    }
+    return q
+  }
   try {
     const saved = localStorage.getItem('lang')
     if (isLang(saved)) return saved

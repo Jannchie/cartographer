@@ -6,6 +6,7 @@ import { t } from '../i18n'
  * 布局三角：三个角是有机、方格、放射，点的位置就是三者的比例（重心坐标）。
  * 与生成参数的换算：规整度 r = 1 − 有机；放射度 g = 放射 / (方格 + 放射)。
  * 拖动（或方向键）改变位置，松手提交；双击回到复位值（当前生成所用的布局）。
+ * 触屏：按住圆点才拖（圆点周围一圈不交给浏览器滚动），别处划动是滚动面板，轻点跳到落指处。
  */
 const props = defineProps<{ regularity: number; radial: number; reset: { regularity: number; radial: number } }>()
 const emit = defineEmits<{ update: [r: number, g: number]; change: [] }>()
@@ -70,19 +71,42 @@ function local(e: PointerEvent) {
   const rc = svg.value!.getBoundingClientRect()
   return [((e.clientX - rc.left) / rc.width) * W, ((e.clientY - rc.top) / rc.height) * H] as const
 }
+/** 触屏按在圆点以外、还没分出是轻点还是滚动面板的那根手指 */
+let pending: { id: number; x: number; y: number } | null = null
+/** 按下之前的值：手势被浏览器接走时还原 */
+let before = { regularity: 0, radial: 0 }
 function down(e: PointerEvent) {
   if (e.button !== 0) return
+  before = { regularity: props.regularity, radial: props.radial }
+  if (e.pointerType === 'touch' && !(e.target as Element).closest('.lp-grab')) {
+    pending = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    return
+  }
   svg.value!.setPointerCapture(e.pointerId)
   dragging.value = true
-  setFrom(...local(e))
+  // 手指按在圆点上：从圆点现在的位置接着拖，不跳到指尖
+  if (e.pointerType !== 'touch') setFrom(...local(e))
 }
 function move(e: PointerEvent) {
+  if (pending?.id === e.pointerId && Math.hypot(e.clientX - pending.x, e.clientY - pending.y) > 6) pending = null
   if (dragging.value) setFrom(...local(e))
 }
-function up() {
+function up(e: PointerEvent) {
+  if (pending?.id === e.pointerId) {
+    pending = null
+    setFrom(...local(e))
+    emit('change')
+    return
+  }
   if (!dragging.value) return
   dragging.value = false
   emit('change')
+}
+function cancel() {
+  pending = null
+  if (!dragging.value) return
+  dragging.value = false
+  emit('update', before.regularity, before.radial)
 }
 function resetAll() {
   emit('update', props.reset.regularity, props.reset.radial)
@@ -115,7 +139,7 @@ function key(e: KeyboardEvent) {
       @pointerdown="down"
       @pointermove="move"
       @pointerup="up"
-      @pointercancel="up"
+      @pointercancel="cancel"
       @keydown="key"
     >
       <path class="lp-grid" :d="grid" />
@@ -123,7 +147,8 @@ function key(e: KeyboardEvent) {
       <circle class="lp-corner" :cx="A[0]" :cy="A[1]" r="2.5" />
       <circle class="lp-corner" :cx="B[0]" :cy="B[1]" r="2.5" />
       <circle class="lp-corner" :cx="C[0]" :cy="C[1]" r="2.5" />
-      <g :transform="`translate(${dot[0]},${dot[1]})`">
+      <g class="lp-grab" :transform="`translate(${dot[0]},${dot[1]})`">
+        <circle class="lp-hit" r="20" />
         <circle class="lp-halo" r="9" />
         <rect class="lp-dot" x="-4" y="-4" width="8" height="8" />
       </g>

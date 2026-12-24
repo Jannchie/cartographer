@@ -33,6 +33,7 @@ defineStrings([
   ['加速', 'Move faster', '加速'],
   ['巡览', 'Tour', '巡覧'],
   ['随机种子', 'Random seed', 'ランダムシード'],
+  ['退回随机之前', 'Back to the one before', 'ひとつ前に戻す'],
   ['性能读数', 'Performance readout', '性能表示'],
   ['锁定目标', 'Lock target', '目標をロック'],
   ['点选、道路、建筑、地形、拆除', 'Select, road, building, terrain, demolish', '選択・道路・建物・地形・取り壊し'],
@@ -48,9 +49,12 @@ defineStrings([
 /** 按键（多个写法各占一格）与作用 */
 export type Shortcut = [keys: string[], what: string]
 
+/** 撤销与重做（世界的编辑视图、区域视图） */
+export const UNDO_REDO: Shortcut = [['Ctrl Z', 'Ctrl Shift Z'], '撤销、重做']
 const COMMON: Shortcut[] = [
   [['F'], '全屏'],
   [['R'], '随机种子'],
+  [['Shift R'], '退回随机之前'],
 ]
 /** 三维沙盘的操作；places：能点选城镇 */
 export const orbitShortcuts = (places: boolean): Shortcut[] => [
@@ -83,7 +87,7 @@ export const editShortcuts: Shortcut[] = [
   [['0'], '全景'],
   [['Alt 滚轮'], '笔刷大小'],
   [['Delete'], '删除选中的'],
-  [['Ctrl Z'], '撤销'],
+  UNDO_REDO,
   ...COMMON,
 ]
 export const growShortcuts: Shortcut[] = [
@@ -91,7 +95,7 @@ export const growShortcuts: Shortcut[] = [
   [['1 – 9'], '工具的子选项'],
   [['[ ]'], '笔刷大小'],
   [['G'], '生成到目标人口'],
-  [['空格'], '回放'],
+  [['空格'], '播放'],
   [['H'], '标出手动'],
   [['Delete'], '拆掉选中的'],
   [['Ctrl Z', 'Ctrl Y'], '撤销、重做'],

@@ -1,4 +1,5 @@
 import { FEATURE, FUNCTIONS, type FeatureId } from '../../settlement/features'
+import { POP_MAX, POP_MIN } from '../../settlement/scale'
 import { MOTIF_INFO } from '../../settlement/tensor'
 import { settleThemes, type SettleStyleId } from '../../settlement/themes'
 import { DEFAULT_SETTLEMENT, type SettlementParams } from '../../settlement/types'
@@ -17,6 +18,17 @@ const ENUMS: Partial<Record<keyof SettlementParams, readonly unknown[]>> = {
   walls: ['auto', 'none', 'palisade', 'stone'],
   function: FUNCTIONS.map((f) => f.id),
   motif: MOTIF_INFO.map((f) => f.id),
+}
+/** 数值参数的取值范围（与侧栏的滑杆一致）：地址里超出的夹回范围内，免得一条写坏的链接去生成一座算不动的城 */
+const RANGES: Partial<Record<keyof SettlementParams, [number, number]>> = {
+  population: [POP_MIN, POP_MAX],
+  regularity: [0, 1],
+  radial: [0, 1],
+  spread: [0, 1],
+  planStrength: [0, 1],
+  relief: [0, 1],
+  farmland: [0, 1],
+  wallBend: [0, 1],
 }
 const DEF = DEFAULT_SETTLEMENT as unknown as Record<string, unknown>
 
@@ -66,7 +78,7 @@ export function decodeSettlement(q: URLSearchParams): { params: Partial<Settleme
     if (k.startsWith('n.')) {
       const id = k.slice(2)
       const n = Math.round(Number(v))
-      if (id in FEATURE && v !== '' && Number.isFinite(n) && n >= 0) counts[id as FeatureId] = n
+      if (id in FEATURE && v !== '' && Number.isFinite(n) && n >= 0) counts[id as FeatureId] = Math.min(n, FEATURE[id as FeatureId].max)
       continue
     }
     if (k === 'style') {
@@ -81,8 +93,10 @@ export function decodeSettlement(q: URLSearchParams): { params: Partial<Settleme
     const d = DEF[k]
     let x: unknown = v
     if (typeof d === 'number') {
-      x = Number(v)
-      if (v === '' || !Number.isFinite(x)) continue
+      const n = Number(v)
+      if (v.trim() === '' || !Number.isFinite(n)) continue
+      const r = RANGES[k as keyof SettlementParams]
+      x = r ? Math.min(r[1], Math.max(r[0], n)) : n
     } else if (typeof d === 'boolean') x = v === '1' || v === 'true'
     const allowed = ENUMS[k as keyof SettlementParams]
     if (allowed && !allowed.includes(x)) continue
@@ -94,7 +108,8 @@ export function decodeSettlement(q: URLSearchParams): { params: Partial<Settleme
   if (q.has('temp') && q.has('rain') && q.has('biome') && [temp, rain, biome].every(Number.isFinite)) out.climate = { temp, rain, biome }
   if (typeof out.seed === 'string') out.seed = out.seed.trim() || undefined
   if (out.seed === undefined) delete out.seed
-  if (typeof out.population === 'number') out.population = Math.max(1, Math.round(out.population))
+  if (typeof out.population === 'number') out.population = Math.round(out.population)
+  if (typeof out.seed === 'string') out.seed = out.seed.slice(0, 64)
   out.counts = counts
   return { params: out as Partial<SettlementParams>, style }
 }

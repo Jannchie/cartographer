@@ -230,7 +230,7 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
           <Icon :icon="gs.run === 'rush' ? IconPause : IconFastForward" :size="14" />{{ t(gs.run === 'rush' ? '停下' : '生成') }}<kbd>G</kbd>
         </button>
         <button type="button" :class="{ on: gs.run === 'replay' }" :disabled="gs.loading || gs.run === 'rush' || (full && gs.run !== 'replay')" :title="t('按步速一步步长，看它怎么长起来（空格）')" @click="G.toggle()">
-          <Icon :icon="gs.run === 'replay' ? IconPause : IconPlay" :size="14" />{{ t(gs.run === 'replay' ? '暂停' : '回放') }}<kbd>␣</kbd>
+          <Icon :icon="gs.run === 'replay' ? IconPause : IconPlay" :size="14" />{{ t(gs.run === 'replay' ? '暂停' : '播放') }}<kbd>␣</kbd>
         </button>
         <div v-if="gs.run === 'replay'" class="grow-speed" :title="t('每秒走几步')">
           <button v-for="v in G.SPEEDS" :key="v" type="button" :class="{ on: gs.speed === v }" :aria-pressed="gs.speed === v" @click="G.setSpeed(v)">{{ v }}</button>
@@ -243,10 +243,10 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
           <Icon :icon="tl.icon" :size="18" /><span>{{ t(tl.label) }}</span><kbd>{{ TOOL_KEYS[tl.id] }}</kbd>
         </button>
         <i class="sep" aria-hidden="true"></i>
-        <button type="button" :class="{ on: gs.showHand }" :aria-pressed="gs.showHand" :title="t('标出手动画的路、摆的建筑和拆空的地方（H）')" @click="G.toggleHand()"><Icon :icon="IconHand" :size="18" /><span>{{ t('标出手动') }}</span><kbd>H</kbd></button>
+        <button type="button" class="aux" :class="{ on: gs.showHand }" :aria-pressed="gs.showHand" :aria-label="t('标出手动')" :title="t('标出手动画的路、摆的建筑和拆空的地方（H）')" @click="G.toggleHand()"><Icon :icon="IconHand" :size="18" /><span>{{ t('标出手动') }}</span><kbd>H</kbd></button>
         <i class="sep" aria-hidden="true"></i>
-        <button type="button" :disabled="!gs.undoCount || gs.loading" :title="t('撤销（Ctrl+Z）')" @click="G.undo()"><Icon :icon="IconUndo" :size="18" /><span>{{ t('撤销') }}</span></button>
-        <button type="button" :disabled="!gs.redoCount || gs.loading" :title="t('重做（Ctrl+Y）')" @click="G.redo()"><Icon :icon="IconRedo" :size="18" /><span>{{ t('重做') }}</span></button>
+        <button type="button" class="aux" :disabled="!gs.undoCount || gs.loading" :aria-label="t('撤销')" :title="t('撤销（Ctrl+Z）')" @click="G.undo()"><Icon :icon="IconUndo" :size="18" /><span>{{ t('撤销') }}</span></button>
+        <button type="button" class="aux" :disabled="!gs.redoCount || gs.loading" :aria-label="t('重做')" :title="t('重做（Ctrl+Y）')" @click="G.redo()"><Icon :icon="IconRedo" :size="18" /><span>{{ t('重做') }}</span></button>
       </div>
       <div v-if="hint" class="grow-hint">{{ t(hint) }}<template v-if="pan"> · {{ t(pan) }}</template></div>
     </div>
@@ -514,7 +514,7 @@ polyline.hot.erase {
   right: 5px;
   font-family: var(--ui);
   font-size: 9.5px;
-  opacity: 0.5;
+  opacity: 0.85;
 }
 /* 生成条：人口进度、目标、生成、回放（回放时多出速度的几档） */
 .grow-gen {
@@ -631,7 +631,7 @@ polyline.hot.erase {
 .grow-opts kbd {
   font-family: var(--ui);
   font-size: 9.5px;
-  opacity: 0.5;
+  opacity: 0.85;
 }
 .grow-size {
   display: flex;
@@ -688,6 +688,10 @@ polyline.hot.erase {
     min-width: 40px;
     padding: 8px 3px 6px;
     font-size: 11px;
+  }
+  /* 标出手动、撤销、重做只留图标：整条工具栏不用横着划 */
+  .grow-tools .aux span {
+    display: none;
   }
   .grow-opts {
     flex-wrap: wrap;

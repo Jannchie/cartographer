@@ -11,6 +11,10 @@ export class UndoStack<T> {
   get undoCount() {
     return this.done.length
   }
+  /** 最近记下的那份（不取走） */
+  get last(): T | undefined {
+    return this.done.at(-1)
+  }
   get redoCount() {
     return this.undone.length
   }

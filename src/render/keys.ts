@@ -1,10 +1,12 @@
 /**
- * 快捷键是否该让位：焦点在输入框、下拉、滑块这类自己处理按键的控件上时，全局快捷键不响应。
+ * 快捷键是否该让位：焦点在输入框、下拉、滑块这类自己处理按键的控件上时，全局快捷键不响应；
+ * 有浮层（世界库、插件）开着时也让位，按键不落到它后面的舞台上。
  * （界面里的滑块、下拉是自绘的，用 role 标注）
  */
 export function isTypingTarget(e: KeyboardEvent) {
   const el = e.target as HTMLElement | null
-  return !!el?.matches?.('input, select, textarea, [contenteditable], [role="slider"], [role="combobox"], [role="spinbutton"], [role="listbox"]')
+  if (el?.matches?.('input, select, textarea, [contenteditable], [role="slider"], [role="combobox"], [role="spinbutton"], [role="listbox"]')) return true
+  return typeof document !== 'undefined' && !!document.querySelector('[role="dialog"][aria-modal="true"]')
 }
 
 /** 3D 视图的导航键 → 动作（大小写、Shift 改出的 + / _ 都算同一个键） */

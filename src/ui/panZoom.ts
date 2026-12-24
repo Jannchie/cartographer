@@ -23,6 +23,14 @@ export interface PanZoomOpts {
   tool?: () => boolean
 }
 
+/** 以视口里的一点 (cx, cy) 为中心缩放 f 倍，夹在上下限里 */
+function zoomAt(view: PanView, o: PanZoomOpts, cx: number, cy: number, f: number) {
+  const k = Math.min(o.max, Math.max(o.min, view.k * f))
+  view.x = cx - ((cx - view.x) * k) / view.k
+  view.y = cy - ((cy - view.y) * k) / view.k
+  view.k = k
+}
+
 export interface PanZoomHandle {
   /** 以视口中心缩放 k 倍，短促地滑到位 */
   zoomBy(k: number): void
@@ -63,13 +71,10 @@ export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o
     if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pinch && touches.size === 2) {
       const p = pinchOf()
-      const nk = Math.min(o.max, Math.max(o.min, (view.k * p.d) / pinch.d))
       // 先跟着中点平移，再以新中点为中心缩放
       view.x += p.cx - pinch.cx
       view.y += p.cy - pinch.cy
-      view.x = p.cx - ((p.cx - view.x) * nk) / view.k
-      view.y = p.cy - ((p.cy - view.y) * nk) / view.k
-      view.k = nk
+      zoomAt(view, o, p.cx, p.cy, p.d / pinch.d)
       pinch = p
       apply()
       return
@@ -96,12 +101,7 @@ export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o
     (e) => {
       e.preventDefault()
       const r = el.getBoundingClientRect()
-      const cx = e.clientX - r.left
-      const cy = e.clientY - r.top
-      const nk = Math.min(o.max, Math.max(o.min, view.k * Math.exp(-e.deltaY * 0.0015)))
-      view.x = cx - ((cx - view.x) * nk) / view.k
-      view.y = cy - ((cy - view.y) * nk) / view.k
-      view.k = nk
+      zoomAt(view, o, e.clientX - r.left, e.clientY - r.top, Math.exp(-e.deltaY * 0.0015))
       apply()
     },
     { passive: false },
@@ -122,12 +122,7 @@ export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o
   const step = () => {
     const d = Math.abs(left) < 0.004 ? left : left * 0.24
     left -= d
-    const nk = Math.min(o.max, Math.max(o.min, view.k * Math.exp(d)))
-    const cx = el.clientWidth / 2
-    const cy = el.clientHeight / 2
-    view.x = cx - ((cx - view.x) * nk) / view.k
-    view.y = cy - ((cy - view.y) * nk) / view.k
-    view.k = nk
+    zoomAt(view, o, el.clientWidth / 2, el.clientHeight / 2, Math.exp(d))
     apply()
     raf = left ? requestAnimationFrame(step) : 0
   }
@@ -176,14 +171,7 @@ function bindKeys(el: HTMLElement, view: PanView, apply: () => void, o: PanZoomO
     const v = PAN_SPEED * (shift ? 3 : 1) * dt
     view.x += dx * v
     view.y += dy * v
-    if (dz) {
-      const nk = Math.min(o.max, Math.max(o.min, view.k * Math.exp(dz * ZOOM_SPEED * (shift ? 2 : 1) * dt)))
-      const cx = el.clientWidth / 2
-      const cy = el.clientHeight / 2
-      view.x = cx - ((cx - view.x) * nk) / view.k
-      view.y = cy - ((cy - view.y) * nk) / view.k
-      view.k = nk
-    }
+    if (dz) zoomAt(view, o, el.clientWidth / 2, el.clientHeight / 2, Math.exp(dz * ZOOM_SPEED * (shift ? 2 : 1) * dt))
     apply()
     raf = requestAnimationFrame(tick)
   }

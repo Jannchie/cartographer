@@ -1,9 +1,19 @@
+<script lang="ts">
+import { defineStrings } from '../i18n'
+
+defineStrings([
+  ['复制链接', 'Copy link', 'リンクをコピー'],
+  ['已复制', 'Copied', 'コピーしました'],
+  ['有编辑的世界请导出世界文件', 'Edited world: export the world file', '編集した世界はワールドファイルで共有'],
+])
+</script>
+
 <script setup lang="ts">
-import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconMountain, IconPalette, IconRegion, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
+import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconLink, IconMountain, IconPalette, IconRegion, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
 import { computed, ref, watchEffect } from 'vue'
-import { app, storeGet, storeSet } from './app'
+import { app, copyLink, storeGet, storeSet } from './app'
 import { langRef, t } from './i18n'
-import ExportMenu from './kit/ExportMenu.vue'
+import ExportMenu, { type ExportItem } from './kit/ExportMenu.vue'
 import Icon from './kit/Icon.vue'
 import PanelTabs from './kit/PanelTabs.vue'
 import Home from './Home.vue'
@@ -22,20 +32,24 @@ import * as W from './world/world'
 import { ws } from './world/world'
 import { narrow, useSheet } from './sheet'
 
+/** 复制链接：地址能复现眼前的图（世界有编辑时复现不了，指去导出世界文件） */
+const linkItem = (off?: ExportItem['off']): ExportItem => ({ label: '复制链接', icon: IconLink, run: copyLink, done: '已复制', off })
 // 导出格式：纸图才有矢量版本
-const worldExports = computed(() => [
+const worldExports = computed<ExportItem[]>(() => [
   { label: 'PNG', title: '导出当前视图的图片', icon: IconImage, run: W.exportPng },
   ...(ws.mode === '2d' || ws.mode === 'areas' ? [{ label: 'SVG', title: '纸图的矢量版本，可无损放大', icon: IconShapes, run: W.exportSvg }] : []),
   { label: '世界文件', title: '整个世界的数据（.json），导入后直接显示，与种子无关', icon: IconDatabase, run: W.exportWorldFile },
+  linkItem(() => !W.linkable() && '有编辑的世界请导出世界文件'),
 ])
-const settleExports = computed(() =>
-  S.ss.mode === 'sandbox'
+const settleExports = computed<ExportItem[]>(() => [
+  ...(S.ss.mode === 'sandbox'
     ? [{ label: 'PNG', title: '导出当前视图的图片', icon: IconImage, run: S.exportPng }]
     : [
         { label: 'PNG', title: '按 2 倍分辨率导出', icon: IconImage, run: S.exportPng },
         { label: 'SVG', title: '矢量版本，可无损放大', icon: IconShapes, run: S.exportSvg },
-      ],
-)
+      ]),
+  linkItem(),
+])
 
 // 侧边栏分页：按生成阶段（地形 → 自然 → 人文），外观页的内容随舞台模式
 const worldTabs = [
@@ -161,7 +175,9 @@ watchEffect(() => {
           <button type="button" class="wordmark" :title="t('回到首页')" @click="app.module = 'home'">Cartographer</button>
           <div class="file">
             <button v-show="app.module === 'world'" type="button" class="link" :title="t('保存的世界、导入与导出')" @click="W.openLibrary()">{{ t('世界库') }}</button>
-            <button v-show="app.module === 'world'" type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()">{{ t('保存') }}</button>
+            <button v-show="app.module === 'world'" type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()">
+              {{ t('保存') }}<i v-if="ws.unsaved" class="unsaved-dot" role="img" :aria-label="t('有未保存的编辑')" :title="t('有未保存的编辑')"></i>
+            </button>
             <LangSelect />
           </div>
         </div>

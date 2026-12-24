@@ -5,6 +5,7 @@ import { t } from '../i18n'
 /**
  * 滑杆（自绘，不用原生 range）：
  * - 拖动：点轨道直接跳到该处，按住指针拖；Shift 精细（1/10 速度）；靠近默认值时轻微吸附
+ * - 触屏：按下不动数值，横着划开才开始拖，竖着划是滚动面板（交给浏览器）；没划动就抬起算轻点，跳到落指处
  * - 双击整行（名称、轨道、读数任意处）平滑回到复位值 reset；聚焦时 Delete / Backspace 也能复位。
  *   生成参数的复位值是当前生成结果所用的值（resetTip 换成相应的提示），显示选项的复位值是默认值
  * - 键盘：← → ↑ ↓ 一步，Shift 或 PageUp / PageDown 十步，Home / End 到两端
@@ -115,23 +116,43 @@ function snapDefault(v: number, fine: boolean) {
   if (fine || props.reset === undefined) return v
   return Math.abs(frac(v) - frac(props.reset)) < 0.012 ? props.reset : v
 }
+/** 触屏按下、还没分出是拖滑杆还是滚动面板的那根手指 */
+let pending: { id: number; x: number; y: number } | null = null
+/** 横向划开多少像素算开始拖 */
+const TOUCH_SLOP = 6
 function onDown(e: PointerEvent) {
   if (e.button !== 0) return
   cancelAnimationFrame(anim)
+  if (e.pointerType === 'touch') {
+    pending = { id: e.pointerId, x: e.clientX, y: e.clientY }
+    return
+  }
+  begin(e.pointerId, e.clientX, 7, e.shiftKey)
+}
+/** 从 x 处开始拖：grab 是算作按在指针上的距离（手指比鼠标粗） */
+function begin(id: number, x: number, grab: number, fine: boolean) {
   const el = track.value!
   el.focus({ preventScroll: true })
-  el.setPointerCapture(e.pointerId)
+  // 触屏的指针本来由落指处的子元素隐式捕获：改由轨道捕获时子元素会发一次 lostpointercapture（模板里只认轨道自己的）
+  el.setPointerCapture(id)
   dragging.value = true
   last = props.modelValue
   // 按在指针上：保持抓取点，不跳；按在轨道其他处：跳到该处
   const r = el.getBoundingClientRect()
   const thumbX = r.left + (pos.value / 100) * r.width
   // raw 是轨道上的位置（0 ~ 1），对数刻度时也一样线性拖动
-  raw = Math.abs(e.clientX - thumbX) <= 7 ? frac(props.modelValue) : fracAt(e.clientX)
-  lastX = e.clientX
-  set(snapDefault(fromFrac(raw), e.shiftKey))
+  raw = Math.abs(x - thumbX) <= grab ? frac(props.modelValue) : fracAt(x)
+  lastX = x
+  set(snapDefault(fromFrac(raw), fine))
 }
 function onMove(e: PointerEvent) {
+  if (pending?.id === e.pointerId) {
+    const dx = Math.abs(e.clientX - pending.x)
+    if (dx < TOUCH_SLOP || dx <= Math.abs(e.clientY - pending.y)) return
+    const p = pending
+    pending = null
+    begin(p.id, p.x, 14, false)
+  }
   if (!dragging.value) return
   const r = track.value!.getBoundingClientRect()
   // 增量拖动：Shift 时 1/10 速度，出界后回拖不会"粘"在端点
@@ -140,10 +161,27 @@ function onMove(e: PointerEvent) {
   raw = Math.min(1.25, Math.max(-0.25, raw))
   set(snapDefault(fromFrac(Math.min(1, Math.max(0, raw))), e.shiftKey))
 }
-function onUp() {
+function onUp(e: PointerEvent) {
+  if (pending?.id === e.pointerId) {
+    // 没划动就抬起：轻点，跳到落指处
+    const x = pending.x
+    pending = null
+    last = props.modelValue
+    track.value?.focus({ preventScroll: true })
+    set(snapDefault(fromFrac(Math.min(1, Math.max(0, fracAt(x)))), false))
+    commit()
+    return
+  }
   if (!dragging.value) return
   dragging.value = false
   commit()
+}
+/** 手势被浏览器接走（竖着划成了滚动面板）：数值回到按下之前 */
+function onCancel() {
+  pending = null
+  if (!dragging.value) return
+  dragging.value = false
+  if (props.modelValue !== last) emit('update:modelValue', last)
 }
 
 // —— 键盘与滚轮 ——
@@ -237,8 +275,8 @@ onBeforeUnmount(() => {
       @pointerdown="onDown"
       @pointermove="onMove"
       @pointerup="onUp"
-      @pointercancel="onUp"
-      @lostpointercapture="onUp"
+      @pointercancel="onCancel"
+      @lostpointercapture.self="onUp"
       @keydown="onKey"
       @wheel="onWheel"
     >

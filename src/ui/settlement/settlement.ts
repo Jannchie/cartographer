@@ -11,7 +11,7 @@ import { dioramaOf, groundStyles, sameDiorama, settleThemes, type SettleStyleId 
 import type { CityFunction, FeatureId } from '../../settlement/features'
 import { POP_OF_SIZE } from '../../settlement/scale'
 import { DEFAULT_SETTLEMENT, LAYOUT_DEFAULT, WARD_NAMES, type Culture, type Settlement, type SettlementParams, type Ward } from '../../settlement/types'
-import { app, download, initialQuery, paramSig, registerRoute, resolveRefs, stored, storedJson, storeGet, storeSet, syncRoute, type Notice } from '../app'
+import { app, download, initialQuery, paramSig, registerRoute, replaceParams, resolveRefs, stored, storedJson, storeGet, storeSet, syncRoute, type Notice } from '../app'
 import { UndoStack } from '../undo'
 import { ensureWorld, getWorld, sameProbe } from '../world/world'
 import { mapFontsReady } from '../fonts'
@@ -95,6 +95,8 @@ const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: 
 let qualityPicked = town3dSaved.qualityPicked ?? (!!town3dSaved.quality && town3dSaved.quality !== 'high')
 const lookOf = (id: string): Look => structuredClone((LOOKS.find((l) => l.id === id) ?? LOOKS[0]).look)
 export const ss = reactive({
+  /** 有没有随机之前的聚落可退 */
+  canRollBack: false,
   params: initialParams,
   // 绘图风格：地址里的，否则上次选用的（不可用时换成默认的并提示）
   style: fromUrl ? fromUrl.style : stored('settleStyle', settleThemes, startNotices),
@@ -153,6 +155,8 @@ export const ss = reactive({
   regions: [] as SettleRegion[],
   regionSel: null as string | null,
   regionsEdited: false,
+  /** 区域视图里可撤销、可重做的步数 */
+  regionHistory: { undo: 0, redo: 0 },
   /** 地图在舞台上的位置（区域叠加层跟着它）：页面坐标 → 屏幕 = x + 页面·k；米 → 页面 = M + 米·S；frame 是露出地图的图框内框 */
   paper: { x: 0, y: 0, k: 1, M: 0, S: 1, half: 0, frame: { x: 0, y: 0, w: 0, h: 0 } },
   /** 侧边栏当前的分页 */
@@ -272,6 +276,13 @@ function pick<T>(items: [T, number][]): T {
  */
 export function randomSeed() {
   const p = ss.params
+  if (ss.applied) {
+    // 记的是眼前这座城的参数（改过还没生成的不算）；连按几下、中间的还没生成出来时只记一次
+    const shown = { params: structuredClone(toRaw(ss.applied)) as SettlementParams, from: ss.from }
+    const last = seedTrail.last
+    if (!last || paramSig(last.params) !== paramSig(shown.params)) seedTrail.push(shown)
+    ss.canRollBack = true
+  }
   const fixed = ss.random.terrain === 'fixed'
   // 固定地形：把现在的地形钉住（之后换种子、换文明，山、河、海岸都不变）；否则地形跟着新种子
   p.terrainSeed = fixed ? terrainKey(p) : ''
@@ -336,6 +347,18 @@ async function historyFor(population: number, stage = '推演城市的成长史'
     if (err instanceof Superseded) return null
     throw err
   }
+}
+
+/** 随机之前的一座座聚落 */
+const seedTrail = new UndoStack<{ params: SettlementParams; from: number }>(20)
+/** 退回随机之前的那座聚落 */
+export function rollBack() {
+  const prev = seedTrail.undo()
+  if (!prev) return
+  ss.canRollBack = seedTrail.undoCount > 0
+  ss.from = prev.from
+  replaceParams(ss.params, prev.params)
+  run()
 }
 
 export async function run() {
@@ -753,6 +776,7 @@ function loadRegions() {
   if (k !== regionUndoKey) {
     regionUndo.clear()
     regionUndoKey = k
+    syncRegionHistory()
   }
   ss.regions = structuredClone(currentRegions())
   ss.regionsEdited = !!regionEdits()
@@ -760,7 +784,9 @@ function loadRegions() {
 }
 export function regionCheckpoint(prev?: SettleRegion[]) {
   regionUndo.push(prev ?? structuredClone(toRaw(ss.regions)))
+  syncRegionHistory()
 }
+const syncRegionHistory = () => Object.assign(ss.regionHistory, { undo: regionUndo.undoCount, redo: regionUndo.redoCount })
 let regionTimer = 0
 /** 改动存起来、注记按新的区域重排（拖动过程中不调，松手时调） */
 export function commitRegions(edited: SettleRegion[] | null = structuredClone(toRaw(ss.regions))) {
@@ -781,9 +807,16 @@ export function commitRegions(edited: SettleRegion[] | null = structuredClone(to
   }, 80)
 }
 export function undoRegions() {
-  const prev = regionUndo.undo()
-  if (!prev) return
-  ss.regions = prev
+  if (regionUndo.undoCount) showRegions(regionUndo.undo(structuredClone(toRaw(ss.regions))))
+}
+export function redoRegions() {
+  if (regionUndo.redoCount) showRegions(regionUndo.redo(structuredClone(toRaw(ss.regions))))
+}
+/** 换成撤销、重做取回的那份区域 */
+function showRegions(regions: SettleRegion[] | undefined) {
+  if (!regions) return
+  ss.regions = regions
+  syncRegionHistory()
   if (ss.regionSel && !ss.regions.some((r) => r.id === ss.regionSel)) ss.regionSel = null
   commitRegions()
 }
@@ -807,6 +840,11 @@ export function setMode(m: SettleMode) {
   if (m === 'sandbox') {
     void showTown()
     return
+  }
+  // 沙盘还没搭完就切走了：它的加载层不跟到地图上
+  if (townLoading) {
+    townLoading = false
+    ss.loading.show = false
   }
   syncTown()
   if (stale2d) redraw2d()
@@ -845,6 +883,8 @@ let townHost: HTMLElement | null = null
 /** 沙盘里装着的是哪一份成长史 */
 let townFor: SettlementHistory | null = null
 let townJob = 0
+/** 加载层正显示着「搭建沙盘」 */
+let townLoading = false
 
 const townTitle = (s: Settlement) => ({
   name: settlementTitle(s),
@@ -895,6 +935,7 @@ async function showTown() {
   const id = ++townJob
   ss.loading.show = true
   ss.loading.stage = '搭建沙盘'
+  townLoading = true
   let build: Awaited<ReturnType<typeof historyThread.computeTown>> = null
   try {
     build = await historyThread.computeTown(h, ss.town.ground)
@@ -903,6 +944,8 @@ async function showTown() {
   }
   // 期间换了城：交给新的那次
   if (id !== townJob || hist !== h) return
+  // 期间切回了地图：不在看不见的时候搭（主线程上的活），下次进沙盘再搭
+  if (ss.mode !== 'sandbox') return
   // 推演线程里已经不是这一版：在主线程构建
   build ??= buildTown(h.st, h.life, ss.town.ground)
   const s = markRaw(snapshot(h, ss.timeline.at))
@@ -910,7 +953,11 @@ async function showTown() {
   if (hist !== h) return
   townFor = h
   st = s
-  ss.loading.show = false
+  // 加载层还是这次搭沙盘的才收（期间切走过的话，它已经收了，现在显示的可能是地图自己的）
+  if (townLoading && id === townJob) {
+    townLoading = false
+    ss.loading.show = false
+  }
 }
 
 /** 沙盘里穿梭到人口 pop（dur：升降过渡的秒数） */
@@ -993,13 +1040,15 @@ export function focusRegion(id: string) {
 
 window.addEventListener('keydown', (e) => {
   if (app.module !== 'settlement') return
-  if (ss.mode === 'areas' && !isTypingTarget(e) && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+  // Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做
+  const key = e.key.toLowerCase()
+  if (ss.mode === 'areas' && !isTypingTarget(e) && (e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y')) {
     e.preventDefault()
-    undoRegions()
+    ;(key === 'z' && !e.shiftKey ? undoRegions : redoRegions)()
     return
   }
   if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e)) return
-  if (e.key === 'r' || e.key === 'R') randomSeed()
+  if (e.key === 'r' || e.key === 'R') (e.shiftKey ? rollBack : randomSeed)()
 })
 
 // 第一次进入聚落模块时才生成

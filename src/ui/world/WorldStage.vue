@@ -11,9 +11,9 @@ import { isFeatureArea, isWaterArea, type Area } from '../../gen/areas'
 import { placeName } from '../../i18n'
 import { langRef } from '../i18n'
 import { app } from '../app'
-import ViewControls, { editShortcuts, holoShortcuts, orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
+import ViewControls, { UNDO_REDO, editShortcuts, holoShortcuts, orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
 import PlaceCard from './PlaceCard.vue'
-import { areaCheckpoint, commitAreas, homeView, mountWorld, northView, selectArea, setMode, tiltView, toggleTour, ws, zoomView, type Mode } from './world'
+import { areaCheckpoint, commitAreas, getWorld, homeView, mountWorld, northView, selectArea, setMode, tiltView, toggleTour, ws, zoomView, type Mode } from './world'
 
 const stage = ref<HTMLElement>()
 const v3 = ref<HTMLElement>()
@@ -52,7 +52,24 @@ const hint = computed(() =>
             ? '拖动画山脉脊线 · 点选山脉后拖动整条或拖顶点 · Delete 删除 · 右键或 Shift 拖动平移 · Ctrl+Z 撤销'
             : '左键绘制 / 选取 · 右键或 Shift 拖动平移 · 滚轮缩放 · Alt+滚轮 画笔大小 · Ctrl+Z 撤销',
 )
-const shortcuts = computed(() => (ws.mode === '3d' ? orbitShortcuts(true) : ws.mode === 'holo' ? holoShortcuts : ws.mode === 'edit' ? editShortcuts : paperShortcuts(ws.mode === '2d')))
+const shortcuts = computed(() =>
+  ws.mode === '3d' ? orbitShortcuts(true) : ws.mode === 'holo' ? holoShortcuts : ws.mode === 'edit' ? editShortcuts : ws.mode === 'areas' ? [...paperShortcuts(false), UNDO_REDO] : paperShortcuts(true),
+)
+/**
+ * 纸图上选中城镇的圈：舞台上的叠加层，跟着纸图的平移缩放走，出了图框就不画。
+ * 不进纸图的绘制，导出的图里没有它
+ */
+const ring = computed(() => {
+  // 先读下标与视图：世界本身不是响应式的，没有它就短路的话之后不会重算
+  const at = ws.place
+  const P = ws.paper
+  const l = ws.mode === '2d' ? getWorld()?.labels[at] : undefined
+  if (!l) return null
+  const x = P.x + (P.M + l.x * P.S) * P.k
+  const y = P.y + (P.M + l.y * P.S) * P.k
+  const f = P.frame
+  return x < f.x || y < f.y || x > f.x + f.w || y > f.y + f.h ? null : { transform: `translate(${x}px, ${y}px)` }
+})
 </script>
 
 <template>
@@ -75,6 +92,7 @@ const shortcuts = computed(() => (ws.mode === '3d' ? orbitShortcuts(true) : ws.m
         @checkpoint="areaCheckpoint"
         @commit="commitAreas"
       />
+      <i v-if="ring" class="place-ring" :style="ring" aria-hidden="true"></i>
     </div>
     <div ref="ve" class="view edit-view" :class="{ hidden: ws.mode !== 'edit' }"></div>
     <div class="neatline" aria-hidden="true"></div>
