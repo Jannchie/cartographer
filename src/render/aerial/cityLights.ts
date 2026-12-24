@@ -27,6 +27,8 @@ const VERT = /* glsl */ `
     float on = smoothstep(aSeed * 0.7, aSeed * 0.7 + 0.3, uLevel);
     // 世界尺寸 → 像素；太小时保底 2 像素，亮度按面积折算（远看不会一片刺眼的亮点）
     float px = aSize * projectionMatrix[1][1] * uPx * 0.5 / max(-mv.z, 1e-3);
+    // 拉近了灯只慢慢变大：一盏灯不该比旁边的房子还大
+    if (aHalo < 0.5 && px > 9.0) px = 9.0 * pow(px / 9.0, 0.4);
     float minPx = aHalo > 0.5 ? 0.0 : 3.0;
     float sz = clamp(px, minPx, aHalo > 0.5 ? 400.0 : 40.0);
     vB = aBright * on * (aHalo > 0.5 ? 1.0 - smoothstep(120.0, 320.0, px) : min(1.0, max(px * px / 9.0, 0.35)));
@@ -127,7 +129,7 @@ export class CityLights {
     const bright: number[] = []
     const seeds: number[] = []
     const halo: number[] = []
-    const add = (x: number, z: number, s: number, b: number, sd: number, h = 0, lift = 0.025) => {
+    const add = (x: number, z: number, s: number, b: number, sd: number, h = 0, lift = 0.05) => {
       pos.push(x, p.height(x, z) + lift, z)
       size.push(s)
       bright.push(b)

@@ -19,7 +19,7 @@ import type { TownChunk } from './mesh'
 import { TownGround, skirtGeometries } from './ground'
 import { WATER_LEVEL } from './relief'
 import { TreeLayer } from './treeLayer'
-import { CameraRig } from './cameraRig'
+import { CameraRig } from '../aerial/cameraRig'
 import { HeightField } from './heightField'
 import { SunShadows } from './sunShadows'
 import { TownLabels } from './labels'
@@ -72,10 +72,6 @@ const RISE = 0.45
 const DETAIL_IDLE = 350
 /** 对焦缓动的时间常数（秒） */
 const FOCUS_TAU = 0.12
-/** 被主光照亮的地面的平均反照率（线性色）：算地面反弹光用，不必跟地面贴图逐像素一致 */
-const GROUND_BOUNCE = new THREE.Color().setRGB(0.3, 0.27, 0.19)
-/** 展厅背景墙亮带向上衰减的尺度（仰角的正弦） */
-const COVE_FALL = 0.17
 
 const deep = (o: THREE.Object3D) =>
   o.traverse((c) => {
@@ -90,7 +86,8 @@ export class TownScene {
   readonly renderer: THREE.WebGLRenderer
   private scene = new THREE.Scene()
   private camera = new THREE.PerspectiveCamera(40, 1, 0.05, 3000)
-  private rig: CameraRig
+  /** 镜头：视角控件直接用它 */
+  readonly rig: CameraRig
   private shadows: SunShadows
   private hemi = new THREE.HemisphereLight(0xc4d7ea, 0x5b4a3a, 0.9)
   /** 环境光的水平分量（一阶球谐）：朝太阳一侧的墙比背着太阳的墙亮、暖，背光的几面墙不再是同一个亮度 */
@@ -162,10 +159,10 @@ export class TownScene {
   private focus = { dist: 0, dirty: true, snap: true }
   private ray = new THREE.Raycaster()
   private ndc = new THREE.Vector2()
-  private tmpColor = new THREE.Color()
   private disposers: (() => void)[] = []
   /** 地面贴图重画后（新的人口快照）通知界面：统计与悬停探针用这个快照 */
   onSnapshot: ((s: Settlement) => void) | null = null
+  onTourChange: ((on: boolean) => void) | null = null
 
   constructor(
     private container: HTMLElement,
@@ -178,7 +175,6 @@ export class TownScene {
     this.timer = timer
     this.perf = new PerfOverlay(container, timer)
 
-    this.camera.position.set(0, 58, 84)
     this.rig = new CameraRig(this.camera, this.renderer.domElement, () => this.invalidate(false))
     this.shadows = new SunShadows(this.scene)
     this.scene.add(this.hemi, this.fill, this.city)
@@ -390,6 +386,7 @@ export class TownScene {
       hx,
       hz,
       floor,
+      top: (hi + 30) * this.K,
       K: this.K,
     })
     // 高处留出最高的塔、阁（约 90 米）
@@ -628,32 +625,19 @@ export class TownScene {
     sun.color.copy(dl.keyColor)
     sun.intensity = dl.keyIntensity
     this.shadows.setDirection(dl.keyDir)
-    // 天光：半球光的"地面"一侧补上被主光照亮的地面的反弹（屋檐底下、墙的暗面主要靠它照亮，带地面的暖色）
-    const up = Math.max(0, dl.keyDir.y)
-    const bounce = this.tmpColor.copy(dl.keyColor).multiply(GROUND_BOUNCE).multiplyScalar((dl.keyIntensity * up * 0.55) / Math.max(dl.hemiIntensity, 1e-3))
     this.hemi.color.copy(dl.hemiSky)
-    this.hemi.groundColor.copy(dl.hemiGround).add(bounce)
-    this.hemi.intensity = dl.hemiIntensity
+    this.hemi.groundColor.copy(dl.hemiGround)
+    // 夜里多给一点天光：月光背面的屋面、城壕、剖面留得住瓦垄和岩层，不是一片纯黑
+    this.hemi.intensity = dl.hemiIntensity * (1 + 1.1 * dl.night)
     // 环境光的水平梯度：朝主光方位的一侧多一点暖光，背面少一点（变冷、变暗）
     const hz = Math.hypot(dl.keyDir.x, dl.keyDir.z) || 1
-    const amp = dl.keyIntensity * 0.045 * (0.4 + 0.6 * up)
+    const amp = dl.keyIntensity * 0.045 * (0.4 + 0.6 * Math.max(0, dl.keyDir.y))
     const sh = this.fill.sh.coefficients
     for (const c of sh) c.set(0, 0, 0)
     // 一阶球谐的三个系数依次对应法线的 y、z、x（见 three.js 的 shGetIrradianceAt），系数 1.0233 倍即辐照度
     sh[2].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.z) / hz / 1.023328)
     sh[3].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.x) / hz / 1.023328)
-    this.diorama.setLight(dl.light, new THREE.Color().copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0.25 * dl.moonUp : dl.sunFade))
-    this.diorama.setSky(dl.night, dl.stars, dl.moonDir, dl.moonUp, dl.twilight)
-    // 展厅背景墙：亮带取天色（去掉大半饱和度、压暗），顶上是暗灰（夜里是深藏青的星空）；日出日落时太阳方位上一团暖光
-    const hc = new THREE.Color().copy(dl.skyHorizon)
-    const l = 0.2126 * hc.r + 0.7152 * hc.g + 0.0722 * hc.b
-    hc.lerp(this.tmpColor.setRGB(l, l, l), 0.6).multiplyScalar(0.26)
-    hc.r = Math.max(hc.r, 0.0032)
-    hc.g = Math.max(hc.g, 0.0042)
-    hc.b = Math.max(hc.b, 0.0095)
-    const top = new THREE.Color().setRGB(0.011, 0.011, 0.0125).lerp(this.tmpColor.setRGB(0.0016, 0.0024, 0.0065), dl.night)
-    const glow = new THREE.Color().copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0 : dl.sunFade * (1 - Math.min(1, Math.max(0, dl.sunEl / 20))) * 0.22)
-    this.diorama.setCove(hc, top, COVE_FALL, dl.sunDir, glow)
+    this.diorama.setDaylight(dl)
     const c = this.post.comp.uniforms
     c.uSun.value.copy(dl.keyDir)
     c.uSunColor.value.copy(dl.hazeSun)
@@ -680,6 +664,7 @@ export class TownScene {
       // 运镜接管镜头；约束照常（视点落地、近平面、不进建筑）
       this.tour.update(dt, this.camera, this.rig.target)
       this.rig.constrain(dt)
+      this.rig.report()
       this.tourFade.style.opacity = String(this.tour.fade)
       busy = true
     } else busy = this.rig.update(Math.min(dt, 0.05))
@@ -812,7 +797,9 @@ export class TownScene {
     if (!this.hist || !this.ready || this.tour.active) return
     this.pointer = null
     this.focus.dirty = true
+    this.rig.release()
     this.tour.start(this.camera, this.rig.target)
+    this.onTourChange?.(true)
     this.invalidate(false)
   }
 
@@ -820,6 +807,7 @@ export class TownScene {
     if (!this.tour.active) return
     this.tour.stop()
     this.tourFade.style.opacity = '0'
+    this.onTourChange?.(false)
     this.invalidate(false)
   }
 
@@ -907,13 +895,7 @@ export class TownScene {
     this.u.uMinNdc.value = 4 / Math.max(1, px.h)
     this.labels.invalidate()
     this.focus.dirty = true
-    this.invalidate()
-  }
-
-  resetCamera() {
-    this.stopTour()
-    this.rig.reset()
-    this.focus.snap = true
+    this.rig.resized()
     this.invalidate()
   }
 

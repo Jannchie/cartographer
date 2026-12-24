@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { NOISE_GLSL } from './glsl'
+import { BICUBIC_GLSL, NOISE_GLSL } from './glsl'
 import { BAKED_GLSL } from './bake'
 import { HEIGHT_GLSL } from './heightGLSL'
 
@@ -31,6 +31,12 @@ export interface TerrainUniforms {
   /** 夜里道路的微光 0~1（昼夜） */
   uNightGlow: { value: number }
 }
+
+/**
+ * 粗网格与高清块的搭接宽度（占块边长的比例）。粗网格只在高清块里侧挖空，四周留一圈两层都画：
+ * 陡坡上两张网格的高低差可达好几个像素，恰好对齐着挖就会从缝里看见沙盘底下
+ */
+const PATCH_LAP = 0.04
 
 /** 顶点着色器：高度、坡度、侵蚀值都取自烘焙纹理（一次采样） */
 const VERTEX_HEIGHT = /* glsl */ `
@@ -67,7 +73,7 @@ vRoughnessMapUv = tUv;`
       '#include <begin_vertex>',
       (withNormal ? '' : 'float hC = bakedAt(pXZ).x;\n') +
         'vec3 transformed = vec3(pXZ.x, hC * uVScale, pXZ.y);' +
-        (isPatch ? '\ntransformed.y -= skirt * 0.03;' : ''),
+        (isPatch ? '\ntransformed.y -= skirt * (0.03 + uPatch.z * 0.03);' : ''),
     )
     .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
 }
@@ -128,7 +134,7 @@ export function createTerrainMaterial(
 if (abs(vWorld.x) > uMapSize.x * 0.5 || abs(vWorld.z) > uMapSize.y * 0.5) discard;`
           : // 粗网格让出高清块覆盖的区域；接缝由高清块四周向下的裙边遮住（不用深度偏移，否则浅水岸线会随镜头跳动）
             `#include <clipping_planes_fragment>
-if (uPatch.w > 0.5 && all(lessThan(abs(vWorld.xz - uPatch.xy), vec2(uPatch.z * 0.5 - 0.004)))) discard;`,
+if (uPatch.w > 0.5 && all(lessThan(abs(vWorld.xz - uPatch.xy), vec2(uPatch.z * ${(0.5 - PATCH_LAP).toFixed(3)})))) discard;`,
       )
       .replace(
         '#include <common>',
@@ -163,22 +169,7 @@ float gErK;
 float gPlainK;
 uniform vec2 uColorSize;
 uniform vec2 uMaskSize;
-/** 三次 B 样条采样（4 次双线性采样合成）：放大后没有双线性插值的格子感 */
-vec4 texBicubic(sampler2D t, vec2 uv, vec2 size, vec2 gx, vec2 gy) {
-  vec2 st = uv * size - 0.5;
-  vec2 i = floor(st);
-  vec2 f = st - i;
-  vec2 f2 = f * f, f3 = f2 * f;
-  vec2 w0 = (-f3 + 3.0 * f2 - 3.0 * f + 1.0) / 6.0;
-  vec2 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
-  vec2 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
-  vec2 w3 = f3 / 6.0;
-  vec2 g0 = w0 + w1, g1 = w2 + w3;
-  vec2 h0 = (i - 1.0 + w1 / g0 + 0.5) / size;
-  vec2 h1 = (i + 1.0 + w3 / g1 + 0.5) / size;
-  return g0.y * (g0.x * textureGrad(t, h0, gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h0.y), gx, gy))
-       + g1.y * (g0.x * textureGrad(t, vec2(h0.x, h1.y), gx, gy) + g1.x * textureGrad(t, h1, gx, gy));
-}
+${BICUBIC_GLSL}
 /**
  * 覆盖度 → 清晰而不规则的边界：与噪声阈值比较（不贴着纹素网格），
  * 远处像素覆盖大时退回平滑的覆盖度，避免闪烁。
@@ -263,7 +254,8 @@ if (edgeLod > 0.0) {
   gMask.r = organic(gMask.r, nEdge, edgeLod);
   gMask.b = organic(gMask.b, fbm3(P * 11.0 + 9.1), edgeLod);
   gMask2.b = organic(gMask2.b, nEdge, edgeLod);
-  gMask2.a = organic(gMask2.a, fbm3(P * 13.0 + 2.2), edgeLod);
+  // 盐壳是一层薄结皮，边缘淡入泥滩：只成形一半，不切成硬边
+  gMask2.a = mix(gMask2.a, organic(gMask2.a, fbm3(P * 13.0 + 2.2), edgeLod), 0.45);
 }
 float hKm = vWorld.y / uVScale;
 // 法线逐像素取自烘焙纹理：光照细节与网格疏密无关，网格可以稀疏很多
@@ -370,7 +362,9 @@ if (hKm > 0.0) {
     float crack = max(1.0 - smoothstep(0.0, 0.035, abs(vnoise(P * 70.0) - 0.5)), 1.0 - smoothstep(0.0, 0.035, abs(vnoise(P * 70.0 * mat2(0.8, -0.6, 0.6, 0.8) + 9.0) - 0.5)));
     crust *= 1.0 - crack * 0.3 * gLod2;
     col = mix(col, col * vec3(0.8, 0.72, 0.62), smoothstep(0.05, 0.35, sf) * 0.6);
-    col = mix(col, crust, smoothstep(0.35, 0.75, sf));
+    // 边缘的结皮星星点点，露出底下的泥
+    float flake = gLod1 > 0.0 ? (fbm3(P * 34.0 + 5.0) - 0.5) * 0.7 * gLod1 : 0.0;
+    col = mix(col, crust, smoothstep(0.3, 0.95, sf + flake * (1.0 - smoothstep(0.7, 1.0, sf))) * 0.92);
   }
   // 沙滩与湿沙
   float s = gMask.g;
@@ -408,7 +402,9 @@ if (hKm > 0.0) {
 // 道路：压实的土路，两侧一道被车辙踩暗的路肩
 gRoadGlow = 0.0;
 if (uRoadOn > 0.5 && hKm > 0.0) {
-  vec4 rd = texture2D(uRoads, vWorld.xz / uMapSize + 0.5);
+  // 路只有一两个纹素宽：双三次采样，斜向的路边才不是一级级台阶（峰值被摊低，按比例补回）
+  vec2 roadUv = vWorld.xz / uMapSize + 0.5;
+  vec4 rd = min(texBicubic(uRoads, roadUv, vec2(textureSize(uRoads, 0)), dFdx(roadUv), dFdy(roadUv)) * 1.45, 1.0);
   if (rd.r > 0.004) {
     col = mix(col, col * vec3(0.62, 0.6, 0.55), smoothstep(0.0, 0.3, rd.r) * 0.6);
     vec3 dirt = mix(vec3(0.5, 0.4, 0.25), vec3(0.6, 0.52, 0.36), rd.b) * (0.92 + 0.12 * vnoise(vWorld.xz * 60.0));
@@ -469,7 +465,7 @@ if (uCloudOn > 0.5) {
   reflectedLight.directSpecular *= cs;
 }
 reflectedLight.indirectDiffuse *= mix(1.0, gAO, 0.6);
-if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow * uNightGlow * 0.06;`,
+if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow * uNightGlow * 0.03;`,
       )
   }
   mat.customProgramCacheKey = () => 'terrain'

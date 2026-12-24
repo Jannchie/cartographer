@@ -1,12 +1,11 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { isTypingTarget, navKey } from '../keys'
-import { keyNavStep } from '../aerial/stage'
-import { smoother } from '../aerial/tour'
-import type { HeightField } from './heightField'
+import { keyNavStep } from './stage'
+import { smoother } from './tour'
 
 /**
- * 聚落沙盘的镜头：OrbitControls 管拖动（转动、平移、双指），其余在这里：
+ * 沙盘的镜头（世界、聚落共用）：OrbitControls 管拖动（转动、平移、双指），其余在这里：
  *
  * - 滚轮缩放：以光标所指的表面为锚点做相似变换（锚点留在光标下），缩放量按指数滑行，不一格一格地跳；
  *   推近以到锚点的距离为限，不会一头扎进墙里。
@@ -17,16 +16,23 @@ import type { HeightField } from './heightField'
  * - 边界：视点不出沙盘四周一小圈，沙盘拖不出画面。
  * - 键盘：方向键 / WASD 平移，Q / E 转，PageUp / PageDown 俯仰，+ / − 缩放，Home 回到全景，Shift 加速。
  * - 双击：飞到所指的位置并推近。
+ * - 界面按钮：home（全景，按画布的宽高比把整个沙盘收进画面）、toggleTop（俯视与斜视互换）、north（转回正北）、zoomBy。
+ *   停在全景时画布变了尺寸就重新取景；用户动过镜头之后不再动它。
  */
 
 export interface RigWorld {
   /** 地面（地形与水面）的高度，世界坐标；沙盘范围外返回桌面高度 */
   ground(x: number, z: number): number
-  field: HeightField
-  /** 沙盘的半宽、半深（世界单位）与桌面高度 */
+  /** 地面之上的东西（建筑、树冠）：某处的包络高度；沿视线求交，没有交点返回负数 */
+  field: {
+    ceiling(x: number, z: number): number
+    raycast(o: THREE.Vector3, d: THREE.Vector3, tMax: number, stride?: number): number
+  }
+  /** 沙盘的半宽、半深（世界单位），桌面高度与最高处 */
   hx: number
   hz: number
   floor: number
+  top: number
   /** 世界单位 / 米 */
   K: number
 }
@@ -45,13 +51,18 @@ const PAN_MARGIN = 0.5
 /** 镜头到轨道中心的最近距离、滚轮推近时到锚点的最近距离（米） */
 const MIN_ORBIT = 10
 const MIN_APPROACH = 10
-const MAX_DIST = 240
+const MAX_DIST = 320
 /** 俯角下限对应的极角：接近平视，实际的下限由避障的离地余量决定 */
 const MAX_POLAR = Math.PI * 0.492
 const MIN_POLAR = 0.02
 /** 镜头前方这段距离（米）内的视线不得被挡 */
 const BLOCK_NEAR = 30
-
+/** 全景的俯角（度）；俯视按钮在正俯视与它之间切换。竖屏上沙盘的宽度先顶满，抬高俯角让它在画面里占得高一些 */
+const HOME_PITCH = { wide: 45, tall: 62 }
+/** 极角小于它算正在俯视 */
+const TOP_POLAR = 0.16
+/** 全景时沙盘四周留出的画面比例（左右、上、下）：上下有页签与按钮 */
+const FIT = { x: 0.89, up: 0.84, down: 0.9 }
 
 export class CameraRig {
   readonly controls: OrbitControls
@@ -59,12 +70,17 @@ export class CameraRig {
   enabled = false
   /** 用户动了镜头（拖动、滚轮、按键、双击）：自动运镜据此让出 */
   onUserInput: (() => void) | null = null
+  /** 镜头朝向变了（界面的指北针）：方位角（度，0 为朝北）与是否俯视 */
+  onView: ((deg: number, top: boolean) => void) | null = null
+  private shownView = ''
+  /** 停在全景：画布尺寸变了要重新取景 */
+  private atHome = true
   private world: RigWorld | null = null
   /** 待滑行的缩放量（对数，正为拉远）与锚点 */
   private zoom = { log: 0, anchor: null as THREE.Vector3 | null, x: -1, y: -1 }
   private held = new Set<string>()
   private fast = false
-  private flight: { t: number; dur: number; t0: THREE.Vector3; t1: THREE.Vector3; o0: THREE.Vector3; o1: THREE.Vector3 } | null = null
+  private flight: { t: number; dur: number; t0: THREE.Vector3; t1: THREE.Vector3; s0: THREE.Spherical; s1: THREE.Spherical } | null = null
   private ray = new THREE.Raycaster()
   private ndc = new THREE.Vector2()
   private v = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), sph: new THREE.Spherical() }
@@ -90,7 +106,7 @@ export class CameraRig {
       }
       z.log += d * 0.0011
       this.flight = null
-      this.onUserInput?.()
+      this.taken()
       this.wake()
     }
     dom.addEventListener('wheel', onWheel, { passive: false })
@@ -108,25 +124,14 @@ export class CameraRig {
     const onStart = () => {
       this.flight = null
       this.zoom.anchor = null
-      this.onUserInput?.()
+      this.taken()
     }
     c.addEventListener('start', onStart)
     const onDbl = (e: MouseEvent) => {
       const p = this.anchorAt(e.clientX, e.clientY)
       if (!p || !this.world) return
-      this.onUserInput?.()
-      const off = this.camera.position.clone().sub(c.target)
-      const r = off.length()
-      this.flight = {
-        t: 0,
-        dur: 0.7,
-        t0: c.target.clone(),
-        t1: p,
-        o0: off.clone(),
-        o1: off.multiplyScalar(Math.max(MIN_ORBIT * this.world.K * 1.6, r * 0.42) / r),
-      }
-      this.zoom.log = 0
-      this.wake()
+      this.taken()
+      this.flyTo(p, this.distance * 0.42)
     }
     dom.addEventListener('dblclick', onDbl)
     const onKey = (e: KeyboardEvent) => {
@@ -134,8 +139,7 @@ export class CameraRig {
       if (!this.enabled || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e)) return
       if (e.key === 'Home') {
         e.preventDefault()
-        this.onUserInput?.()
-        this.reset(true)
+        this.home()
         return
       }
       const k = navKey(e)
@@ -143,7 +147,7 @@ export class CameraRig {
       e.preventDefault()
       this.held.add(k)
       this.flight = null
-      this.onUserInput?.()
+      this.taken()
       this.wake()
     }
     const onKeyUp = (e: KeyboardEvent) => {
@@ -166,6 +170,11 @@ export class CameraRig {
 
   get target() {
     return this.controls.target
+  }
+
+  private get homePitch() {
+    const k = Math.min(1, Math.max(0, (1.1 - this.camera.aspect) / 0.4))
+    return ((HOME_PITCH.wide + (HOME_PITCH.tall - HOME_PITCH.wide) * k) * Math.PI) / 180
   }
 
   /** 镜头到轨道中心的距离（世界单位） */
@@ -192,26 +201,148 @@ export class CameraRig {
     this.zoom.anchor = null
     this.zoom.log = 0
     this.flight = null
+    // 沙盘的大小、高矮变了：停在全景的重新取景
+    if (w && this.atHome) this.home(false)
   }
 
   clearKeys() {
     this.held.clear()
   }
 
-  /** 回到全景；animate 时飞过去 */
-  reset(animate = false) {
-    const t1 = new THREE.Vector3(0, 0, 0)
-    const o1 = new THREE.Vector3(0, 58, 84)
-    if (animate && this.world) {
-      this.flight = { t: 0, dur: 0.9, t0: this.controls.target.clone(), t1, o0: this.camera.position.clone().sub(this.controls.target), o1 }
-      this.zoom.log = 0
-    } else {
-      this.flight = null
-      this.controls.target.copy(t1)
-      this.camera.position.copy(o1)
-      this.camera.lookAt(t1)
-    }
+  /** 用户动了镜头 */
+  private taken() {
+    this.atHome = false
+    this.onUserInput?.()
+  }
+
+  /** 从现在的镜头飞到视点 t1、球坐标 s1；角度取近的一侧转 */
+  private fly(t1: THREE.Vector3, s1: THREE.Spherical, dur: number) {
+    const t0 = this.controls.target.clone()
+    const s0 = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(t0))
+    const TAU = Math.PI * 2
+    s1.theta = s0.theta + ((((s1.theta - s0.theta + Math.PI) % TAU) + TAU) % TAU) - Math.PI
+    this.flight = { t: 0, dur, t0, t1, s0, s1 }
+    this.zoom.log = 0
+    this.held.clear()
     this.wake()
+  }
+
+  /** 飞到某处，停在 dist 之外；朝向不变 */
+  flyTo(p: THREE.Vector3, dist: number) {
+    this.atHome = false
+    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    s.radius = Math.max(MIN_ORBIT * (this.world?.K ?? 1) * 1.6, dist)
+    this.fly(p.clone(), s, 0.8)
+  }
+
+  /** 转回正北 */
+  north() {
+    this.taken()
+    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    s.theta = 0
+    this.fly(this.controls.target.clone(), s, 0.6)
+  }
+
+  /** 正俯视与斜视互换：视点与距离不变 */
+  toggleTop() {
+    this.taken()
+    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    s.phi = s.phi < TOP_POLAR ? Math.PI / 2 - this.homePitch : MIN_POLAR
+    this.fly(this.controls.target.clone(), s, 0.7)
+  }
+
+  /** 以画面中心推近（k > 1）或拉远，带滑行 */
+  zoomBy(k: number) {
+    this.taken()
+    this.flight = null
+    this.zoom.anchor = null
+    this.zoom.x = this.zoom.y = -1
+    this.zoom.log -= Math.log(k)
+    this.wake()
+  }
+
+  /** 回到全景；animate 时飞过去 */
+  home(animate = true) {
+    this.onUserInput?.()
+    this.atHome = true
+    const { target, s } = this.overview()
+    if (animate && this.world) this.fly(target, s, 0.9)
+    else {
+      this.flight = null
+      this.zoom.log = 0
+      this.controls.target.copy(target)
+      this.camera.position.setFromSpherical(s).add(target)
+      this.camera.lookAt(target)
+      this.wake()
+    }
+  }
+
+  /** 画布的宽高比变了（相机已更新）：停在全景时重新取景 */
+  resized() {
+    if (this.atHome && !this.flight) this.home(false)
+  }
+
+  /** 离开全景（自动运镜接管时）：之后画布变化不再重新取景 */
+  release() {
+    this.atHome = false
+    this.flight = null
+    this.zoom.log = 0
+  }
+
+  /**
+   * 全景的视点与球坐标：朝北、俯角固定，把沙盘的八个角都收进画面的最近距离。
+   * 视点给定时，每个角要求的距离有闭式解（深度乘视角的正切不小于横、纵偏移）；视点沿进深方向试一排，取上下匀称的
+   */
+  private overview() {
+    const w = this.world
+    const hx = (w?.hx ?? 50) + 1.5
+    const hz = (w?.hz ?? 31) + 1.5
+    const y0 = w?.floor ?? -4
+    const y1 = w?.top ?? 3
+    const tan = Math.tan((this.camera.fov * Math.PI) / 360)
+    const sin = Math.sin(this.homePitch)
+    const cos = Math.cos(this.homePitch)
+    let best = Infinity
+    let dist = MAX_DIST
+    let at = 0
+    for (let k = -40; k <= 40; k++) {
+      const tz = (k / 40) * hz * 0.8
+      let r = 0
+      for (const y of [y0, y1])
+        for (const z of [-hz - tz, hz - tz]) {
+          const depth = y * sin + z * cos
+          const up = y * cos - z * sin
+          r = Math.max(r, depth + hx / (tan * this.camera.aspect * FIT.x), depth + (up > 0 ? up / FIT.up : -up / FIT.down) / tan)
+        }
+      // 近的一边宽度顶满时，视点前后挪画面大小相仿：取上下留白相称的那个
+      let above = 0
+      let below = 0
+      for (const y of [y0, y1])
+        for (const z of [-hz - tz, hz - tz]) {
+          const v = (y * cos - z * sin) / (tan * (r - y * sin - z * cos))
+          above = Math.max(above, v / FIT.up)
+          below = Math.max(below, -v / FIT.down)
+        }
+      const cost = Math.abs(above - below)
+      if (cost < best) {
+        best = cost
+        dist = r
+        at = tz
+      }
+    }
+    return { target: new THREE.Vector3(0, 0, at), s: new THREE.Spherical(Math.min(MAX_DIST, dist), Math.PI / 2 - this.homePitch, 0) }
+  }
+
+  /** 把镜头朝向报给界面（变了才报） */
+  report() {
+    if (!this.onView) return
+    const s = this.v.sph.setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    const deg = Math.round((s.theta * 180) / Math.PI)
+    const top = s.phi < TOP_POLAR
+    const key = `${deg}${top}`
+    if (key === this.shownView) return
+    this.shownView = key
+    this.onView(deg, top)
   }
 
   setView(v: RigView) {
@@ -222,8 +353,7 @@ export class CameraRig {
     const r = Math.min(MAX_DIST, Math.max(w ? MIN_ORBIT * w.K * 0.5 : 0.1, v.dist))
     this.camera.position.setFromSphericalCoords(r, phi, v.azimuth).add(t)
     this.camera.lookAt(t)
-    this.flight = null
-    this.zoom.log = 0
+    this.release()
     this.zoom.anchor = null
     this.wake()
   }
@@ -237,6 +367,7 @@ export class CameraRig {
     else if (this.controls.update()) busy = true
     if (this.stepZoom(dt)) busy = true
     this.constrain(dt)
+    this.report()
     return busy
   }
 
@@ -272,7 +403,8 @@ export class CameraRig {
     // 最近距离：缓缓退到位（轨道中心跳到近处的坡上时不至于一下弹开）
     const minR = MIN_ORBIT * w.K
     if (r < minR) {
-      const back = (minR - r) * (dt > 0 ? 1 - Math.exp(-dt * 10) : 1)
+      // 剩得很少就一步到位，不留长长的尾巴（镜头不停稳，画面就不累积）
+      const back = (minR - r) * (dt > 0 && minR - r > minR * 1e-3 ? 1 - Math.exp(-dt * 10) : 1)
       cam.position.addScaledVector(dir, -back)
       r += back
     }
@@ -404,14 +536,10 @@ export class CameraRig {
     const k = smoother(f.t)
     const t = this.controls.target
     t.lerpVectors(f.t0, f.t1, k)
-    // 距离按对数插值（推近、拉远的速度感均匀），方向按球面插值
-    const r0 = f.o0.length()
-    const r1 = f.o1.length()
-    const { b: tmp, c: tmp2 } = this.v
-    tmp.copy(f.o0).divideScalar(r0)
-    tmp2.copy(f.o1).divideScalar(r1)
-    tmp.lerp(tmp2, k).normalize()
-    this.camera.position.copy(t).addScaledVector(tmp, r0 * Math.pow(r1 / r0, k))
+    // 距离按对数插值（推近、拉远的速度感均匀），方位与俯仰各自插值
+    const { s0, s1 } = f
+    const mix = (a: number, b: number) => a + (b - a) * k
+    this.camera.position.setFromSphericalCoords(s0.radius * Math.pow(s1.radius / s0.radius, k), mix(s0.phi, s1.phi), mix(s0.theta, s1.theta)).add(t)
     this.camera.lookAt(t)
     if (f.t >= 1) this.flight = null
     return true

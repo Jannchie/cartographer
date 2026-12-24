@@ -5,6 +5,9 @@ import { riverThreshold } from '../../gen/hydrology'
 import type { SmoothRiver } from '../rivers'
 import { MaxMask } from './maxMask'
 
+/** 河面的半宽（格）：源头细、下游宽；thr 为成河的流量门槛 */
+export const riverHalfWidth = (flow: number, thr: number) => Math.min(0.55, 0.05 + 0.11 * Math.log2(1 + Math.max(0, flow / thr)))
+
 /**
  * 河流几何，两张网格：
  *  - 下切网格（carve）：比河面宽，渲染进"河谷下切深度图"，烘焙地形时减去——河流有了自己的河床与两岸；
@@ -20,6 +23,7 @@ export function createRiverMesh(world: World, rivers: SmoothRiver[], SX: number,
   const mouth: number[] = []
   const floorY: number[] = []
   const center: number[] = []
+  const along: number[] = []
   const idx: number[] = []
   const cPos: number[] = []
   const cSide: number[] = []
@@ -27,7 +31,7 @@ export function createRiverMesh(world: World, rivers: SmoothRiver[], SX: number,
   const toX = (gx: number) => ((gx - 0.5) / (W - 1) - 0.5) * SX
   const toZ = (gy: number) => ((gy - 0.5) / (H - 1) - 0.5) * SZ
   for (const r0 of rivers) {
-    const r = extendToWater(world, r0)
+    const r = joins(rivers, r0) ? r0 : extendToWater(world, r0)
     const n = r.xs.length
     if (n < 2) continue
     const base = pos.length / 3
@@ -46,7 +50,9 @@ export function createRiverMesh(world: World, rivers: SmoothRiver[], SX: number,
       tz /= tl
       // 宽度：源头细、下游宽（世界单位）
       const f = Math.max(0, r.fl[k] / thr)
-      const w = cell * Math.min(0.55, 0.05 + 0.11 * Math.log2(1 + f))
+      // 入海、入湖前的最后一段：0 在上游，1 在末端；河面随之张开成喇叭口
+      const out = coastal ? 1 - smoothstep(0, 1, toEnd[k] / 3) : 0
+      const w = cell * riverHalfWidth(r.fl[k], thr) * (1 + 0.9 * out)
       const x = toX(r.xs[k])
       const z = toZ(r.ys[k])
       // 水面网格比河道宽三成，真正的水边由河岸地形与水面的交线截出
@@ -54,15 +60,17 @@ export function createRiverMesh(world: World, rivers: SmoothRiver[], SX: number,
       pos.push(x - tz * wg, 0, z + tx * wg, x + tz * wg, 0, z - tx * wg)
       side.push(-1, 1)
       center.push(x, z, x, z)
+      along.push(-toEnd[k] * cell, -toEnd[k] * cell)
       // 河谷：比河面宽约四成（至少 0.3 格，细流也能切出沟），深度随流量（km）
       const cw = Math.max(w * 1.4, cell * 0.3)
       cPos.push(x - tz * cw, 0, z + tx * cw, x + tz * cw, 0, z - tx * cw)
       cSide.push(-1, 1)
-      const cd = Math.min(0.035, 0.008 + 0.007 * Math.log2(1 + f))
-      cDepth.push(cd, cd)
       // 河口：进入水域后按水深渐隐、向水色过渡；河带贴在水面上（湖面或海面）
       const wd = waterDepth(world, r.xs[k], r.ys[k])
-      const m = Math.max(smoothstep(0, 1, (wd.depth - 0.01) / 0.025), coastal ? 1 - smoothstep(0, 1, toEnd[k] / 1.5) : 0)
+      // 下切到了水里就收掉，否则浅滩上会留一条深色的河槽一直伸进海里
+      const cd = Math.min(0.035, 0.008 + 0.007 * Math.log2(1 + f)) * (1 - Math.max(out, smoothstep(0, 1, wd.depth / 0.03)))
+      cDepth.push(cd, cd)
+      const m = Math.max(smoothstep(0, 1, wd.depth / 0.03), out)
       mouth.push(m, m)
       floorY.push(wd.level, wd.level)
       if (k < n - 1) {
@@ -76,6 +84,7 @@ export function createRiverMesh(world: World, rivers: SmoothRiver[], SX: number,
   g.setAttribute('side', new THREE.Float32BufferAttribute(side, 1))
   g.setAttribute('aMouth', new THREE.Float32BufferAttribute(mouth, 1))
   g.setAttribute('aFloor', new THREE.Float32BufferAttribute(floorY, 1))
+  g.setAttribute('aAlong', new THREE.Float32BufferAttribute(along, 1))
   g.setAttribute('aCenter', new THREE.Float32BufferAttribute(center, 2))
   g.setIndex(idx)
   g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(SX, SZ))
@@ -132,6 +141,17 @@ float carveAt(vec2 xz) {
 }
 `
 
+/** 末端是否汇入了别的河（落在另一条河的中途）：这样的支流到汇流处为止，不能再自己伸到海里去 */
+function joins(rivers: SmoothRiver[], r: SmoothRiver): boolean {
+  const n = r.xs.length
+  const [x, y] = [r.xs[n - 1], r.ys[n - 1]]
+  return rivers.some((o) => {
+    if (o === r) return false
+    for (let k = 0; k < o.xs.length - 1; k++) if (Math.hypot(o.xs[k] - x, o.ys[k] - y) < 0.8) return true
+    return false
+  })
+}
+
 /**
  * 入海口 / 入湖口：河道点列止于最后一个陆地格，离水边还差一段。
  * 沿末端方向继续延伸到水面以下，伸进水里的部分被水面盖住，河口因此严丝合缝。
@@ -172,9 +192,11 @@ function extendToWater(world: World, r: SmoothRiver): SmoothRiver {
       xs.push(x)
       ys.push(y)
       if (wetAt(x, y)) {
-        // 再多伸一小段进水里
-        xs.push(x + ux * 1.2)
-        ys.push(y + uy * 1.2)
+        // 再伸一段进水里，点距照旧：河带与河槽在这段上逐渐隐去（一步跨过去就成了一刀切）
+        for (let d = 0.35; d <= 2.1; d += 0.35) {
+          xs.push(x + ux * d)
+          ys.push(y + uy * d)
+        }
         return { xs, ys }
       }
     }
