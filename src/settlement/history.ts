@@ -417,6 +417,8 @@ export function schedule(forms: Form[], o: { from: number; until: number; demand
 
 /** 地图上按生卒筛的各样东西（注记另算：画在注记层上） */
 const DRAWN = ['roads', 'crossings', 'walls', 'wards', 'blocks', 'buildings', 'enclosures', 'plazas', 'greens', 'parkParts', 'fields', 'trees', 'piers', 'boats', 'wonders', 'landmarks'] as const
+/** 一开始就有、却要有人才说得通的东西（水车、刑场、祖坟和它们的地名）：一个人也没有时不画 */
+const PEOPLED = ['crossings', 'buildings', 'enclosures', 'plazas', 'greens', 'fields', 'piers', 'boats', 'landmarks'] as const
 /** 某个人口时的地图：只留那时还在的东西（stats 按留下的重算） */
 export function snapshot(h: SettlementHistory, pop: number): Settlement {
   const st = h.st
@@ -427,6 +429,10 @@ export function snapshot(h: SettlementHistory, pop: number): Settlement {
   const out: any = { ...st }
   for (const k of [...DRAWN, 'labels'] as const)
     out[k] = (st[k] as object[]).filter(at)
+  if (pop <= 0) {
+    for (const k of PEOPLED) out[k] = []
+    out.labels = (out.labels as Settlement['labels']).filter((l) => l.kind !== 'landmark' && l.kind !== 'poi')
+  }
   out.stats = { ...st.stats, ...statsOf(out.buildings, out.wards, st.params.culture) }
   // 规模（村、镇、城）随那时的人口
   out.params = { ...st.params, population: pop, size: scaleOf(pop).size }
