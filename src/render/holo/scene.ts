@@ -11,6 +11,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { isSettlement, reliefKm, type AdminBorder, type World } from '../../gen/types'
 import { hashString } from '../../gen/rng'
 import { smoothstep } from '../../gen/util'
+import { watchContext } from '../aerial/stage'
 import { latitudeOf } from '../../gen/climate'
 import { regionProjection } from '../../gen/earth/region'
 import { lonScale } from '../atlas/furniture'
@@ -250,6 +251,7 @@ export class HoloScene {
   private labelJob = 0
   private clock = new THREE.Clock()
   private raf = 0
+  private unwatch: () => void
   private ro: ResizeObserver
   private down: { x: number; y: number } | null = null
   private pointer: { x: number; y: number } | null = null
@@ -273,6 +275,7 @@ export class HoloScene {
     this.pal = holoPalette(opts.palette)
     this.renderer = new THREE.WebGLRenderer({ antialias: false })
     this.renderer.toneMapping = THREE.NoToneMapping
+    this.unwatch = watchContext(this.renderer, () => (this.dirty = true))
     container.appendChild(this.renderer.domElement)
 
     // 近裁剪面不必太近（镜头最近也离台面 6 个单位），深度精度留给远处
@@ -1098,6 +1101,7 @@ export class HoloScene {
 
   dispose() {
     cancelAnimationFrame(this.raf)
+    this.unwatch()
     this.ro.disconnect()
     for (const g of [this.frameGroup, this.sectionGroup, this.lineGroup, this.labelGroup, this.annoGroup, this.markGroup]) disposeGroup(g)
     this.terrainMesh?.geometry.dispose()

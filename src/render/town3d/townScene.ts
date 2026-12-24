@@ -21,7 +21,7 @@ import { WATER_LEVEL } from './relief'
 import { TreeLayer } from './treeLayer'
 import { CameraRig } from '../aerial/cameraRig'
 import { HeightField } from './heightField'
-import { SunShadows } from './sunShadows'
+import { SunShadows } from '../aerial/sunShadows'
 import { TownLabels } from './labels'
 import { createTownLights } from './townLights'
 import { townKits } from './kits'
@@ -36,7 +36,7 @@ import { townKits } from './kits'
  * 舞台（与场景里具体有哪些网格无关的部分）各在一个模块里：
  * - 镜头（cameraRig.ts）：缩放到光标、视点落地、避障、边界、键盘；
  * - 表面高度场（heightField.ts）：自上而下画一遍读回，供镜头避障、缩放锚点与注记遮挡；
- * - 主光与三级阴影（sunShadows.ts）；
+ * - 主光与三级阴影（aerial/sunShadows.ts）；
  * - 注记（labels.ts）、夜里的灯火（townLights.ts）；
  * - 自动运镜（aerial/tour.ts，与世界沙盘共用）：题材取自地标，镜头高度以表面高度场的包络为底；
  * - 后期（aerial/post.ts，与世界沙盘共用）：环境光遮蔽、空气透视、景深、时间累积、泛光、调色；
@@ -266,29 +266,18 @@ export class TownScene {
       else if (this.tour.active && (e.key === 'n' || e.key === 'N')) this.tour.next()
       else if (this.tour.active && e.key === 'Escape') this.stopTour()
     }
-    // 页面卸下（刷新、离开）时主动交还 WebGL 上下文，免得浏览器累积到上限后丢失别的上下文；从往返缓存回来时恢复
-    const onHide = () => this.renderer.forceContextLoss()
-    const onShow = (e: PageTransitionEvent) => {
-      if (e.persisted) this.renderer.forceContextRestore()
-    }
     // 上下文恢复（见 aerial/stage.ts 的 watchContext）：把展台的环境图、阴影贴图、表面高度场这些"画出来的"重画一遍
     this.disposers.push(
-      watchContext(this.renderer, this.timer, () => {
+      watchContext(this.renderer, () => {
         this.diorama.restore()
         this.shadows.restore()
         this.post.reset()
         this.scheduleBake(0)
         this.invalidate()
-      }),
+      }, this.timer),
     )
     window.addEventListener('keydown', onKey)
-    window.addEventListener('pagehide', onHide)
-    window.addEventListener('pageshow', onShow)
-    this.disposers.push(() => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pagehide', onHide)
-      window.removeEventListener('pageshow', onShow)
-    })
+    this.disposers.push(() => window.removeEventListener('keydown', onKey))
   }
 
   /** 舞台可见（聚落模块的沙盘模式）时才渲染 */

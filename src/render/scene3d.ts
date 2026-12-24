@@ -12,7 +12,7 @@ import { QUALITIES, type Look, type QualityId } from './aerial/looks'
 import { CameraRig } from './aerial/cameraRig'
 import { Diorama } from './aerial/diorama'
 import { shoreRelief } from './aerial/lakeShore'
-import { SunShadows } from './town3d/sunShadows'
+import { SunShadows } from './aerial/sunShadows'
 import { TerrainBake } from './aerial/bake'
 import { RoadMask } from './aerial/roads3d'
 import { buildBridges } from './aerial/bridges'
@@ -75,7 +75,7 @@ export class Scene3D {
   /** 镜头：视角控件直接用它 */
   readonly rig: CameraRig
   readonly controls: OrbitControls
-  /** 主光与三级阴影（见 town3d/sunShadows.ts）：全图一级之外，视点附近另有两级细的，拉近后微缩的树和房子才有影子 */
+  /** 主光与三级阴影（见 aerial/sunShadows.ts）：全图一级之外，视点附近另有两级细的，拉近后微缩的树和房子才有影子 */
   private shadows: SunShadows
   private sun: THREE.DirectionalLight
   private hemi: THREE.HemisphereLight
@@ -150,9 +150,6 @@ export class Scene3D {
   private mask: Uint8Array | null = null
   /** 画出来的高度：世界高度，只把直壁般的湖岸削缓 */
   private relief: Float32Array = new Float32Array(0)
-  /** 上次重画阴影贴图时的主光方向（昼夜循环时按角度节流） */
-  private shadowDir = new THREE.Vector3()
-  private shadowMoon = false
   /** 昼夜循环：一整天的秒数 */
   dayLength = 60
   /** 昼夜循环推进时刻时通知界面（约 10 次每秒） */
@@ -210,7 +207,7 @@ export class Scene3D {
     })
 
     new ResizeObserver(() => this.resize()).observe(container)
-    watchContext(this.renderer, this.timer, () => this.restoreContext())
+    watchContext(this.renderer, () => this.restoreContext(), this.timer)
     this.applyQuality()
     this.post.setLook(this.opts.look)
     this.updateSun()
@@ -523,9 +520,12 @@ export class Scene3D {
     this.resize()
   }
 
+  private setPenumbra() {
+    this.shadows.setPenumbra(this.opts.shadowSoftness * this.dl.shadowSoft * SHADOW_PENUMBRA)
+  }
   /** 阴影软硬：半影宽度按场景尺寸给（月光的更柔），各级换算成自己的纹素数。只影响采样，不必重画阴影贴图 */
   private applyShadow() {
-    this.shadows.setPenumbra(this.opts.shadowSoftness * this.dl.shadowSoft * SHADOW_PENUMBRA)
+    this.setPenumbra()
     this.post.reset()
   }
 
@@ -555,23 +555,19 @@ export class Scene3D {
   /**
    * 按当前时刻铺开整套光照（aerial/daylight.ts 算好的数值分发给各个材质）。
    * immediate：累积重来，主光方向有任何变化都立即重画阴影贴图；昼夜循环逐帧推进时为 false——
-   * 阴影只在主光转过 SHADOW_STEP 或日月交接时重画（其间只转照射方向，着色不跳），累积不打断。
+   * 阴影只在主光转过 SHADOW_STEP（日月交接也是）时重画（其间只转照射方向，着色不跳），累积不打断。
    * 阴影贴图只取决于主光方向与投影物（地形、剖面、底座、桥、微缩的树和城），
    * 霾、云、景深、展台、阴影软硬等选项不改变它，不重画。
    */
   private applyDaylight(immediate: boolean) {
     const dl = daylight(this.opts.timeOfDay, this.opts.sunAzimuth, this.opts.sunElevation)
-    const softChanged = dl.shadowSoft !== this.dl.shadowSoft
     this.dl = dl
     const d = dl.keyDir
     // 主光：白天是太阳，夜里是月亮（同一盏投影的平行光）
-    if (dl.moonKey !== this.shadowMoon || (immediate ? !this.shadowDir.equals(d) : this.shadowDir.angleTo(d) > SHADOW_STEP)) {
-      this.shadows.setDirection(d)
-      this.shadowDir.copy(d)
-      this.shadowMoon = dl.moonKey
-    } else this.shadows.aim(d)
+    if (immediate || this.shadows.dir.angleTo(d) > SHADOW_STEP) this.shadows.setDirection(d)
+    else this.shadows.aim(d)
     if (immediate) this.post.reset()
-    if (softChanged) this.shadows.setPenumbra(this.opts.shadowSoftness * dl.shadowSoft * SHADOW_PENUMBRA)
+    this.setPenumbra()
     this.sun.color.copy(dl.keyColor)
     this.sun.intensity = dl.keyIntensity
     this.hemi.color.copy(dl.hemiSky)
@@ -617,23 +613,22 @@ export class Scene3D {
   /** 最近一次烘焙的地表高度采样（读回按块缓存，重建几何前一直有效） */
   private bakedFn: ((x: number, z: number) => number) | null = null
 
-  /** 提前算好的岸线起伏与材质遮罩（见 prepare），setWorld 取走；世界换掉了没用上的随它一起回收 */
-  private prepared = new WeakMap<World, { done: Promise<void>; maps?: { relief: Float32Array; mask: Uint8Array; detail: Uint8Array } }>()
+  /** 提前算好的几份贴图数据（见 prepare），setWorld 取走；世界换掉了没用上的随它一起回收 */
+  private prepared = new WeakMap<World, { done: Promise<void>; maps?: SceneMaps }>()
   /** setWorld 之前先分几帧把它要的几份贴图数据算好：不碰场景，中间页面照常响应。同一个世界只算一遍 */
   prepare(world: World): Promise<void> {
     const had = this.prepared.get(world)
     if (had) return had.done
-    const pause = () => new Promise((r) => setTimeout(r, 0))
+    const job: { done: Promise<void>; maps?: SceneMaps } = { done: Promise.resolve() }
     const compute = async () => {
-      await pause()
-      const relief = shoreRelief(world)
-      await pause()
-      const mask = buildMaterialMask({ ...world, elevation: relief })
-      await pause()
-      job.maps = { relief, mask, detail: buildDetailMask(world) }
-      await pause()
+      const steps = sceneMaps(world)
+      while (!job.maps) {
+        await new Promise((r) => setTimeout(r, 0))
+        const s = steps.next()
+        if (s.done) job.maps = s.value
+      }
     }
-    const job: { done: Promise<void>; maps?: { relief: Float32Array; mask: Uint8Array; detail: Uint8Array } } = { done: compute() }
+    job.done = compute()
     this.prepared.set(world, job)
     return job.done
   }
@@ -665,9 +660,9 @@ export class Scene3D {
     this.riverMat = null
 
     const { W, H } = world
-    const pre = this.prepared.get(world)?.maps
+    const maps = this.prepared.get(world)?.maps ?? drain(sceneMaps(world))
     this.prepared.delete(world)
-    this.relief = pre?.relief ?? shoreRelief(world)
+    this.relief = maps.relief
     const ht = new THREE.DataTexture(this.relief as Float32Array<ArrayBuffer>, W, H, THREE.RedFormat, THREE.FloatType)
     ht.magFilter = THREE.LinearFilter
     ht.minFilter = THREE.LinearFilter
@@ -692,14 +687,14 @@ export class Scene3D {
     roughTex.flipY = false
     this.roughTex = roughTex
     this.maskTex?.dispose()
-    this.mask = pre?.mask ?? buildMaterialMask({ ...world, elevation: this.relief })
+    this.mask = maps.mask
     const mk = new THREE.DataTexture(this.mask, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
     mk.magFilter = THREE.LinearFilter
     mk.minFilter = THREE.LinearFilter
     mk.needsUpdate = true
     this.maskTex = mk
     this.mask2Tex?.dispose()
-    const mk2 = new THREE.DataTexture((pre?.detail ?? buildDetailMask(world)) as Uint8Array<ArrayBuffer>, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
+    const mk2 = new THREE.DataTexture(maps.detail as Uint8Array<ArrayBuffer>, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
     mk2.magFilter = THREE.LinearFilter
     mk2.minFilter = THREE.LinearFilter
     mk2.needsUpdate = true
@@ -1395,6 +1390,26 @@ export class Scene3D {
     return this.renderer.domElement
   }
 
+}
+
+/** 一个世界装进沙盘要的贴图数据：岸线起伏、两张材质遮罩 */
+interface SceneMaps {
+  relief: Float32Array
+  mask: Uint8Array
+  detail: Uint8Array
+}
+/** 一步算一份：可以分几帧走完（prepare），也可以一口气走完（drain） */
+function* sceneMaps(world: World): Generator<void, SceneMaps, void> {
+  const relief = shoreRelief(world)
+  yield
+  const mask = buildMaterialMask({ ...world, elevation: relief })
+  yield
+  return { relief, mask, detail: buildDetailMask(world) }
+}
+function drain<T>(steps: Generator<void, T, void>): T {
+  let s = steps.next()
+  while (!s.done) s = steps.next()
+  return s.value
 }
 
 /** 镜头的尺度（见 CameraRig 的 K）：最近能推到约 2.5 个单位，离地至少 0.3 */
