@@ -258,7 +258,7 @@ export function openRemnants(ctx: Ctx) {
   const standing = new Set<Wall>(everOf(ctx, 'walls'))
   const remnants = ctx.remnants.filter((w) => standing.has(w))
   if (!remnants.length) return
-  const roads = everOf(ctx, 'roads').filter((r) => r.kind !== 'path' && r.kind !== 'stair' && r.line.length > 1)
+  const roads = everOf(ctx, 'roads').filter((r) => through(r) && r.line.length > 1)
   const lives = roads.map((r) => lifeOf(h, r))
   const net = new SegGrid()
   roads.forEach((r, i) => net.add(r.line, r.width / 2, i))

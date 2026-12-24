@@ -1,5 +1,5 @@
 import { RNG, hashString } from '../gen/rng'
-import { MinHeap, clamp } from '../gen/util'
+import { MinHeap, addTo, clamp } from '../gen/util'
 import { contours, simplify } from '../gen/contour'
 import { dryArea, emitArea, Corridors, Occupancy, SUB_WEIGHT, whereOf, centerDist, clipWater, placeable, hashAt, gridFrame, inCity, StreetCuts, mainCore, squareness, seedRng, wardRng, type Core, type CorridorTag, mark, type Ctx } from './ctx'
 import { FEATURE, FEATURES, featureEnv, resolveCounts, type FeatureId } from './features'
@@ -51,7 +51,7 @@ import { eastCompound } from './compose/chinese'
 import { addBoat, addPier, fit, plaza, scatterTrees, urban } from './wards'
 import { weldRoads } from './weld'
 import { calibrateTrades, perHome, residentsOf } from './people'
-import { everOf, groupForm, outMark, overlaps, piece, schedule, snapshot, stamp, statsOf, type Form, type HistoryState, type Piece, type SettlementHistory } from './history'
+import { coexist, everOf, groupForm, lifeOf, outMark, overlaps, piece, schedule, snapshot, stamp, statsOf, type Form, type HistoryState, type Piece, type SettlementHistory } from './history'
 import * as dmath from '../gen/dmath'
 
 /**
@@ -312,15 +312,10 @@ function clearRoadTrees(ctx: Ctx) {
   const G = 16
   const trees = everOf(ctx, 'trees')
   const grid = new Map<string, Tree[]>()
-  for (const t of trees) {
-    const k = `${Math.floor(t.p[0] / G)},${Math.floor(t.p[1] / G)}`
-    let g = grid.get(k)
-    if (!g) grid.set(k, (g = []))
-    g.push(t)
-  }
+  for (const t of trees) addTo(grid, `${Math.floor(t.p[0] / G)},${Math.floor(t.p[1] / G)}`, t)
   const roads = everOf(ctx, 'roads')
   for (const r of roads) {
-    const rl = h.life.get(r) ?? { born: 0, died: Infinity }
+    const rl = lifeOf(h, r)
     const reach = r.width / 2 + 0.5
     for (let i = 1; i < r.line.length; i++) {
       const a = r.line[i - 1]
@@ -329,7 +324,7 @@ function clearRoadTrees(ctx: Ctx) {
         for (let x = Math.floor((Math.min(a[0], b[0]) - reach) / G); x <= Math.floor((Math.max(a[0], b[0]) + reach) / G); x++)
           for (const t of grid.get(`${x},${y}`) ?? []) {
             let l = h.life.get(t)
-            if (l && !(l.born < rl.died && rl.born < l.died)) continue
+            if (l && !coexist(l, rl)) continue
             if (polylineDist(t.p, [a, b]) >= reach) continue
             if (!l) h.life.set(t, (l = { born: 0, died: Infinity }))
             l.died = Math.max(l.born, rl.born)

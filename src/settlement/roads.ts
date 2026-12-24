@@ -46,6 +46,8 @@ export function dryPieces(line: P[], T: TerrainResult): P[][] {
  * - 在已有桥附近过河的路不再另架一座桥，而是在岸边接到那座桥的桥头上。
  */
 const RANK: Record<Road['kind'], number> = { highway: 0, main: 0, street: 1, lane: 2, path: 3, stair: 3 }
+/** 并入路网的先后：等级高的先，同级的宽的先，再按原来的次序。返回下标 */
+export const byRank = (roads: Road[]) => roads.map((_, i) => i).sort((a, b) => RANK[roads[a].kind] - RANK[roads[b].kind] || roads[b].width - roads[a].width || a - b)
 const STEP = 2
 /** 与已有道路相距不足"两路半宽之和 + SLACK"且大体平行，就算重叠 */
 const SLACK = 1.5
@@ -528,7 +530,7 @@ export function tidyRoads(roads: Road[], T: TerrainResult): Road[] {
   // 同级的路里宽的先占：重叠时留下宽的那条（规划的大街与沿它出城的干道重合时，大街不被窄的干道截断）
   // 先把各条路的过水段理顺（直线过桥、顺河的截掉），同一处只留一座桥才判得准
   roads = roads.flatMap((r) => fixWet(r, T))
-  const order = roads.map((_, i) => i).sort((a, b) => RANK[roads[a].kind] - RANK[roads[b].kind] || roads[b].width - roads[a].width || a - b)
+  const order = byRank(roads)
   const net = new SegGrid()
   const bridges: P[] = []
   const out: Road[] = []
