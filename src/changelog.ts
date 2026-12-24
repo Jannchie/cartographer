@@ -11,6 +11,45 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.4.0',
+    date: '2026-12-25',
+    notes: {
+      zh: [
+        '重做世界沙盘与聚落沙盘：近看有立体的树木、房屋与城墙，两个沙盘都有近处的投影；光照、天色、水面与桌面反光重新调整，从正上方到贴近地面的各个角度都能看清',
+        '各视图统一了操作：角落里有指北、缩放、全景与全屏按钮和快捷键列表；沙盘支持双击飞到所指处；在世界地图上点选城镇会打开卡片，可以直接进入该城镇',
+        '编辑更安心：地形与区域编辑可以撤销和重做；世界有未保存的改动时，新建、打开其他世界或离开页面前会先确认；换过种子后可以退回之前的世界',
+        '新增城镇查找；可以复制当前世界或聚落的链接；导出图片改用更省内存的方式',
+        '触屏：地形编辑与村落生长支持双指平移和缩放，点按可查看要素信息；上下滑动面板时不再误改滑块；各面板适应窄屏',
+        '道路：路口以圆角相接，多余的线头、错开的接头与重叠的路段大幅减少，道路穿过城墙处基本都有城门。同一个种子生成的城镇因此与旧版本略有不同',
+        '纸图：调整纸张质感与线条粗细，放大后的地名不再被图边截断或压住比例尺',
+        '性能：沙盘按设备的绘制速度自动调整画质，手动选过的画质不会被更改；拖动聚落时间轴时重绘更快',
+        '修正：生成途中再次生成时进度显示错误；保存期间的改动被当作已保存；从正上方看聚落沙盘时建筑消失；显卡上下文丢失后沙盘无法恢复；人口为零时仍画出磨坊、墓地与农田',
+      ],
+      ja: [
+        '世界と集落のジオラマを作り直しました：近づくと立体の樹木・家屋・城壁が現れ、どちらのジオラマでも近景に影が落ちます。光、空の色、水面、台の映り込みも調整し、真上から地面すれすれまでどの角度からも見やすくなりました',
+        '各ビューの操作を統一しました：隅に方位・ズーム・全景・全画面のボタンとショートカット一覧があります。ジオラマはダブルクリックでその場所へ飛べます。世界地図で町を選ぶとカードが開き、そのまま町に入れます',
+        '編集が安全になりました：地形と区域の編集を元に戻す・やり直すことができます。世界に未保存の変更があるときは、新規作成、別の世界を開く操作、ページを離れる操作の前に確認します。シードを変えたあとで前の世界に戻せます',
+        '町の検索を追加しました。表示中の世界や集落のリンクをコピーできます。画像の書き出しに使うメモリも減りました',
+        'タッチ操作：地形編集と村づくりで二本指の移動とズームに対応し、タップで要素の情報を表示します。パネルを上下にスクロールしてもスライダーの値が変わらなくなりました。各パネルは狭い画面にも収まります',
+        '道路：交差点が丸みのある角でつながり、余分な切れ端、ずれた接続、重なった区間が大幅に減りました。道が城壁を通る場所にはほぼすべて城門が開きます。このため、同じシードの町は以前のバージョンと少し異なります',
+        '紙地図：紙の質感と線の太さを調整しました。拡大表示した地名が図の端で切れたり、縮尺に重なったりしなくなりました',
+        'パフォーマンス：ジオラマの画質を端末の描画速度に合わせて自動で調整します。手動で選んだ画質は変わりません。集落のタイムラインを動かしたときの再描画も速くなりました',
+        '修正：生成中に再び生成すると進行表示が誤っていた問題、保存中の変更が保存済みとして扱われていた問題、集落ジオラマを真上から見ると建物が消える問題、グラフィックスコンテキストの喪失後にジオラマが復帰しない問題、人口がゼロでも水車小屋・墓地・農地が描かれていた問題を直しました',
+      ],
+      en: [
+        'Reworked world and town dioramas: trees, houses and walls stand up in 3D when you come close, and both dioramas cast shadows at close range; light, sky, water and tabletop reflections are retuned so the scene reads from straight above down to ground level',
+        'The same controls in every view: compass, zoom, overview and full-screen buttons in the corner, plus a shortcut list; double-click a diorama to fly to that spot; selecting a town on the world map opens a card that leads into the town',
+        'Safer editing: undo and redo for terrain and region edits; a confirmation before creating or opening another world or leaving the page when the world has unsaved changes; return to the previous world after changing the seed',
+        'Search for towns; copy a link to the world or settlement on screen; image export uses less memory',
+        'Touch: two fingers pan and zoom in the terrain editor and the village builder, and a tap shows feature details; scrolling a panel no longer changes its sliders; panels fit narrow screens',
+        'Roads: junctions join with rounded corners, with far fewer stray ends, near misses and overlapping stretches, and nearly every road through a wall now has a gate. Towns therefore differ slightly from earlier versions for the same seed',
+        'Paper maps: refined paper texture and line weights; enlarged labels are no longer cut off at the edge or drawn over the scale bar',
+        'Performance: diorama quality adapts to the drawing speed of the device, and a quality you picked is never changed; dragging the settlement timeline redraws faster',
+        'Fixes: wrong progress when generating again during a generation; edits made during a save counted as saved; buildings vanishing from the town diorama when seen from straight above; dioramas not recovering after a lost graphics context; mills, graves and fields drawn at zero population',
+      ],
+    },
+  },
+  {
     version: '0.3.0',
     date: '2026-11-28',
     notes: {
