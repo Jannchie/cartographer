@@ -24,7 +24,7 @@ import { Scene3D, type View3DOptions } from '../../render/scene3d'
 import { HoloScene, type HoloOptions } from '../../render/holo/scene'
 import { HOLO_PALETTES } from '../../render/holo/palettes'
 import { LOOKS, type Look } from '../../render/aerial/looks'
-import { lowerQuality, startQuality } from '../quality'
+import { lowerQuality, softwareQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
 import { buildPhysicalTexture, textureCanvases } from '../../render/texture'
 import type { WorkerIn, WorkerOut } from '../../worker'
@@ -324,6 +324,11 @@ export function mountWorld(e: NonNullable<typeof els>) {
   els = e
   try {
     scene = markRaw(new Scene3D(e.v3, structuredClone(toRaw(ws.view3d))))
+    const slow = softwareQuality('world', !!storeGet('quality'), scene.renderer)
+    if (slow) {
+      ws.view3d.quality = slow
+      scene.setOptions({ quality: slow })
+    }
   } catch (err) {
     // 没有 WebGL 时先显示纸图（3D 页签里说明原因），别让异常中断整个界面的挂载（聚落模块也在同一轮挂载）
     console.error(err)
