@@ -161,7 +161,7 @@ try {
       await page.evaluate((v) => (window as any).__shot.town.setView(v), v)
       // 停稳后才栅格化地面高清块（见 TownScene 的 DETAIL_IDLE），再等时间累积收敛
       await sleep(900)
-      const data = (await page.evaluate('window.__shot.town.snapshot()')) as string
+      const data = (await page.evaluate('window.__shot.town.snapshot().toDataURL()')) as string
       const file = `${OUT}/${tag}-${v.name}${Number.isFinite(time) ? `-t${time}` : ''}.png`
       writeFileSync(file, Buffer.from(data.slice(data.indexOf(',') + 1), 'base64'))
       let perf = ''

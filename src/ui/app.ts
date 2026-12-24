@@ -178,6 +178,11 @@ export function download(data: string | Blob, name: string) {
   if (typeof data !== 'string') setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
+/** 画布存成 PNG：大图有几十兆，编码成 Blob 下载，不拼成一条 data: 地址 */
+export function downloadPng(c: HTMLCanvasElement, name: string) {
+  c.toBlob((b) => b && download(b, name), 'image/png')
+}
+
 /**
  * 把当前地址抄进剪贴板（参数提交后地址已经是规范的分享链接）。
  * 剪贴板用不了（没有权限、不是安全上下文）时弹出地址让人自己抄，返回 false

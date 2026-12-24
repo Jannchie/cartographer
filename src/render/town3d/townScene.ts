@@ -1008,7 +1008,7 @@ export class TownScene {
   }
 
   /** 导出：当前画面（等累积收敛后的那一帧）。对焦先同步测一次，不依赖帧循环已经跑到位 */
-  snapshot(): string {
+  snapshot(): HTMLCanvasElement {
     const q = this.quality.accumulate
     if (this.probe && this.opts.dof > 0) {
       this.camera.updateMatrixWorld()
@@ -1021,7 +1021,7 @@ export class TownScene {
       this.post.reset()
     }
     for (let i = this.post.samples; i < q; i++) this.renderFrame(false, 0, true)
-    return this.renderer.domElement.toDataURL('image/png')
+    return this.renderer.domElement
   }
 
   dispose() {

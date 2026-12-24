@@ -30,7 +30,7 @@ import { buildPhysicalTexture, textureCanvases } from '../../render/texture'
 import type { WorkerIn, WorkerOut } from '../../worker'
 import { genWorker as worker } from './genWorker'
 import { defineStrings, lang, onLang, placeName, worldTitle } from '../../i18n'
-import { app, download, initialQuery, registerRoute, paramSig, replaceParams, resolveRefs, stored, storeGet, storeSet, syncRoute, type Notice } from '../app'
+import { app, download, downloadPng, initialQuery, registerRoute, paramSig, replaceParams, resolveRefs, stored, storeGet, storeSet, syncRoute, type Notice } from '../app'
 import { UndoStack } from '../undo'
 import { t } from '../i18n'
 import { ensurePlugins } from '../plugins'
@@ -751,13 +751,20 @@ async function buildScene() {
   Object.assign(ws.loading, { show: true, frac: undefined, stage: t('搭建沙盘') })
   await new Promise((r) => setTimeout(r, 32))
   // 期间切走了、或开始重算了：留给下次进来或重算完时再搭
-  if (sceneStale && !ws.busy && ws.mode === '3d' && world) await scene?.prepare(world)
-  if (sceneStale && !ws.busy && ws.mode === '3d' && world && lastTex) {
-    scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
-    sceneStale = false
-    // 地名是新搭的：在纸图上选中的城镇重新标上
-    scene?.markPlace(world.labels[ws.place] ?? null)
-    await scene?.warm
+  const wanted = () => sceneStale && !ws.busy && ws.mode === '3d'
+  try {
+    if (wanted() && world) await scene?.prepare(world)
+    if (wanted() && world && lastTex) {
+      scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
+      sceneStale = false
+      // 地名是新搭的：在纸图上选中的城镇重新标上
+      scene?.markPlace(world.labels[ws.place] ?? null)
+      await scene?.warm
+    }
+  } catch (err) {
+    console.error(err)
+    if (id === sceneJob && !ws.busy) ws.loading.stage = t('绘制失败：') + (err instanceof Error ? err.message : String(err))
+    return
   }
   if (id === sceneJob && !ws.busy) ws.loading.show = false
 }
@@ -888,6 +895,10 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     return
   }
   if (m.type === 'stage') return
+  // 下面要等贴图、着色器：期间可能又投递了新的任务，参数与编辑按这次任务的记，新任务开始后由它来收尾
+  const applied = ws.applied && { ...toRaw(ws.applied) }
+  const sent = sentEdits
+  const outdated = () => m.id !== jobId
   if (m.type === 'error') {
     ws.loading.stage = t('生成失败：') + m.message.split('\n')[0]
     // 编辑后的静默重算不显示加载层：失败信息留在状态提示里，而不是一直显示"演算中"
@@ -910,56 +921,65 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     }
     selectPlace(-1)
     world = next
-    shownParams = ws.applied && { ...toRaw(ws.applied) }
+    shownParams = applied
     rivers = m.rivers
     if (!sceneStale) scene?.setNames(world)
-    genEdits = sentEdits
+    genEdits = sent
     if (edits.regions) syncContinentLabels()
     editor?.setWorld(world, lastTex.color, edits, genEdits)
     atlasCache.clear()
     if (paperMode()) await refreshAtlas()
+    if (outdated()) return
     showStats(world, m.cached)
     ws.loading.show = false
     ws.editStatus = null
     ws.busy = false
     relabelHolo()
     flushWaiters()
+    // 沙盘还没搭（刚切过来就重算了）：现在搭
+    if (sceneStale && ws.mode === '3d') void buildScene()
     return
   }
   ws.loading.stage = t('绘制地表')
   await new Promise((r) => setTimeout(r, 16))
+  if (outdated()) return
   selectPlace(-1)
   world = next
-  shownParams = ws.applied && { ...toRaw(ws.applied) }
+  shownParams = applied
   rivers = m.rivers
   try {
     // 贴图像素由 Worker 算好，这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
     const tex = m.tex ? textureCanvases(world, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : buildPhysicalTexture(world, rivers, 2)
     lastTex = tex
-    // 编辑视图里不重建 3D（较慢），切回 3D 时再建
-    if (ws.mode === '3d') {
-      await scene?.prepare(world)
-      scene?.setWorld(world, tex.color, tex.roughness, rivers)
-      sceneStale = false
-      await scene?.warm
-    } else sceneStale = true
-    genEdits = sentEdits
+    lastGround = m.ground
+    lastPlaces = places
+    genEdits = sent
+    atlasCanvas = null
+    atlasCache.clear()
     // 大洲名随区域走（重算后的地点列表里补回）
     if (edits.regions) syncContinentLabels()
     editor?.setWorld(world, tex.color, edits, genEdits)
-    lastGround = m.ground
-    lastPlaces = places
+    // 编辑视图里不重建 3D（较慢），切回 3D 时再建
+    sceneStale = true
+    if (ws.mode === '3d') {
+      await scene?.prepare(world)
+      if (outdated()) return
+      scene?.setWorld(world, tex.color, tex.roughness, rivers)
+      sceneStale = false
+      await scene?.warm
+      if (outdated()) return
+    }
   } catch (err) {
     console.error(err)
+    if (outdated()) return
     ws.loading.stage = t('绘制失败：') + (err instanceof Error ? err.message : String(err))
     ws.editStatus = quietJob ? ws.loading.stage : null
     ws.busy = false
     flushWaiters()
     return
   }
-  atlasCanvas = null
-  atlasCache.clear()
   if (paperMode()) await refreshAtlas()
+  if (outdated()) return
   showStats(world, m.cached)
   ws.loading.show = false
   ws.editStatus = null
@@ -1211,8 +1231,8 @@ const exportName = (w: World, kind: string, ext: string) => `${w.worldName.toLow
 export async function exportPng() {
   if (!world || !els) return
   const w = world
-  if (ws.mode === '3d' && scene) return download(scene.snapshot(), exportName(w, '3d', 'png'))
-  if (ws.mode === 'holo' && holo) return download(holo.snapshot(), exportName(w, `holo-${ws.holo.palette}`, 'png'))
+  if (ws.mode === '3d' && scene) return downloadPng(scene.snapshot(), exportName(w, '3d', 'png'))
+  if (ws.mode === 'holo' && holo) return downloadPng(holo.snapshot(), exportName(w, `holo-${ws.holo.palette}`, 'png'))
   // 由矢量显示列表按 2 倍分辨率栅格化
   const style = ws.atlasStyle
   await mapFontsReady()
@@ -1220,9 +1240,7 @@ export async function exportPng() {
   const list = await buildList(w, style)
   if (!viewer) viewer = markRaw(new AtlasViewer(els.v2))
   showList(w, list, style)
-  // 整幅纸图有几十兆：编码成 Blob 下载，不拼成一条 data: 地址
-  const blob = await new Promise<Blob | null>((r) => viewer!.rasterize(2).toBlob(r, 'image/png'))
-  if (blob) download(blob, exportName(w, style, 'png'))
+  downloadPng(viewer.rasterize(2), exportName(w, style, 'png'))
 }
 /** 矢量导出：纸图的全部底色、线划、符号与注记都是路径和文字 */
 export async function exportSvg() {
@@ -1423,16 +1441,22 @@ function flash(msg: string) {
 /** 保存到世界库（整份数据，不定稿）：已对应某个条目就覆盖它，asNew 时另存一条 */
 export async function saveWorld(asNew = false) {
   if (!world || ws.busy) return
+  const had = ws.unsaved
+  const from = ws.entry
+  const seed = ws.params.seed
   try {
     const w = world
+    // 写库要一会儿：先记成已保存，期间再改的会重新标上
+    ws.unsaved = false
     const id = !asNew && ws.entry ? ws.entry.id : newWorldId()
     const name = !asNew && ws.entry ? ws.entry.name : worldTitle(w)
     await putWorld({ id, name, savedAt: Date.now(), thumb: thumbnail(), seed: (shownParams ?? ws.params).seed, W: w.W, H: w.H }, storable())
-    ws.entry = { id, name }
-    ws.unsaved = false
+    // 写库期间换了世界：条目不是它的，否则下次保存会盖掉刚存的这个
+    if (ws.entry === from && ws.params.seed === seed) ws.entry = { id, name }
     flash('已保存到世界库')
     if (ws.library.open) await refreshLibrary()
   } catch (err) {
+    if (had && ws.params.seed === seed) ws.unsaved = true
     window.alert(t('保存失败：') + (err instanceof Error ? err.message : String(err)))
   }
 }
@@ -1502,10 +1526,14 @@ export async function exportEntry(id: string) {
 export async function exportWorldFile() {
   if (!world || ws.busy) return
   const name = ws.entry?.name ?? worldTitle(world)
-  const text = await serializeProject(shownParams ?? toRaw(ws.params), toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params))
-  download(new Blob([text], { type: 'application/json' }), fileName(name))
-  // 整份数据已经交到用户手里
+  // 整份数据交到用户手里就算保存了；打包要一会儿，期间再改的会重新标上
+  const had = ws.unsaved
   ws.unsaved = false
+  const text = await serializeProject(shownParams ?? toRaw(ws.params), toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params)).catch((err: unknown) => {
+    ws.unsaved ||= had
+    throw err
+  })
+  download(new Blob([text], { type: 'application/json' }), fileName(name))
 }
 
 /** 打开文件：带整个世界数据的（第 2 版）存进世界库并直接显示；只有种子与编辑的旧文件按种子演算 */

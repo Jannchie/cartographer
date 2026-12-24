@@ -17,7 +17,7 @@ import { settleThemes } from '../../settlement/themes'
 import { changedBoxes } from '../../settlement/history'
 import type { Settlement } from '../../settlement/types'
 import { lang } from '../../i18n'
-import { app, download, initialQuery, registerRoute, storeGet, storeSet, stored, syncRoute, type Notice } from '../app'
+import { app, download, downloadPng, initialQuery, registerRoute, storeGet, storeSet, stored, syncRoute, type Notice } from '../app'
 import { mapFontsReady } from '../fonts'
 import { t } from '../i18n'
 import { isTypingTarget } from '../../render/keys'
@@ -1040,7 +1040,7 @@ export function setStyle(id: string) {
 const fileName = (ext: string) => `village-${gs.state.seed}-${gs.driver.tick}.${ext}`
 export function exportPng() {
   if (!viewer) return
-  viewer.rasterize(2).toBlob((b) => b && download(b, fileName('png')))
+  downloadPng(viewer.rasterize(2), fileName('png'))
 }
 export function exportSvg() {
   if (shown) download(new Blob([shown.toSVG()], { type: 'image/svg+xml' }), fileName('svg'))
