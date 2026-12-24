@@ -1091,9 +1091,9 @@ export class HoloScene {
     this.dirty = true
   }
 
-  snapshot(): string {
+  snapshot(): HTMLCanvasElement {
     this.render()
-    return this.renderer.domElement.toDataURL('image/png')
+    return this.renderer.domElement
   }
 
   dispose() {

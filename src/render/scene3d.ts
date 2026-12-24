@@ -1390,9 +1390,9 @@ export class Scene3D {
     return null
   }
 
-  snapshot(): string {
+  snapshot(): HTMLCanvasElement {
     this.renderFrame()
-    return this.renderer.domElement.toDataURL('image/png')
+    return this.renderer.domElement
   }
 
 }

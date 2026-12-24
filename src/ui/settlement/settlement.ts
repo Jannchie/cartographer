@@ -11,7 +11,7 @@ import { dioramaOf, groundStyles, sameDiorama, settleThemes, type SettleStyleId 
 import type { CityFunction, FeatureId } from '../../settlement/features'
 import { POP_OF_SIZE } from '../../settlement/scale'
 import { DEFAULT_SETTLEMENT, LAYOUT_DEFAULT, WARD_NAMES, type Culture, type Settlement, type SettlementParams, type Ward } from '../../settlement/types'
-import { app, download, initialQuery, paramSig, registerRoute, replaceParams, resolveRefs, stored, storedJson, storeGet, storeSet, syncRoute, type Notice } from '../app'
+import { app, download, downloadPng, initialQuery, paramSig, registerRoute, replaceParams, resolveRefs, stored, storedJson, storeGet, storeSet, syncRoute, type Notice } from '../app'
 import { UndoStack } from '../undo'
 import { ensureWorld, getWorld, sameProbe } from '../world/world'
 import { mapFontsReady } from '../fonts'
@@ -717,7 +717,7 @@ const fileBase = () => `${(st?.name ?? 'settlement').toLowerCase()}-${st?.params
 export async function exportPng() {
   if (!st) return
   if (ss.mode === 'sandbox') {
-    if (town && townFor === hist) download(town.snapshot(), `${fileBase()}-3d.png`)
+    if (town && townFor === hist) downloadPng(town.snapshot(), `${fileBase()}-3d.png`)
     return
   }
   const list = await listFor(st, ss.style, 60000)
@@ -725,7 +725,7 @@ export async function exportPng() {
   c.width = list.width * 2
   c.height = list.height * 2
   list.render(c.getContext('2d')!, 2, 0, 0)
-  download(c.toDataURL('image/png'), `${fileBase()}.png`)
+  downloadPng(c, `${fileBase()}.png`)
 }
 export async function exportSvg() {
   if (!st) return
