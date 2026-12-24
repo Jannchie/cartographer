@@ -1847,77 +1847,79 @@ function zoningLegend(st: Settlement, th: SettleTheme, opts: SettleOpts, measure
 // —————————————————————— 图廓 ——————————————————————
 
 /** 图廓：图框内框左上角在 (X, Y)、大小 MW × MH（整页排版时 X = Y = M）；S 是地图的像素 / 米（比例尺用） */
-/** ornaments：图饰（标题框、朱印、指北针）；浏览器里默认不画，图框与比例尺照画 */
-function furniture(list: DisplayList, st: Settlement, th: SettleTheme, S: number, X: number, Y: number, MW: number, MH: number, measurer: CanvasRenderingContext2D, lg: Lang, ornaments = true) {
+/** ornaments：图饰（标题框、朱印、指北针）；浏览器里默认不画，图框与比例尺照画。f：这些图廓件的缩放，窄舞台上小于 1 */
+function furniture(list: DisplayList, st: Settlement, th: SettleTheme, S: number, X: number, Y: number, MW: number, MH: number, measurer: CanvasRenderingContext2D, lg: Lang, ornaments = true, f = 1) {
   const ink = th.frame
   // 图框：内细外粗
   list.path('page', `M${X} ${Y}H${X + MW}V${Y + MH}H${X}Z`, { stroke: { color: ink, alpha: 1, width: 1.4 } })
   list.path('page', `M${X - 8} ${Y - 8}H${X + MW + 8}V${Y + MH + 8}H${X - 8}Z`, { stroke: { color: ink, alpha: 1, width: 2.6 } })
-  if (ornaments) titleBlock(list, st, th, X, Y, measurer, lg)
-  scaleBar(list, th, S, X, Y, MW, MH)
-  if (ornaments) compass(list, th, X, Y, MW)
+  if (ornaments) titleBlock(list, st, th, X, Y, measurer, lg, f)
+  scaleBar(list, th, S, X, Y, MW, MH, f)
+  if (ornaments) compass(list, th, X, Y, MW, f)
 }
 
 /** 标题框：城名、副标题与朱印 */
-function titleBlock(list: DisplayList, st: Settlement, th: SettleTheme, X: number, Y: number, measurer: CanvasRenderingContext2D, lg: Lang) {
+function titleBlock(list: DisplayList, st: Settlement, th: SettleTheme, X: number, Y: number, measurer: CanvasRenderingContext2D, lg: Lang, f = 1) {
   const ink = th.frame
   // 标题框
-  const tx = X + 22
-  const ty = Y + 22
+  const tx = X + 22 * f
+  const ty = Y + 22 * f
   // 东式城名用毛笔字（中文）；英文用标题字体
   const title = settlementTitle(st, lg)
-  const zhFont = lg === 'en' ? `600 40px ${th.font.title}` : cultures.get(st.params.culture).traits.brushTitle && th.brushTitle !== false && lg === 'zh' ? `400 44px "Ma Shan Zheng", ${th.font.label}` : `600 40px ${th.font.label}`
+  const zhFont = lg === 'en' ? `600 ${40 * f}px ${th.font.title}` : cultures.get(st.params.culture).traits.brushTitle && th.brushTitle !== false && lg === 'zh' ? `400 ${44 * f}px "Ma Shan Zheng", ${th.font.label}` : `600 ${40 * f}px ${th.font.label}`
   measurer.font = zhFont
-  const tw = Math.max(measurer.measureText(title).width, 200)
-  const bw = tw + 60
-  const bh = 104
-  list.path('page', `M${tx} ${ty}h${bw}v${bh}h${-bw}Z`, { fill: { color: th.paper, alpha: 0.9 }, stroke: { color: ink, alpha: 1, width: 1.2 } })
-  list.path('page', `M${tx + 4} ${ty + 4}h${bw - 8}v${bh - 8}h${-(bw - 8)}Z`, { stroke: { color: ink, alpha: 0.6, width: 0.6 } })
-  list.text('page', { t: title, x: tx + bw / 2, y: ty + 44, font: zhFont, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })
+  const tw = Math.max(measurer.measureText(title).width, 200 * f)
   // 副标题：另一种写法的城名（中文、日文图配原文名；英文图配中文名）· 规模 · 人口
   const other = lg === 'en' ? st.nameZh : st.name
   const sub = `${other} · ${st.params.capital ? CAPITAL_NAME[lg] : SIZE_NAME[lg][st.params.size]} · ${POP_TEXT[lg](st.stats.population.toLocaleString(lg === 'zh' ? 'zh-CN' : lg))}`
-  list.text('page', { t: sub, x: tx + bw / 2, y: ty + 80, font: `italic 400 14px ${th.font.italic.replace(/^italic /, '')}`, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 0.85 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })
+  const subFont = `italic 400 ${Math.max(9, 14 * f)}px ${th.font.italic.replace(/^italic /, '')}`
+  measurer.font = subFont
+  const bw = Math.max(tw + 60 * f, f < 1 ? measurer.measureText(sub).width + 20 : 0)
+  const bh = 104 * f
+  list.path('page', `M${tx} ${ty}h${bw}v${bh}h${-bw}Z`, { fill: { color: th.paper, alpha: 0.9 }, stroke: { color: ink, alpha: 1, width: 1.2 } })
+  list.path('page', `M${tx + 4 * f} ${ty + 4 * f}h${bw - 8 * f}v${bh - 8 * f}h${-(bw - 8 * f)}Z`, { stroke: { color: ink, alpha: 0.6, width: 0.6 } })
+  list.text('page', { t: title, x: tx + bw / 2, y: ty + 44 * f, font: zhFont, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })
+  list.text('page', { t: sub, x: tx + bw / 2, y: ty + 80 * f, font: subFont, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 0.85 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })
   // 朱印：标题框右下角压一方竖排的白文印，印文取中文城名的前两个字
   if (th.seal) {
     const chars = [...st.nameZh].slice(0, 2)
-    const sw = 30
-    const sh = chars.length > 1 ? 56 : 30
+    const sw = 30 * f
+    const sh = chars.length > 1 ? 56 * f : 30 * f
     const px = tx + bw - sw * 0.6
     const py = ty + bh - sh * 0.45
     list.path('page', `M${px} ${py}h${sw}v${sh}h${-sw}Z`, { fill: { color: th.seal, alpha: 0.9 } })
-    list.path('page', `M${px + 2.5} ${py + 2.5}h${sw - 5}v${sh - 5}h${-(sw - 5)}Z`, { stroke: { color: th.paper, alpha: 0.85, width: 1 } })
+    list.path('page', `M${px + 2.5 * f} ${py + 2.5 * f}h${sw - 5 * f}v${sh - 5 * f}h${-(sw - 5 * f)}Z`, { stroke: { color: th.paper, alpha: 0.85, width: 1 } })
     chars.forEach((c, i) =>
-      list.text('page', { t: c, x: px + sw / 2, y: py + 15.5 + i * 25, font: `400 21px "Ma Shan Zheng", ${th.font.label}`, align: 'middle', baseline: 'central', fill: { color: th.paper, alpha: 0.95 }, opacity: 1, bbox: [px, py, px + sw, py + sh] }),
+      list.text('page', { t: c, x: px + sw / 2, y: py + (15.5 + i * 25) * f, font: `400 ${21 * f}px "Ma Shan Zheng", ${th.font.label}`, align: 'middle', baseline: 'central', fill: { color: th.paper, alpha: 0.95 }, opacity: 1, bbox: [px, py, px + sw, py + sh] }),
     )
   }
 }
 
 /** 比例尺：取最短的、画出来超过 120 像素的整数长度（浏览器里随缩放变，放大时到几米，缩小时到几公里） */
-function scaleBar(list: DisplayList, th: SettleTheme, S: number, X: number, Y: number, MW: number, MH: number) {
+function scaleBar(list: DisplayList, th: SettleTheme, S: number, X: number, Y: number, MW: number, MH: number, f = 1) {
   const ink = th.frame
   const NICE = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000]
-  const niceM = NICE.find((m) => m * S > 120) ?? NICE[NICE.length - 1]
+  const niceM = NICE.find((m) => m * S > 120 * f) ?? NICE[NICE.length - 1]
   const len = niceM * S
-  const sx = X + MW - len - 30
-  const sy = Y + MH - 30
-  list.path('page', `M${sx - 10} ${sy - 22}h${len + 30}v${38}h${-(len + 30)}Z`, { fill: { color: th.paper, alpha: 0.85 } })
-  for (let k = 0; k < 4; k++) list.path('page', `M${sx + (len * k) / 4} ${sy}h${len / 4}v5h${-len / 4}Z`, { fill: { color: k % 2 ? th.paper : ink, alpha: 1 }, stroke: { color: ink, alpha: 1, width: 0.8 } })
+  const sx = X + MW - len - Math.max(20, 30 * f)
+  const sy = Y + MH - 30 * f
+  list.path('page', `M${sx - 10 * f} ${sy - 22 * f}h${len + 30 * f}v${38 * f}h${-(len + 30 * f)}Z`, { fill: { color: th.paper, alpha: 0.85 } })
+  for (let k = 0; k < 4; k++) list.path('page', `M${sx + (len * k) / 4} ${sy}h${len / 4}v${5 * f}h${-len / 4}Z`, { fill: { color: k % 2 ? th.paper : ink, alpha: 1 }, stroke: { color: ink, alpha: 1, width: 0.8 } })
   for (const [k, t] of [
     [0, '0'],
     [1, niceM >= 1000 ? `${niceM / 1000} km` : `${niceM} m`],
   ] as const)
-    list.text('page', { t, x: sx + len * k, y: sy - 9, font: `400 11px ${th.font.label}`, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [sx - 20, sy - 20, sx + len + 20, sy] })
+    list.text('page', { t, x: sx + len * k, y: sy - 9 * f, font: `400 ${Math.max(9, 11 * f)}px ${th.font.label}`, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [sx - 20, sy - 20, sx + len + 20, sy] })
 }
 
-function compass(list: DisplayList, th: SettleTheme, X: number, Y: number, MW: number) {
+function compass(list: DisplayList, th: SettleTheme, X: number, Y: number, MW: number, f = 1) {
   const ink = th.frame
-  const nx = X + MW - 50
-  const ny = Y + 58
-  list.path('page', `M${nx} ${ny - 30}L${nx + 9} ${ny + 8}L${nx} ${ny + 2}Z`, { fill: { color: ink, alpha: 1 } })
-  list.path('page', `M${nx} ${ny - 30}L${nx - 9} ${ny + 8}L${nx} ${ny + 2}Z`, { fill: { color: th.paper, alpha: 1 }, stroke: { color: ink, alpha: 1, width: 1 } })
-  list.path('page', `M${nx + 16} ${ny - 4}A16 16 0 1 1 ${nx - 16} ${ny - 4}A16 16 0 1 1 ${nx + 16} ${ny - 4}Z`, { stroke: { color: ink, alpha: 0.6, width: 0.8 } })
-  list.text('page', { t: 'N', x: nx, y: ny - 42, font: `600 14px ${th.font.title}`, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [nx - 10, ny - 52, nx + 10, ny - 32] })
+  const nx = X + MW - 50 * f
+  const ny = Y + 58 * f
+  list.path('page', `M${nx} ${ny - 30 * f}L${nx + 9 * f} ${ny + 8 * f}L${nx} ${ny + 2 * f}Z`, { fill: { color: ink, alpha: 1 } })
+  list.path('page', `M${nx} ${ny - 30 * f}L${nx - 9 * f} ${ny + 8 * f}L${nx} ${ny + 2 * f}Z`, { fill: { color: th.paper, alpha: 1 }, stroke: { color: ink, alpha: 1, width: 1 } })
+  list.path('page', `M${nx + 16 * f} ${ny - 4 * f}A${16 * f} ${16 * f} 0 1 1 ${nx - 16 * f} ${ny - 4 * f}A${16 * f} ${16 * f} 0 1 1 ${nx + 16 * f} ${ny - 4 * f}Z`, { stroke: { color: ink, alpha: 0.6, width: 0.8 } })
+  list.text('page', { t: 'N', x: nx, y: ny - 42 * f, font: `600 ${Math.max(9, 14 * f)}px ${th.font.title}`, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [nx - 10, ny - 52, nx + 10, ny - 32] })
 }
 
 /** 纸边到图框内框的距离（窄舞台上按 chromeFit 收紧） */
@@ -1959,12 +1961,14 @@ export function buildSettlementChrome(
   list.path('page', band(x0, y0, x1, y) + band(x0, y + box.h, x1, y1) + band(x0, y, x, y + box.h) + band(x + box.w, y, x1, y + box.h), {
     fill: { color: th.paper, alpha: 1 },
   })
-  furniture(list, st, th, settlePageScale(st) * k, x, y, box.w, box.h, measurer, lg, !!opts.ornaments)
+  // 图框小（手机、缩得很小）时图廓件跟着缩，至多缩到 0.45，免得标题盖住城区
+  const f = Math.min(1, Math.max(0.45, Math.min(box.w / 820, box.h / 520)))
+  furniture(list, st, th, settlePageScale(st) * k, x, y, box.w, box.h, measurer, lg, !!opts.ornaments, f)
   if (opts.view === 'zoning' && opts.ornaments) {
     const legend = zoningLegend(st, th, opts, measurer, lg)
     legend.draw(list, x + 22, y + box.h - 22 - legend.lh)
   }
-  if (probe) probeCard(list, th, measurer, probe, x + box.w - 18, y + 112)
+  if (probe) probeCard(list, th, measurer, probe, x + box.w - 18 * f, y + 112 * f)
   return list
 }
 

@@ -21,7 +21,7 @@ import { app, download, initialQuery, registerRoute, storeGet, storeSet, stored,
 import { mapFontsReady } from '../fonts'
 import { t } from '../i18n'
 import { isTypingTarget } from '../../render/keys'
-import { bindPanZoom, fitInto } from '../panZoom'
+import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { UndoStack } from '../undo'
 import { syllableSeed } from '../seed'
 import { historyClient } from '../settlement/historyWorker'
@@ -325,8 +325,8 @@ export const targetStops = () => {
 export const grownPop = () => gs.state.plan!.pop
 /** 这张地图住满了 */
 export const full = () => grownPop() >= gs.state.plan!.horizon
-/** 默认的目标：比眼下多一档 */
-const defaultTarget = () => targetStops().find((v) => v > grownPop()) ?? gs.state.plan!.horizon
+/** 默认的目标：比眼下多一档；还没有人时先长到容量的一成（头一次生成就看得出是个聚落） */
+const defaultTarget = () => targetStops().find((v) => v > grownPop() && (grownPop() > 0 || v >= gs.state.plan!.horizon * 0.1)) ?? gs.state.plan!.horizon
 gs.target = defaultTarget()
 export function setTarget(v: number, go = false) {
   gs.target = v
@@ -376,10 +376,10 @@ function begin(run: 'replay' | 'rush') {
     raf = requestAnimationFrame(frame)
   })
 }
-/** 长到目标人口；正在长时再点一下停下。已经到了目标就往上挪一档再长 */
+/** 长到目标人口；正在长时再点一下停下 */
 export function generate() {
   if (gs.run === 'rush') return pause()
-  if (grownPop() >= gs.target) gs.target = targetStops().find((v) => v > grownPop()) ?? gs.target
+  if (grownPop() >= gs.target) gs.target = defaultTarget()
   begin('rush')
 }
 export const toggle = () => (gs.run === 'replay' ? pause() : begin('replay'))
@@ -417,6 +417,8 @@ function frame(now: number) {
     due -= n
     for (let i = 0; i < n && gs.run === 'replay'; i++) stepOnce()
   }
+  // 长到了：目标挪到下一档，再点一次「生成」会长到多少一眼看得见
+  if (grownPop() >= gs.target) gs.target = defaultTarget()
   // 步子照走，画面隔一会儿换一次：中间的几帧留给拖动、缩放；停下时照常画
   if (gs.run === 'idle' || now - drawAt >= (rush ? RUSH_DRAW_EVERY : DRAW_EVERY)) {
     drawAt = now
@@ -512,7 +514,7 @@ export function pickOption(i: number) {
   else if (gs.tool === 'terrain' && BRUSHES[i]) gs.brush = BRUSHES[i]
   refreshHover()
 }
-function cancelDraft() {
+export function cancelDraft() {
   gs.draft = []
   gs.free = null
   gs.snap = null
@@ -639,7 +641,7 @@ function commitRoad(pts: GrowP[]) {
   commit(settle(r.state))
 }
 /** 画完一下一下点出来的路（回车、再点一下最后一个点） */
-function finishDraft() {
+export function finishDraft() {
   if (gs.tool === 'road' && gs.draft.length >= 2) commitRoad(gs.draft.slice())
 }
 // —— 建筑 ——
@@ -695,6 +697,8 @@ function commitStroke(pts: GrowP[]) {
 interface Gesture {
   x: number
   y: number
+  /** 触屏上摆、拆等手指挪动或抬起才做：第二根手指可能马上落下来缩放 */
+  held: boolean
   moved: boolean
   marked: boolean
 }
@@ -933,9 +937,12 @@ function toMeters(clientX: number, clientY: number): GrowP {
   return [((clientX - r.left - P.x) / P.k - P.M) / P.S, ((clientY - r.top - P.y) / P.k - P.M) / P.S]
 }
 
+let paperZoom: PanZoomHandle | null = null
+export const zoomView = (k: number) => paperZoom?.zoomBy(k)
+
 export function mountGrow(el: HTMLElement) {
   host = el
-  bindPanZoom(el, view, applyView, { min: 0.1, max: 40, fit: fitView, tool: () => gs.tool !== 'look' })
+  paperZoom = bindPanZoom(el, view, applyView, { min: 0.1, max: 40, fit: fitView, tool: () => gs.tool !== 'look' })
   /** 主键的手势（工具用）；别的键按下的位置（右键不拖就松开 = 放下草稿 / 回到点选） */
   let g: (Gesture & { id: number }) | null = null
   let other: { x: number; y: number } | null = null
@@ -954,11 +961,11 @@ export function mountGrow(el: HTMLElement) {
       other = { x: e.clientX, y: e.clientY }
       return
     }
-    g = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, marked: false }
+    g = { id: e.pointerId, x: e.clientX, y: e.clientY, held: e.pointerType === 'touch' && (gs.tool === 'build' || gs.tool === 'erase'), moved: false, marked: false }
     const p = toMeters(e.clientX, e.clientY)
     gs.cursor = p
     // 规划还在算：先不让动手
-    if (gs.tool !== 'look' && !gs.loading) toolDown(p, g)
+    if (gs.tool !== 'look' && !gs.loading && !g.held) toolDown(p, g)
   })
   el.addEventListener('pointermove', (e) => {
     const p = toMeters(e.clientX, e.clientY)
@@ -966,6 +973,10 @@ export function mountGrow(el: HTMLElement) {
     if (gs.loading) return
     if (g && g.id === e.pointerId) {
       if (!g.moved && Math.hypot(e.clientX - g.x, e.clientY - g.y) >= 5) g.moved = true
+      if (g.moved && g.held) {
+        g.held = false
+        toolDown(toMeters(g.x, g.y), g)
+      }
       if (g.moved && gs.tool !== 'look') toolDrag(p, g)
     } else if (!e.buttons) toolHover(p)
   })
@@ -986,7 +997,12 @@ export function mountGrow(el: HTMLElement) {
     const p = toMeters(e.clientX, e.clientY)
     if (gs.tool === 'look') {
       if (!done.moved) gs.sel = hitAt(p)
-    } else toolUp(p, done)
+    } else {
+      if (done.held) toolDown(p, done)
+      toolUp(p, done)
+      // 手指抬起后指针旁的字就收走了：摆不下的原因改放到提示条里
+      if (e.pointerType === 'touch' && !done.marked && gs.tool === 'build') gs.msg = gs.tip?.text ?? ''
+    }
   })
   el.addEventListener('pointercancel', (e) => {
     pointers.delete(e.pointerId)

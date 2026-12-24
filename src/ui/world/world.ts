@@ -35,7 +35,7 @@ import { t } from '../i18n'
 import { ensurePlugins } from '../plugins'
 import { isTypingTarget } from '../../render/keys'
 import { mapFontsReady } from '../fonts'
-import { bindPanZoom, fitInto } from '../panZoom'
+import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
 
 export type Mode = '3d' | 'holo' | '2d' | 'edit' | 'areas'
@@ -211,6 +211,10 @@ export const ws = reactive({
   library: { open: false, items: [] as LibraryMeta[], busy: false },
   /** 自动运镜中 */
   touring: false,
+  /** 沙盘镜头的朝向（指北针） */
+  compass: { deg: 0, top: false },
+  /** 点选的城镇：地名表里的下标，-1 为没有 */
+  place: -1,
 })
 setFontPreset(ws.atlasFont)
 
@@ -292,6 +296,8 @@ export function mountWorld(e: NonNullable<typeof els>) {
   }
   if (scene) {
     scene.onTourChange = (on) => (ws.touring = on)
+    scene.rig.onView = (deg, top) => (ws.compass = { deg, top })
+    scene.onPlace = (l) => selectPlace(l && world ? world.labels.indexOf(l) : -1)
     // 昼夜循环推进的时刻反映到滑杆上（不再回传给场景）
     let savedAt = 0
     scene.onTimeChange = (h) => {
@@ -306,7 +312,7 @@ export function mountWorld(e: NonNullable<typeof els>) {
   }
   if (import.meta.env.DEV) (window as unknown as Record<string, unknown>).__scene = scene
   syncActive()
-  bindPanZoom(e.v2, map, applyMap, { min: 0.15, max: 24, fit: fitMap })
+  paperZoom = bindPanZoom(e.v2, map, applyMap, { min: 0.15, max: 24, fit: fitMap })
   // 隐藏时舞台是 0×0：不在这时适配，切回来时再适配（见 start）
   window.addEventListener('resize', () => app.module === 'world' && paperMode() && fitMap())
   e.stage.addEventListener('pointermove', (ev) => {
@@ -314,6 +320,7 @@ export function mountWorld(e: NonNullable<typeof els>) {
     probeRaf = requestAnimationFrame(() => probeAt(ev.clientX, ev.clientY))
   })
   e.stage.addEventListener('pointerleave', () => (ws.probe = null))
+  bindPaperPlaces(e.v2)
   if (waiters.length && jobId === 0) generate()
   else start()
   // 舞台重新挂载（开发时热更新）：旧的纸图查看器挂在已卸下的节点上，换一个新的
@@ -549,6 +556,62 @@ export function toggleTour() {
   scene?.toggleTour()
 }
 
+let paperZoom: PanZoomHandle | null = null
+/** 视图控件：作用在看得见的那张图上 */
+export function zoomView(k: number) {
+  if (ws.mode === '3d') scene?.rig.zoomBy(k)
+  else if (ws.mode === 'edit') editor?.zoomBy(k)
+  else paperZoom?.zoomBy(k)
+}
+export function homeView() {
+  if (ws.mode === '3d') scene?.rig.home()
+  else if (ws.mode === 'edit') editor?.fit()
+  else fitMap()
+}
+export const northView = () => scene?.rig.north()
+export const tiltView = () => scene?.rig.toggleTop()
+
+// —— 点选城镇 ——
+export function selectPlace(i: number) {
+  ws.place = i
+  scene?.markPlace(world?.labels[i] ?? null)
+}
+export function flyToPlace() {
+  scene?.markPlace(world?.labels[ws.place] ?? null, true)
+}
+
+/** 纸图上点城镇的标点：在指针附近找最近的 */
+function paperPlaceAt(clientX: number, clientY: number): number {
+  if (!world || !els || !atlasCanvas || ws.mode !== '2d') return -1
+  const r = els.v2.getBoundingClientRect()
+  const M = (atlasCanvas.width - world.W * 2) / 2
+  const x = ((clientX - r.left - map.x) / map.k - M) / 2
+  const y = ((clientY - r.top - map.y) / map.k - M) / 2
+  // 指针容差 14 像素
+  let best = 14 / map.k / 2
+  let at = -1
+  world.labels.forEach((l, i) => {
+    if (!isSettlement(l)) return
+    const d = Math.hypot(l.x - x, l.y - y)
+    if (d < best) {
+      best = d
+      at = i
+    }
+  })
+  return at
+}
+function bindPaperPlaces(el: HTMLElement) {
+  let down: { x: number; y: number } | null = null
+  el.addEventListener('pointerdown', (e) => (down = e.button === 0 && e.isPrimary ? { x: e.clientX, y: e.clientY } : null))
+  el.addEventListener('pointerup', (e) => {
+    if (down && ws.mode === '2d' && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) selectPlace(paperPlaceAt(e.clientX, e.clientY))
+    down = null
+  })
+  el.addEventListener('pointermove', (e) => {
+    if (!e.buttons) el.classList.toggle('on-place', paperPlaceAt(e.clientX, e.clientY) >= 0)
+  })
+}
+
 export function setTab(tab: WorldTab) {
   const back = ws.tab === 'human' && (tab === 'terrain' || tab === 'nature')
   ws.tab = tab
@@ -712,6 +775,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
       holoWorld = next
       holo?.setNames(next)
     }
+    selectPlace(-1)
     world = next
     rivers = m.rivers
     if (!sceneStale) scene?.setNames(world)
@@ -730,6 +794,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   }
   ws.loading.stage = t('绘制地表')
   await new Promise((r) => setTimeout(r, 16))
+  selectPlace(-1)
   world = next
   rivers = m.rivers
   try {
@@ -1375,13 +1440,13 @@ defineStrings([
   ['移除草图', 'Remove sketch', 'スケッチを外す'],
   ['定稿 · {stage}', 'Finalizing · {stage}', '確定中 · {stage}'],
   ['解除定稿？地形重新由种子、参数与草图生成，定稿后在地形上的修改会丢失（可撤销）。', 'Unfinalize? Terrain is generated again from the seed, parameters and sketch; terrain changes made after finalizing are lost (undoable).', '確定を解除しますか？地形はシード・パラメーター・スケッチから再び生成され、確定後の地形の修正は失われます（元に戻せます）。'],
-  ['已保存到世界库', 'Saved to library', 'ライブラリに保存しました'],
+  ['已保存到世界库', 'Saved to library', '書庫に保存しました'],
   ['保存失败：', 'Save failed: ', '保存に失敗：'],
-  ['从世界库删除「{name}」？此操作无法撤销。', 'Delete “{name}” from the library? This cannot be undone.', '「{name}」をライブラリから削除しますか？元に戻せません。'],
-  ['读取世界库', 'Reading library', 'ライブラリを読み込み中'],
+  ['从世界库删除「{name}」？此操作无法撤销。', 'Delete “{name}” from the library? This cannot be undone.', '「{name}」を書庫から削除しますか？元に戻せません。'],
+  ['读取世界库', 'Reading library', '書庫を読み込み中'],
   ['读取定稿地形', 'Reading finalized terrain', '確定地形を読み込み中'],
-  ['世界库', 'Library', 'ライブラリ'],
-  ['世界库…', 'Library…', 'ライブラリ…'],
+  ['世界库', 'Library', '書庫'],
+  ['世界库…', 'Library…', '書庫…'],
   ['关闭', 'Close', '閉じる'],
   ['中国', 'China', '中国'],
   ['中国区域图：真实地形（ETOPO 2022）、气候与河湖，省级与地级行政区划、国界与南海断续线；周边只显示地形', 'Regional map of China: observed terrain (ETOPO 2022), climate, rivers and lakes, with provinces, prefectures, the national boundary and the South China Sea dashed line; neighbouring areas show terrain only', '中国の地域図：実測の地形（ETOPO 2022）・気候・河川湖沼に、省級・地級の行政区画、国境と南シナ海の断続線。周辺は地形のみ'],
@@ -1417,8 +1482,8 @@ defineStrings([
   ['政区', 'Political', '政区'],
   ['无', 'None', 'なし'],
   ['按国家或文化给陆地着色，画出{county}界、{province}界与国界', 'Color the land by realm or culture, with {county}, {province} and realm borders', '国または文化ごとに陸地を塗り分け、{county}界・{province}界と国境を描く'],
-  ['保存到世界库', 'Save to library', 'ライブラリに保存'],
-  ['保存到世界库：存下整个世界的数据，打开时直接显示', 'Save to the library: all data of the world is stored and shown as is when opened', 'ライブラリに保存：世界の全データを保存し、開くとそのまま表示する'],
+  ['保存到世界库', 'Save to library', '書庫に保存'],
+  ['保存到世界库：存下整个世界的数据，打开时直接显示', 'Save to the library: all data of the world is stored and shown as is when opened', '書庫に保存：世界の全データを保存し、開くとそのまま表示する'],
   ['定稿地形', 'Finalize terrain', '地形を確定'],
   ['把当前地形存成数据：之后与种子和地形参数无关，地形画笔直接修改这份地形。可撤销，也可解除定稿', 'Store the current terrain as data: it no longer depends on the seed or terrain parameters, and terrain brushes edit it directly. Undoable, and can be unfinalized', '現在の地形をデータとして保存：以後シードと地形パラメーターに依存せず、地形ブラシはこの地形を直接修正します。元に戻せ、確定の解除もできます'],
   ['地形已定稿', 'Terrain finalized', '地形を確定しました'],
@@ -1452,8 +1517,8 @@ defineStrings([
   ['在纸图上定位', 'Locate on the paper map', '紙の地図で位置を示す'],
   ['来源', 'Source', 'ソース'],
   ['新建…', 'New…', '新規…'],
-  ['换一种来源，或打开世界库里保存的世界', 'Start from another source, or open a world saved in the library', '別のソースから始めるか、ライブラリに保存した世界を開く'],
-  ['新建与世界库', 'New world and library', '新規作成とライブラリ'],
+  ['换一种来源，或打开世界库里保存的世界', 'Start from another source, or open a world saved in the library', '別のソースから始めるか、書庫に保存した世界を開く'],
+  ['新建与世界库', 'New world and library', '新規作成と書庫'],
   ['新建世界', 'New world', '新しい世界'],
   ['新世界只生成自然地理；城镇、政区与交通在人文页添加。', 'A new world has physical geography only; add towns, divisions and transport on the Human tab.', '新しい世界は自然地理のみです。町・政区・交通は人文タブで追加します。'],
   ['地形风格', 'Terrain style', '地形スタイル'],
@@ -1464,7 +1529,7 @@ defineStrings([
   ['从一片汪洋开始，自己圈出大陆、画出山脉，细节按种子生成', 'Start from open ocean, outline the continents and draw the ranges yourself; details come from the seed', '一面の海から始め、大陸を囲み山脈を描く。細部はシードから生成'],
   ['真实地球的大陆、山脉与海深（ETOPO1），气候与地名照常模拟', "Earth's real continents, mountains and ocean depths (ETOPO1); climate and names are simulated as usual", '実在の地球の大陸・山脈・海深（ETOPO1）。気候と地名は通常どおり模擬'],
   ['高程、气候、群系、河湖与自然地物名称都取自真实数据；没有人文层', 'Elevation, climate, biomes, rivers, lakes and natural feature names from real data; no human layer', '標高・気候・バイオーム・河川と湖・自然地物の名称を実データから。人文レイヤーはない'],
-  ['新建世界会丢掉当前世界的编辑（没有保存到世界库）。继续吗？', 'A new world discards the edits of the current one (not saved to the library). Continue?', '新しい世界を作ると、現在の世界の編集（ライブラリ未保存）は失われます。続けますか？'],
+  ['新建世界会丢掉当前世界的编辑（没有保存到世界库）。继续吗？', 'A new world discards the edits of the current one (not saved to the library). Continue?', '新しい世界を作ると、現在の世界の編集（書庫未保存）は失われます。続けますか？'],
   ['自然', 'Nature', '自然'],
   ['人文', 'Human', '人文'],
   ['外观', 'Look', '表示'],
@@ -1972,6 +2037,16 @@ window.addEventListener('keydown', (e) => {
     }
     if ((e.key === 'Delete' || e.key === 'Backspace') && editor?.selected) deleteSelected()
     else if ((e.key === 'Delete' || e.key === 'Backspace') && ws.tool === 'ridge' && ws.range) deleteRange()
+    else if (editor && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const step = e.shiftKey ? 240 : 80
+      if (e.key === '+' || e.key === '=') editor.zoomBy(1.25)
+      else if (e.key === '-' || e.key === '_') editor.zoomBy(0.8)
+      else if (e.key === '0') editor.fit()
+      else if (e.key === 'ArrowLeft') editor.panBy(step, 0)
+      else if (e.key === 'ArrowRight') editor.panBy(-step, 0)
+      else if (e.key === 'ArrowUp') editor.panBy(0, step)
+      else if (e.key === 'ArrowDown') editor.panBy(0, -step)
+    }
   }
   if (e.ctrlKey || e.metaKey || e.altKey || typing) return
   if (e.key === 'r' || e.key === 'R') randomSeed()

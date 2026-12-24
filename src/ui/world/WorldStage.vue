@@ -10,7 +10,10 @@ import RegionOverlay from '../kit/RegionOverlay.vue'
 import { isFeatureArea, isWaterArea, type Area } from '../../gen/areas'
 import { placeName } from '../../i18n'
 import { langRef } from '../i18n'
-import { areaCheckpoint, commitAreas, mountWorld, selectArea, setMode, toggleTour, ws, type Mode } from './world'
+import { app } from '../app'
+import ViewControls, { editShortcuts, holoShortcuts, orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
+import PlaceCard from './PlaceCard.vue'
+import { areaCheckpoint, commitAreas, homeView, mountWorld, northView, selectArea, setMode, tiltView, toggleTour, ws, zoomView, type Mode } from './world'
 
 const stage = ref<HTMLElement>()
 const v3 = ref<HTMLElement>()
@@ -33,23 +36,23 @@ const MODES: { id: Mode; label: string; icon: IconDef<string> }[] = [
 ]
 /** 区域编辑是纸图上的一个子状态：舞台标签里算作纸图 */
 const stageTab = computed(() => (ws.mode === 'areas' ? '2d' : ws.mode))
+/** 要照着做的视图（改区域、编辑、巡览中）留一行说明；浏览用的操作收在快捷键表里 */
 const hint = computed(() =>
   ws.mode === '3d'
     ? ws.touring
       ? '自动运镜中 · → 下一个镜头 · 拖动或 Esc 交还手动'
-      : '拖动旋转 · 右键平移 · 滚轮缩放 · WASD / 方向键移动 · Q E 转向 · PgUp PgDn 俯仰 · +/− 远近 · T 巡览 · R 随机 · P 性能'
-    : ws.mode === 'holo'
-      ? '拖动旋转 · 右键平移 · 滚轮缩放 · 点选陆块锁定目标 · R 随机'
-      : ws.mode === '2d'
-        ? '拖动平移 · 滚轮缩放 · 方向键平移 · +/− 缩放 · 双击或 0 复位 · R 随机'
-        : ws.mode === 'areas'
-          ? '点选区域 · 拖顶点改边界 · 拖边中点加顶点 · 双击顶点删除 · 拖名字挪注记 · Ctrl+Z 撤销'
-          : ws.tool === 'lasso'
-            ? '拖动圈出陆地 · 按住 Alt 圈出海洋 · 右键或 Shift 拖动平移 · Ctrl+Z 撤销'
-            : ws.tool === 'ridge'
-              ? '拖动画山脉脊线 · 点选山脉后拖动整条或拖顶点 · Delete 删除 · 右键或 Shift 拖动平移 · Ctrl+Z 撤销'
-              : '左键绘制 / 选取 · 右键或 Shift 拖动平移 · 滚轮缩放 · Alt+滚轮 画笔大小 · Ctrl+Z 撤销',
+      : ''
+    : ws.mode === 'areas'
+      ? '点选区域 · 拖顶点改边界 · 拖边中点加顶点 · 双击顶点删除 · 拖名字挪注记 · Ctrl+Z 撤销'
+      : ws.mode !== 'edit'
+        ? ''
+        : ws.tool === 'lasso'
+          ? '拖动圈出陆地 · 按住 Alt 圈出海洋 · 右键或 Shift 拖动平移 · Ctrl+Z 撤销'
+          : ws.tool === 'ridge'
+            ? '拖动画山脉脊线 · 点选山脉后拖动整条或拖顶点 · Delete 删除 · 右键或 Shift 拖动平移 · Ctrl+Z 撤销'
+            : '左键绘制 / 选取 · 右键或 Shift 拖动平移 · 滚轮缩放 · Alt+滚轮 画笔大小 · Ctrl+Z 撤销',
 )
+const shortcuts = computed(() => (ws.mode === '3d' ? orbitShortcuts(true) : ws.mode === 'holo' ? holoShortcuts : ws.mode === 'edit' ? editShortcuts : paperShortcuts(ws.mode === '2d')))
 </script>
 
 <template>
@@ -89,7 +92,19 @@ const hint = computed(() =>
     <!-- 纸图的悬停读数画在图廓里（见 world.ts 的 probeCard） -->
     <Probe :data="ws.mode === '2d' || ws.mode === 'areas' ? null : ws.probe" />
     <Notices v-model="ws.notices" />
-    <div class="hint">{{ t(hint) }}</div>
+    <div v-if="hint" class="hint">{{ t(hint) }}</div>
+    <PlaceCard v-if="ws.mode === '2d' || ws.mode === '3d'" />
+    <ViewControls
+      v-if="!(ws.no3d && (ws.mode === '3d' || ws.mode === 'holo'))"
+      :active="app.module === 'world'"
+      :shortcuts="shortcuts"
+      :compass="ws.mode === '3d' ? ws.compass : null"
+      :zoomable="ws.mode !== 'holo'"
+      @zoom="zoomView"
+      @home="homeView"
+      @north="northView"
+      @tilt="tiltView"
+    />
     <Loading :show="ws.loading.show" title="正在塑造世界" :stage="ws.loading.stage" :frac="ws.loading.frac" />
   </main>
 </template>

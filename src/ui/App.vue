@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconLibrary, IconMountain, IconPalette, IconRegion, IconSave, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
+import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconMountain, IconPalette, IconRegion, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
 import { computed, ref, watchEffect } from 'vue'
 import { app, storeGet, storeSet } from './app'
 import { langRef, t } from './i18n'
@@ -160,8 +160,8 @@ watchEffect(() => {
         <div class="masthead-top">
           <button type="button" class="wordmark" :title="t('回到首页')" @click="app.module = 'home'">Cartographer</button>
           <div class="file">
-            <button v-show="app.module === 'world'" type="button" class="link" :title="t('保存的世界、导入与导出')" @click="W.openLibrary()"><Icon :icon="IconLibrary" :size="14" />{{ t('世界库') }}</button>
-            <button v-show="app.module === 'world'" type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()"><Icon :icon="IconSave" :size="14" />{{ t('保存') }}</button>
+            <button v-show="app.module === 'world'" type="button" class="link" :title="t('保存的世界、导入与导出')" @click="W.openLibrary()">{{ t('世界库') }}</button>
+            <button v-show="app.module === 'world'" type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()">{{ t('保存') }}</button>
             <LangSelect />
           </div>
         </div>
