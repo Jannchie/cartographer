@@ -108,7 +108,7 @@ export function whiteBalance(temp: number): [number, number, number] {
 export type QualityId = 'low' | 'medium' | 'high' | 'ultra'
 
 export interface Quality {
-  /** 像素比上限（实际取 min(设备像素比, 上限)） */
+  /** 像素比上限（小画面会放宽，见 stage.ts 的 fitCanvas） */
   pixelRatio: number
   /** 场景 MSAA 采样数 */
   msaa: number

@@ -6,7 +6,7 @@ import { createTerrainMaterial, type TerrainUniforms } from './aerial/terrainMat
 import { VolumetricClouds } from './aerial/volumetric'
 import { PostPipeline } from './aerial/post'
 import type { GpuTimer } from './aerial/gpuTimer'
-import { adaptMotionScale, createCanvasRenderer, fitCanvas, PerfOverlay } from './aerial/stage'
+import { adaptMotionScale, createCanvasRenderer, fitCanvas, intervalCost, PerfOverlay, SlowGuard } from './aerial/stage'
 import { CameraTour, type TourPoi } from './aerial/tour'
 import { QUALITIES, type Look, type QualityId } from './aerial/looks'
 import { CameraRig } from './aerial/cameraRig'
@@ -116,6 +116,9 @@ export class Scene3D {
   private perf: PerfOverlay
   /** 动态分辨率：镜头移动时的渲染缩放（按 GPU 耗时调节）；lastScale 为上一帧移动时用的缩放，静止为 0 */
   private motionScale = 1
+  private slow = new SlowGuard()
+  /** 缩放降到底仍然卡：交给界面降一档画质 */
+  onSlow: (() => void) | null = null
   private lastScale = 0
   private lastFrameAt = 0
   /** 显示器刷新间隔（毫秒），由 rAF 间隔估计 */
@@ -251,7 +254,7 @@ export class Scene3D {
       this.frame++
       if (performance.now() - this.lastInteract > 1500 && this.frame % 2) return
       // 没有 GPU 计时扩展时退回用帧间隔估计（包含了 CPU 与等待，偏保守）
-      if (!this.timer.supported && this.lastScale > 0 && this.lastFrameAt) this.adaptScale(now - this.lastFrameAt, this.lastScale)
+      if (!this.timer.supported && this.lastScale > 0 && this.lastFrameAt) this.adaptScale(now - this.lastFrameAt, this.lastScale, true)
       this.lastFrameAt = now
       this.timer.frameStart()
       const t = this.clock.getElapsedTime()
@@ -462,14 +465,18 @@ export class Scene3D {
     this.refreshMs = Math.min(1000 / 30, Math.max(1000 / 240, d))
   }
 
-  /** 按一帧移动中的实测耗时调节缩放，目标是显示器的刷新间隔；巡览是持续运动，以 60 fps 为目标，画面优先 */
-  private adaptScale(ms: number, scale: number) {
-    const target = this.tour.active ? Math.max(this.refreshMs, 1000 / 60) : this.refreshMs
-    this.motionScale = adaptMotionScale(this.motionScale, ms, scale, target, this.quality.minScale)
+  /** 按一帧移动中的实测耗时调节缩放（interval：ms 是帧间隔而不是 GPU 耗时），目标是显示器的刷新间隔，最高按 120 Hz（再高不值得拿清晰度换）；巡览是持续运动，以 60 fps 为目标，画面优先 */
+  private adaptScale(ms: number, scale: number, interval = false) {
+    // 帧间隔里混着停顿（切走页签、长任务）：太长的不算
+    if (interval && ms > 400) return
+    const target = Math.max(this.refreshMs, this.tour.active ? 1000 / 60 : 1000 / 120)
+    const min = this.quality.minScale
+    if (this.slow.feed(ms, scale, min)) this.onSlow?.()
+    this.motionScale = adaptMotionScale(this.motionScale, interval ? intervalCost(ms, target) : ms, scale, target, min)
   }
 
   private resize() {
-    const px = fitCanvas(this.renderer, this.camera, this.container)
+    const px = fitCanvas(this.renderer, this.camera, this.container, this.quality.pixelRatio)
     if (!px) return
     this.clouds?.setSize(px.w, px.h)
     this.post.setSize(px.w, px.h)
@@ -507,7 +514,6 @@ export class Scene3D {
   private applyQuality() {
     const q = this.quality
     const cap = this.renderer.capabilities
-    this.renderer.setPixelRatio(Math.min(q.pixelRatio, window.devicePixelRatio))
     this.post.setQuality(q, cap.maxSamples)
     const size = Math.min(q.shadowMap, cap.maxTextureSize)
     const sh = this.sun.shadow

@@ -23,7 +23,8 @@ import type { SmoothRiver } from '../../render/rivers'
 import { Scene3D, type View3DOptions } from '../../render/scene3d'
 import { HoloScene, type HoloOptions } from '../../render/holo/scene'
 import { HOLO_PALETTES } from '../../render/holo/palettes'
-import { LOOKS, QUALITIES, type Look, type QualityId } from '../../render/aerial/looks'
+import { LOOKS, type Look } from '../../render/aerial/looks'
+import { lowerQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
 import { buildPhysicalTexture, textureCanvases } from '../../render/texture'
 import type { WorkerIn, WorkerOut } from '../../worker'
@@ -140,7 +141,7 @@ export const ws = reactive({
     dof: 0.25,
     stage: true,
     roads: true,
-    quality: QUALITIES.some((q) => q.id === storeGet('quality')) ? (storeGet('quality') as QualityId) : 'high',
+    quality: startQuality('world', storeGet('quality')),
     shadowSoftness: Number(storeGet('shadowSoftness') ?? 3),
     look: loadLook(),
   } as View3DOptions,
@@ -296,6 +297,13 @@ export function mountWorld(e: NonNullable<typeof els>) {
   }
   if (scene) {
     scene.onTourChange = (on) => (ws.touring = on)
+    // 自己选过画质的不动它
+    scene.onSlow = () => {
+      const q = storeGet('quality') ? null : lowerQuality('world', ws.view3d.quality)
+      if (!q) return
+      ws.view3d.quality = q
+      scene?.setOptions({ quality: q })
+    }
     scene.rig.onView = (deg, top) => (ws.compass = { deg, top })
     scene.onPlace = (l) => selectPlace(l && world ? world.labels.indexOf(l) : -1)
     // 昼夜循环推进的时刻反映到滑杆上（不再回传给场景）

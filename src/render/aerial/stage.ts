@@ -23,15 +23,17 @@ export function createCanvasRenderer(container: HTMLElement) {
 }
 
 /**
- * 画布按容器尺寸调整（像素比事先设好），相机跟着换宽高比。返回渲染目标的物理像素尺寸与像素比；
+ * 画布按容器尺寸调整，相机跟着换宽高比。像素比取设备的，不超过 maxRatio；画面小于约 90 万 CSS 像素时（手机、小窗）
+ * 上限按面积放宽、总像素数不变：小屏的像素密，按大屏的上限渲染会发糊。返回渲染目标的物理像素尺寸与像素比；
  * 容器隐藏（v-show 时报 0×0）时什么也不做、返回 null：保留现有渲染目标，切回来不必整套重建
  */
-export function fitCanvas(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, container: HTMLElement): { w: number; h: number; pr: number } | null {
+export function fitCanvas(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, container: HTMLElement, maxRatio: number): { w: number; h: number; pr: number } | null {
   const w = container.clientWidth
   const h = container.clientHeight
   if (w === 0 || h === 0) return null
+  const pr = Math.min(window.devicePixelRatio, maxRatio * Math.max(1, Math.sqrt(9e5 / (w * h))))
+  renderer.setPixelRatio(pr)
   renderer.setSize(w, h, false)
-  const pr = renderer.getPixelRatio()
   renderer.domElement.style.width = w + 'px'
   renderer.domElement.style.height = h + 'px'
   camera.aspect = w / Math.max(1, h)
@@ -47,6 +49,27 @@ export function adaptMotionScale(current: number, ms: number, scale: number, tar
   const want = scale * Math.sqrt((targetMs * 0.88) / Math.max(ms, 0.1))
   const k = want < current ? 0.5 : 0.15
   return Math.min(1, Math.max(minScale, current + (want - current) * k))
+}
+
+/**
+ * 没有 GPU 计时扩展时（Safari、Firefox、多数手机）把帧间隔换算成 adaptMotionScale 用的耗时。
+ * 帧间隔受垂直同步限制，准时出帧也等于一整个刷新间隔，直接拿来用会被当成偏慢、一路缩到最小：
+ * 准时的按略有余量算（缩放慢慢升回去），迟到的按实际间隔算（封顶，免得一次卡顿就缩掉一大截）
+ */
+export function intervalCost(interval: number, targetMs: number): number {
+  return interval <= targetMs * 1.2 ? (targetMs * 0.88) / 1.02 ** 2 : Math.min(interval, targetMs * 1.6)
+}
+
+/** 缩放降到底仍明显卡（一帧超过 30 毫秒）时累计，持续一阵（约五十帧）才算真的跑不动；偶尔的卡顿会消掉 */
+export class SlowGuard {
+  private count = 0
+  /** 记一帧移动中的耗时；该降画质时返回 true */
+  feed(ms: number, scale: number, minScale: number): boolean {
+    this.count = ms > 30 && scale <= minScale + 0.03 ? this.count + 1 : Math.max(0, this.count - 2)
+    if (this.count < 50) return false
+    this.count = 0
+    return true
+  }
 }
 
 /** 性能读数浮层（P 键开关）：每半秒刷新一次帧率、画布尺寸与各 pass 的 GPU 耗时 */
