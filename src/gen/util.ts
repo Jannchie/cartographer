@@ -24,11 +24,11 @@ export function addTo<K, V>(m: Map<K, V[]>, k: K, v: V) {
 
 /**
  * 同样的键总给同一个对象：贴图的分块缓存按对象认哪些没变，逐帧重算出来的东西（圆角、路缘……）要经它。
- * 记满 max 个就清空重来
+ * 记满 max 个就清空重来；clear 提前放掉
  */
 export function interner<T>(max: number) {
   const m = new Map<string, T>()
-  return (key: string, make: () => T): T => {
+  const intern = (key: string, make: () => T): T => {
     let v = m.get(key)
     if (v === undefined) {
       if (m.size > max) m.clear()
@@ -36,6 +36,7 @@ export function interner<T>(max: number) {
     }
     return v
   }
+  return Object.assign(intern, { clear: () => m.clear() })
 }
 
 /** 把方向角归到 (−90°, 90°]：标注沿轴线摆放，不分正反 */
