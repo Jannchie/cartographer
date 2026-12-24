@@ -178,6 +178,26 @@ export function download(data: string | Blob, name: string) {
   if (typeof data !== 'string') setTimeout(() => URL.revokeObjectURL(url), 5000)
 }
 
+/**
+ * 把当前地址抄进剪贴板（参数提交后地址已经是规范的分享链接）。
+ * 剪贴板用不了（没有权限、不是安全上下文）时弹出地址让人自己抄，返回 false
+ */
+export async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(location.href)
+    return true
+  } catch {
+    window.prompt('', location.href)
+    return false
+  }
+}
+
+/** 把一组参数整个换成另一组：那边没有的项（可选参数）也清掉，不留下现在的值 */
+export function replaceParams<T extends object>(now: T, next: T) {
+  for (const k of Object.keys(now) as (keyof T)[]) if (!(k in next)) delete now[k]
+  Object.assign(now, next)
+}
+
 /** 参数的签名（键排序后的 JSON）：与上次生成所用的参数比较，判断是否改过、还没重新生成 */
 export function paramSig(v: unknown): string {
   return JSON.stringify(v, (_, x) =>

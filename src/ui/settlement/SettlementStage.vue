@@ -12,7 +12,7 @@ import RegionOverlay from '../kit/RegionOverlay.vue'
 import SettlementTimeline from './SettlementTimeline.vue'
 import { app } from '../app'
 import { narrow } from '../sheet'
-import ViewControls, { orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
+import ViewControls, { UNDO_REDO, orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
 import { commitRegions, homeView, mountSettlement, northView, regionCheckpoint, selectRegion, setMode, ss, tiltView, toggleTour, zoomView, type SettleMode } from './settlement'
 
 const host = ref<HTMLElement>()
@@ -36,7 +36,7 @@ const hint = computed(() =>
       ? '自动运镜中 · → 下一个镜头 · 拖动或 Esc 交还手动'
       : '',
 )
-const shortcuts = computed(() => (ss.mode === 'sandbox' ? orbitShortcuts(false) : paperShortcuts(false)))
+const shortcuts = computed(() => (ss.mode === 'sandbox' ? orbitShortcuts(false) : ss.mode === 'areas' ? [...paperShortcuts(false), UNDO_REDO] : paperShortcuts(false)))
 </script>
 
 <template>

@@ -1,6 +1,6 @@
 import { markRaw, reactive, toRaw, watch } from 'vue'
 import { latitudeOf } from '../../gen/climate'
-import { regionProjection } from '../../gen/earth/region'
+import { REGION_INFO, regionProjection } from '../../gen/earth/region'
 import { hasEdits, parseProject, requiresOf, resampleEdits, serializeProject, snapshotEdits, upgradeWorld } from '../../app/project'
 import { deleteWorld, getMeta, getWorld as getEntry, listWorlds, newWorldId, putMeta, putWorld, renameWorld, type LibraryMeta } from '../../app/library'
 import { EditorView, isSketchTool, type EditTool, type EditView } from '../../editor/editor'
@@ -30,7 +30,7 @@ import { buildPhysicalTexture, textureCanvases } from '../../render/texture'
 import type { WorkerIn, WorkerOut } from '../../worker'
 import { genWorker as worker } from './genWorker'
 import { defineStrings, lang, onLang, placeName, worldTitle } from '../../i18n'
-import { app, download, initialQuery, registerRoute, paramSig, resolveRefs, stored, storeGet, storeSet, syncRoute, type Notice } from '../app'
+import { app, download, initialQuery, registerRoute, paramSig, replaceParams, resolveRefs, stored, storeGet, storeSet, syncRoute, type Notice } from '../app'
 import { UndoStack } from '../undo'
 import { t } from '../i18n'
 import { ensurePlugins } from '../plugins'
@@ -111,6 +111,23 @@ function loadHolo(): HoloOptions {
 // —— 界面状态（响应式） ——
 /** 界面里的默认参数：人文层默认不生成，地理定下后再添加（生成器本身的默认见 DEFAULT_PARAMS，脚本与视频沿用） */
 export const UI_DEFAULTS: WorldParams = { ...GEN_DEFAULTS, settlements: false }
+/** 数值参数的取值范围：侧栏的滑杆与从地址读来的参数共用，超出的夹回范围内（见 readQuery） */
+export const PARAM_RANGE = {
+  landRatio: [0.12, 0.65],
+  plates: [4, 30],
+  mountains: [0, 2],
+  coastRoughness: [0, 1],
+  erosion: [0, 2],
+  latNorth: [-60, 88],
+  latSouth: [-88, 60],
+  rainfall: [0.3, 2],
+  temperature: [-15, 12],
+  width: [256, 2890],
+  terrainVariant: [0, 9999],
+  placeVariant: [0, 9999],
+} satisfies Partial<Record<keyof WorldParams, [number, number]>>
+/** 其中只取整数的 */
+const INT_PARAMS: readonly string[] = ['plates', 'width', 'terrainVariant', 'placeVariant']
 
 /** 侧栏分页：按生成阶段（地形 → 自然 → 人文），外观随舞台模式 */
 export type WorldTab = 'terrain' | 'nature' | 'human' | 'look' | 'stats'
@@ -125,6 +142,8 @@ const startParams: WorldParams = { ...UI_DEFAULTS, ...initial.params }
 if (!urlQuery && initial.notices.length) storeSet('worldQuery', worldQuery(startParams).toString())
 /** 打开页面时要显示的提示：参数里的世界观、上次选用的纸图风格不可用 */
 const startNotices = initial.notices
+/** 地址里带了参数（分享链接、刷新）：纸图风格与视图也以地址为准，没写的是默认值；否则沿用上次选的风格 */
+const startView = urlQuery && [...urlQuery.keys()].length ? viewFrom(urlQuery, startNotices) : null
 export const ws = reactive({
   params: startParams,
   /** 舞台上的提示（地址、存下的选择引用了没有启用的内容），点一下全部收起 */
@@ -148,7 +167,7 @@ export const ws = reactive({
   lookId: storeGet('lookId') ?? LOOKS[0].id,
   /** 全息沙盘的选项 */
   holo: loadHolo(),
-  atlasStyle: stored('atlasStyle', atlasStyles, startNotices) as StyleId,
+  atlasStyle: (startView?.style ?? stored('atlasStyle', atlasStyles, startNotices)) as StyleId,
   atlasOpts: { labels: true, contours: true, graticule: true },
   /** 纸图的政区图：按国家或文化着色、画伯爵领界与国界 */
   political: stored<'off' | PoliticalMode>('atlasPolitical', ['realms', 'cultures'], 'off'),
@@ -166,7 +185,7 @@ export const ws = reactive({
   atlasFont: stored<string>('atlasFont', FONT_PRESETS.map((f) => f.id), 'theme'),
   /** 纸图的图饰：标题框、指北针、图例（默认不画，只影响浏览器里的图廓层；导出总是画） */
   ornaments: storeGet('atlasOrnaments') === '1',
-  mode: '2d' as Mode,
+  mode: (startView?.mode ?? '2d') as Mode,
   /** 浏览器创建不了 WebGL（显卡加速被停用等）：3D 沙盘里只显示说明，纸图与编辑照常 */
   no3d: false,
   /** 侧边栏当前的分页：生成、视图（随模式是沙盘、纸图风格或编辑）、统计 */
@@ -208,6 +227,8 @@ export const ws = reactive({
   frozen: false,
   /** 当前世界对应的世界库条目（保存时覆盖它） */
   entry: null as { id: string; name: string } | null,
+  /** 有没有随机之前的世界可退 */
+  canRollBack: false,
   /** 世界库面板 */
   library: { open: false, items: [] as LibraryMeta[], busy: false },
   /** 自动运镜中 */
@@ -216,6 +237,10 @@ export const ws = reactive({
   compass: { deg: 0, top: false },
   /** 点选的城镇：地名表里的下标，-1 为没有 */
   place: -1,
+  /** 可撤销、可重做的步数：编辑视图与区域视图各一份（见 syncHistory） */
+  history: { undo: 0, redo: 0, areaUndo: 0, areaRedo: 0 },
+  /** 上次保存（或打开）之后又改过：新建、打开别的世界、离开页面之前先确认，「保存」旁标一个点 */
+  unsaved: false,
 })
 setFontPreset(ws.atlasFont)
 
@@ -231,6 +256,11 @@ let viewer: AtlasViewer | null = null
 let editor: EditorView | null = null
 let els: { stage: HTMLElement; v3: HTMLElement; vh: HTMLElement; v2: HTMLElement; ve: HTMLElement } | null = null
 let world: World | null = null
+/**
+ * 屏幕上这个世界生成时所用的参数：侧栏里改过还没生成的、正在算还没出来的都不算。
+ * 保存、导出、文件名、随机之前的记录都按它（ws.applied 在生成一开始就换成了新任务的参数）
+ */
+let shownParams: WorldParams | null = null
 let rivers: SmoothRiver[] = []
 /**
  * 每种风格缓存一份矢量显示列表（预览、SVG 导出、PNG 导出共用）。
@@ -262,6 +292,11 @@ const areaUndo = new UndoStack<Area[]>(60)
 function resetUndo() {
   undoStack.clear()
   areaUndo.clear()
+  syncHistory()
+}
+/** 两份撤销记录的步数反映到界面上（按钮可不可用） */
+function syncHistory() {
+  Object.assign(ws.history, { undo: undoStack.undoCount, redo: undoStack.redoCount, areaUndo: areaUndo.undoCount, areaRedo: areaUndo.redoCount })
 }
 /** 上次完整重建时的地面版本与地点位置：都没变时只需换地名 */
 let lastGround = ''
@@ -458,8 +493,9 @@ function nextWorld(): Promise<World | null> {
  */
 export async function createWorld(src: SourceId, style = 0) {
   if (ws.busy) return
-  if (!ws.entry && hasEdits(edits) && !window.confirm(t('新建世界会丢掉当前世界的编辑（没有保存到世界库）。继续吗？'))) return
+  if (!confirmDiscard()) return
   ws.library.open = false
+  ws.unsaved = false
   edits = {}
   resetUndo()
   editor?.select(null)
@@ -482,9 +518,42 @@ const SYL = ['ar', 'en', 'is', 'or', 'ul', 'va', 'mi', 'ko', 'ra', 'the', 'lo', 
 export function randomSeed() {
   // 定稿的世界与种子无关：换种子要先回到规划
   if (ws.frozen) return
-  ws.params.seed = syllableSeed(SYL)
+  const p = ws.params
+  // 记的是屏幕上这个世界（改过还没生成的参数不算；连按几下时，中间那些没算出来的种子也不记）
+  const shown = shownParams ? { params: { ...shownParams }, edits, size: editsSize, entry: ws.entry, unsaved: ws.unsaved } : null
+  const settlements = p.settlements
+  const seed = syllableSeed(SYL)
+  p.seed = seed
   // 新种子即新世界：先只生成自然地理
-  ws.params.settlements = false
+  p.settlements = false
+  generate()
+  // 问过编辑要不要清除，选了不换
+  if (p.seed !== seed) p.settlements = settlements
+  else if (shown && seedTrail.last?.params.seed !== shown.params.seed) {
+    seedTrail.push(shown)
+    ws.canRollBack = true
+  }
+}
+
+/** 随机之前的一个个世界：参数，连同当时的编辑 */
+const seedTrail = new UndoStack<{ params: WorldParams; edits: WorldEdits; size: typeof editsSize; entry: typeof ws.entry; unsaved: boolean }>(20)
+/** 退回随机之前的那个世界 */
+export function rollBack() {
+  const prev = seedTrail.last
+  if (!prev || ws.frozen) return
+  if (hasEdits({ ...edits, sketch: undefined }) && !window.confirm(t('换种子会生成一个全新的世界，当前的编辑将被清除。继续吗？'))) return
+  seedTrail.undo()
+  ws.canRollBack = seedTrail.undoCount > 0
+  const rev = (edits.terrainRev ?? 0) + 1
+  edits = { ...prev.edits, terrainRev: Math.max(rev, (prev.edits.terrainRev ?? 0) + 1) }
+  // 编辑已经是那个世界的：当作种子没换，generate 不再清它
+  editsSize = prev.size
+  replaceParams(ws.params, prev.params)
+  ws.entry = prev.entry
+  ws.unsaved = prev.unsaved
+  resetUndo()
+  editor?.refreshEdits(edits)
+  syncSketch()
   generate()
 }
 
@@ -525,8 +594,13 @@ export function pickLook(id: string) {
 
 // —— 纸图 ——
 export function setAtlasStyle(s: StyleId) {
-  ws.atlasStyle = s
   storeSet('atlasStyle', s)
+  showAtlasStyle(s)
+}
+/** 换纸图风格但不记成上次选的（地址里带来的风格） */
+function showAtlasStyle(s: StyleId) {
+  ws.atlasStyle = s
+  syncRoute('world')
   refreshAtlas()
 }
 export function setOrnaments(v: boolean) {
@@ -583,6 +657,32 @@ export const tiltView = () => scene?.rig.toggleTop()
 export function selectPlace(i: number) {
   ws.place = i
   scene?.markPlace(world?.labels[i] ?? null)
+  syncPaper()
+}
+/** 界面用：世界里的城镇（i 是地名表里的下标） */
+export const towns = () => (world ? world.labels.flatMap((l, i) => (isSettlement(l) ? [{ i, l }] : [])) : [])
+/** 找到一个城镇：选中它，沙盘里飞过去，纸图上不在图框里就移到中央（别的视图先切到纸图） */
+export async function gotoPlace(i: number) {
+  const w = world
+  const l = w?.labels[i]
+  if (!w || !l || !isSettlement(l)) return
+  if (ws.mode !== '2d' && ws.mode !== '3d') {
+    setMode('2d')
+    await refreshAtlas()
+    if (w !== world) return
+  }
+  selectPlace(i)
+  if (ws.mode === '3d') return flyToPlace()
+  if (!viewer) return
+  const P = ws.paper
+  const f = viewer.frame()
+  const sx = map.x + (P.M + l.x * P.S) * map.k
+  const sy = map.y + (P.M + l.y * P.S) * map.k
+  const pad = 36
+  if (sx >= f.x + pad && sx <= f.x + f.w - pad && sy >= f.y + pad && sy <= f.y + f.h - pad) return
+  map.x += f.x + f.w / 2 - sx
+  map.y += f.y + f.h / 2 - sy
+  applyMap()
 }
 export function flyToPlace() {
   scene?.markPlace(world?.labels[ws.place] ?? null, true)
@@ -630,8 +730,8 @@ export function setTab(tab: WorldTab) {
 }
 /** 人文页自动打开的政区着色；用户自己切换政区着色后不再算自动 */
 let autoPolitical = false
-/** 人文层生成好之后要显示政区图（添加人文层、在人文页打开页面时） */
-let pendingHumanMap = ws.tab === 'human'
+/** 人文层生成好之后要显示政区图（添加人文层、在人文页打开页面时；地址指明了别的视图时不抢） */
+let pendingHumanMap = ws.tab === 'human' && ws.mode === '2d'
 /** 人文页显示人文地图：纸图按国家着色（编辑与区域视图里不打断手上的工作） */
 function showHumanMap() {
   if (!world?.political) {
@@ -644,6 +744,24 @@ function showHumanMap() {
   if (ws.mode !== '2d') setMode('2d')
 }
 
+/** 切到沙盘时世界还没装进去：先盖上加载层，让它画出来，再搭（大世界约一秒）并等着色器编译好 */
+let sceneJob = 0
+async function buildScene() {
+  const id = ++sceneJob
+  Object.assign(ws.loading, { show: true, frac: undefined, stage: t('搭建沙盘') })
+  await new Promise((r) => setTimeout(r, 32))
+  // 期间切走了、或开始重算了：留给下次进来或重算完时再搭
+  if (sceneStale && !ws.busy && ws.mode === '3d' && world) await scene?.prepare(world)
+  if (sceneStale && !ws.busy && ws.mode === '3d' && world && lastTex) {
+    scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
+    sceneStale = false
+    // 地名是新搭的：在纸图上选中的城镇重新标上
+    scene?.markPlace(world.labels[ws.place] ?? null)
+    await scene?.warm
+  }
+  if (id === sceneJob && !ws.busy) ws.loading.show = false
+}
+
 export function setMode(m: Mode) {
   if (m !== '3d') scene?.stopTour()
   ws.mode = m
@@ -651,8 +769,11 @@ export function setMode(m: Mode) {
   syncHolo()
   ws.probe = null
   if (m === '3d' && sceneStale && world && lastTex) {
-    scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
-    sceneStale = false
+    if (ws.busy) {
+      scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
+      sceneStale = false
+      scene?.markPlace(world.labels[ws.place] ?? null)
+    } else void buildScene()
   }
   if (m === 'areas') loadAreas()
   if ((m === '2d' || m === 'areas') && world) refreshAtlas()
@@ -660,6 +781,7 @@ export function setMode(m: Mode) {
     ensureEditor()
     if (world && lastTex) editor!.setWorld(world, lastTex.color, edits, genEdits)
   }
+  syncRoute('world')
 }
 
 // —— 生成 ——
@@ -710,14 +832,17 @@ export function generate(quiet = false, opened?: World) {
     editor?.refreshEdits(edits)
     syncSketch()
   }
-  // 换了种子就是另一个世界：撤销记录（含区域视图的）都只对旧世界有意义
-  if (p.seed !== editsSize.seed) resetUndo()
+  // 换了种子就是另一个世界：撤销记录（含区域视图的）都只对旧世界有意义；留下的草图仍是没保存的
+  if (p.seed !== editsSize.seed) {
+    resetUndo()
+    if (!edits.sketch) ws.unsaved = false
+  }
   // 换了分辨率：编辑按比例重采样
   if ((p.width !== editsSize.W || p.height !== editsSize.H) && hasEdits(edits)) edits = resampleEdits(edits, editsSize.W, editsSize.H, p.width, p.height)
   editsSize = { W: p.width, H: p.height, seed: p.seed }
   storeSet('worldQuery', worldQuery().toString())
-  syncRoute('world')
   ws.applied = { ...toRaw(p) }
+  syncRoute('world')
   ws.dirty = false
   quietJob = quiet
   if (quiet) ws.editStatus = t('演算中…')
@@ -785,6 +910,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     }
     selectPlace(-1)
     world = next
+    shownParams = ws.applied && { ...toRaw(ws.applied) }
     rivers = m.rivers
     if (!sceneStale) scene?.setNames(world)
     genEdits = sentEdits
@@ -804,6 +930,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   await new Promise((r) => setTimeout(r, 16))
   selectPlace(-1)
   world = next
+  shownParams = ws.applied && { ...toRaw(ws.applied) }
   rivers = m.rivers
   try {
     // 贴图像素由 Worker 算好，这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
@@ -811,8 +938,10 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     lastTex = tex
     // 编辑视图里不重建 3D（较慢），切回 3D 时再建
     if (ws.mode === '3d') {
+      await scene?.prepare(world)
       scene?.setWorld(world, tex.color, tex.roughness, rivers)
       sceneStale = false
+      await scene?.warm
     } else sceneStale = true
     genEdits = sentEdits
     // 大洲名随区域走（重算后的地点列表里补回）
@@ -956,7 +1085,8 @@ async function refreshAtlas(quiet = false) {
     if (job !== atlasJob || w !== world) return
   }
   const list = await buildList(w, style)
-  if (!quiet) ws.loading.show = false
+  // 世界还在演算时加载层是演算的：留着，演算完由它收
+  if (!quiet && !ws.busy) ws.loading.show = false
   if (job !== atlasJob) return
   const keepView = atlasCanvas !== null && atlasCanvas.width === list.width && atlasCanvas.height === list.height
   atlasCanvas = { width: list.width, height: list.height }
@@ -979,7 +1109,11 @@ let shown: DisplayList | null = null
 const chromeMeasurer = document.createElement('canvas').getContext('2d')!
 function applyMap() {
   viewer?.setView(map.x, map.y, map.k)
-  if (viewer && ws.mode === 'areas') Object.assign(ws.paper, { x: map.x, y: map.y, k: map.k, frame: viewer.frame() })
+  syncPaper()
+}
+/** 舞台上跟着纸图走的叠加层（区域、选中城镇的圈）要知道纸图的位置；没有叠加层时不写（拖动时每帧都来） */
+function syncPaper() {
+  if (viewer && (ws.mode === 'areas' || (ws.mode === '2d' && ws.place >= 0))) Object.assign(ws.paper, { x: map.x, y: map.y, k: map.k, frame: viewer.frame() })
 }
 /** 把地图（不含整页排版的留白）整个放进图框内框，四周留一点空 */
 function fitMap() {
@@ -1072,21 +1206,23 @@ export function sameProbe(p: { title: string; rows: [string, string][] } | null,
 }
 
 // —— 导出 ——
+/** 导出的文件名：世界名、屏幕上这个世界的种子（不是侧栏里改了还没生成的）、内容 */
+const exportName = (w: World, kind: string, ext: string) => `${w.worldName.toLowerCase()}-${(shownParams ?? ws.params).seed}-${kind}.${ext}`
 export async function exportPng() {
   if (!world || !els) return
-  let url: string
-  if (ws.mode === '3d' && scene) url = scene.snapshot()
-  else if (ws.mode === 'holo' && holo) url = holo.snapshot()
-  else {
-    // 由矢量显示列表按 2 倍分辨率栅格化
-    await mapFontsReady()
-    await ensureFonts(world, ws.atlasStyle)
-    const list = await buildList(world, ws.atlasStyle)
-    if (!viewer) viewer = markRaw(new AtlasViewer(els.v2))
-    showList(world, list, ws.atlasStyle)
-    url = viewer.rasterize(2).toDataURL('image/png')
-  }
-  download(url, `${world.worldName.toLowerCase()}-${ws.params.seed}-${ws.mode === '3d' ? '3d' : ws.mode === 'holo' ? `holo-${ws.holo.palette}` : ws.atlasStyle}.png`)
+  const w = world
+  if (ws.mode === '3d' && scene) return download(scene.snapshot(), exportName(w, '3d', 'png'))
+  if (ws.mode === 'holo' && holo) return download(holo.snapshot(), exportName(w, `holo-${ws.holo.palette}`, 'png'))
+  // 由矢量显示列表按 2 倍分辨率栅格化
+  const style = ws.atlasStyle
+  await mapFontsReady()
+  await ensureFonts(w, style)
+  const list = await buildList(w, style)
+  if (!viewer) viewer = markRaw(new AtlasViewer(els.v2))
+  showList(w, list, style)
+  // 整幅纸图有几十兆：编码成 Blob 下载，不拼成一条 data: 地址
+  const blob = await new Promise<Blob | null>((r) => viewer!.rasterize(2).toBlob(r, 'image/png'))
+  if (blob) download(blob, exportName(w, style, 'png'))
 }
 /** 矢量导出：纸图的全部底色、线划、符号与注记都是路径和文字 */
 export async function exportSvg() {
@@ -1098,9 +1234,9 @@ export async function exportSvg() {
   await new Promise((r) => setTimeout(r, 20))
   try {
     const svg = (await buildList(w, ws.atlasStyle)).toSVG()
-    download(new Blob([svg], { type: 'image/svg+xml' }), `${w.worldName.toLowerCase()}-${ws.params.seed}-${ws.atlasStyle}.svg`)
+    download(new Blob([svg], { type: 'image/svg+xml' }), exportName(w, ws.atlasStyle, 'svg'))
   } finally {
-    ws.loading.show = false
+    if (!ws.busy) ws.loading.show = false
   }
 }
 
@@ -1110,18 +1246,45 @@ function worldQuery(p: WorldParams = ws.params) {
   for (const [k, v] of Object.entries(p)) if (k === 'seed' || (UI_DEFAULTS as unknown as Record<string, unknown>)[k] !== v) q.set(k, String(v))
   return q
 }
+/** 读查询串里的参数：写坏的值（不是数、不认识的选项）不要，由默认值补；数值夹到 PARAM_RANGE 的范围里 */
 function readQuery(q: URLSearchParams): Partial<WorldParams> {
   const out: Record<string, unknown> = {}
   for (const [k, v] of q) {
     if (!(k in UI_DEFAULTS)) continue
     const d = (UI_DEFAULTS as unknown as Record<string, unknown>)[k]
     if (typeof d === 'number') {
-      if (Number.isFinite(Number(v))) out[k] = Number(v)
+      const n = Number(v)
+      if (v.trim() === '' || !Number.isFinite(n)) continue
+      const r = (PARAM_RANGE as Record<string, [number, number] | undefined>)[k]
+      const c = r ? Math.min(r[1], Math.max(r[0], n)) : n
+      out[k] = INT_PARAMS.includes(k) ? Math.round(c) : c
     } else if (typeof d === 'boolean') out[k] = v === 'true' || v === '1'
-    else out[k] = v
+    else if (k === 'earthRes') {
+      if (v === '15m' || v === '5m') out[k] = v
+    } else if (k === 'region') {
+      if (v in REGION_INFO) out[k] = v
+    } else out[k] = k === 'seed' ? v.trim().slice(0, 64) : v
   }
+  // 区域图之外用不到那么宽（界面最宽给到 1536）：再宽只是算得久
+  if (typeof out.width === 'number' && !out.region) out.width = Math.min(out.width, 2048)
   return out as Partial<WorldParams>
 }
+/** 地址里的纸图风格与视图：没写的是默认值；风格不可用时换成默认的并记一条提示，视图不认识的按纸图 */
+function viewFrom(q: URLSearchParams, notices: Notice[]): { style: StyleId; mode: Mode } {
+  const ref = { style: q.get('style') || atlasStyles.defaultId() }
+  notices.push(...resolveRefs(ref, { style: atlasStyles }, 'link'))
+  const v = q.get('view')
+  return { style: ref.style as StyleId, mode: v === '3d' || v === 'holo' ? v : '2d' }
+}
+/** 地址：正在显示（或正在算）的世界的参数，加上纸图风格与视图（与默认不同才写）——打开链接看到的是同一张图 */
+function routeQuery() {
+  const q = worldQuery(ws.applied ?? ws.params)
+  if (ws.atlasStyle !== atlasStyles.defaultId()) q.set('style', ws.atlasStyle)
+  if (ws.mode === '3d' || ws.mode === 'holo') q.set('view', ws.mode)
+  return q
+}
+/** 有编辑的世界只凭地址复现不出来（要分享得导出世界文件） */
+export const linkable = () => !hasEdits(edits)
 /**
  * 从查询串（地址里的，或本机存下的）读出参数：其中引用的内容不可用时换成默认条目并给出提示（见 resolveRefs）；
  * 命名风格不在世界观的池子里时回到"随机"（生成时本来也按随机取）
@@ -1132,15 +1295,22 @@ function paramsFrom(q: URLSearchParams, source: Notice['source']): { params: Par
   if (params.naming !== undefined && !namingChoices({ setting: params.setting || UI_DEFAULTS.setting }).some((n) => n.id === params.naming)) params.naming = 'auto'
   return { params, notices }
 }
-// 地址被外部改动（前进后退、手改地址栏）：换成地址里的参数重新生成
+// 地址被外部改动（前进后退、手改地址栏）：参数与眼前的世界不同才重新生成，风格与视图照地址换
 registerRoute('world', {
-  query: worldQuery,
+  query: routeQuery,
   apply(q) {
     const { params, notices } = paramsFrom(q, 'link')
-    Object.assign(ws.params, { ...UI_DEFAULTS, ...params })
+    const view = viewFrom(q, notices)
+    const next: WorldParams = { ...UI_DEFAULTS, ...params }
+    normalizeParams(next)
     ws.notices = notices
-    ws.preset = -1
-    generate()
+    if (paramSig(next) !== paramSig(ws.applied)) {
+      Object.assign(ws.params, next)
+      ws.preset = -1
+      generate()
+    }
+    if (view.style !== ws.atlasStyle) showAtlasStyle(view.style)
+    if (view.mode !== ws.mode) setMode(view.mode)
   },
 })
 
@@ -1154,7 +1324,8 @@ function requestStage() {
   return new Promise<{ elev: Float32Array; basins: { x: number; y: number; r: number }[] }>((resolve, reject) => {
     if (workerFailed !== null) return reject(new Error(workerFailed))
     stageReqs.set(id, { resolve, reject })
-    const msg: WorkerIn = { id, params: { ...toRaw(ws.params) }, edits: workerEdits(), want: 'stage' }
+    // 要的是屏幕上这个世界的地形：侧栏里改了还没生成的参数不算
+    const msg: WorkerIn = { id, params: { ...(shownParams ?? toRaw(ws.params)) }, edits: workerEdits(), want: 'stage' }
     worker.postMessage(msg)
   })
 }
@@ -1172,7 +1343,8 @@ async function freeze() {
   edits.planTerrain = edits.terrain
   edits.terrain = undefined
   edits.terrainRev = (edits.terrainRev ?? 0) + 1
-  edits.frozen = { elev, basins, seed: ws.params.seed, terrainVariant: ws.params.terrainVariant }
+  const shown = shownParams ?? ws.params
+  edits.frozen = { elev, basins, seed: shown.seed, terrainVariant: shown.terrainVariant }
   edits.frozenRev = Date.now()
   edits.labels = w.labels.map((l) => ({ ...l }))
   pinWorldName(true)
@@ -1232,7 +1404,11 @@ function thumbnail(): string {
 
 /** 存进世界库的数据（IndexedDB 的 put 会结构化克隆，存不了响应式代理：参数取原对象） */
 function storable() {
-  return { params: { ...toRaw(ws.params) }, edits, world: world!, requires: requiresOf(world!.params) }
+  return { params: { ...(shownParams ?? toRaw(ws.params)) }, edits, world: world!, requires: requiresOf(world!.params) }
+}
+/** 有没保存的编辑时先确认（新建、打开别的世界之前）；确认了、或本来就没有，返回 true */
+function confirmDiscard() {
+  return !ws.unsaved || window.confirm(t('当前世界有未保存的编辑。继续吗？'))
 }
 
 let flashTimer = 0
@@ -1251,8 +1427,9 @@ export async function saveWorld(asNew = false) {
     const w = world
     const id = !asNew && ws.entry ? ws.entry.id : newWorldId()
     const name = !asNew && ws.entry ? ws.entry.name : worldTitle(w)
-    await putWorld({ id, name, savedAt: Date.now(), thumb: thumbnail(), seed: ws.params.seed, W: w.W, H: w.H }, storable())
+    await putWorld({ id, name, savedAt: Date.now(), thumb: thumbnail(), seed: (shownParams ?? ws.params).seed, W: w.W, H: w.H }, storable())
     ws.entry = { id, name }
+    ws.unsaved = false
     flash('已保存到世界库')
     if (ws.library.open) await refreshLibrary()
   } catch (err) {
@@ -1262,6 +1439,7 @@ export async function saveWorld(asNew = false) {
 
 /** 打开世界库里的世界：整个世界直接显示，不演算 */
 export async function openEntry(id: string) {
+  if (!confirmDiscard()) return
   const [e, m] = await Promise.all([getEntry(id), getMeta(id)])
   if (!e || !m) return
   // 用到了没有启用的插件：询问后启用并重新载入，不换成默认内容打开
@@ -1279,6 +1457,7 @@ function loadWorldData(params: WorldParams, ed: WorldEdits, w?: World) {
   if (edits.frozen) edits.frozenRev = Date.now()
   editsSize = { W: ws.params.width, H: ws.params.height, seed: ws.params.seed }
   resetUndo()
+  ws.unsaved = false
   editor?.select(null)
   editor?.refreshEdits(edits)
   syncSketch()
@@ -1323,14 +1502,17 @@ export async function exportEntry(id: string) {
 export async function exportWorldFile() {
   if (!world || ws.busy) return
   const name = ws.entry?.name ?? worldTitle(world)
-  const text = await serializeProject(toRaw(ws.params), toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params))
+  const text = await serializeProject(shownParams ?? toRaw(ws.params), toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params))
   download(new Blob([text], { type: 'application/json' }), fileName(name))
+  // 整份数据已经交到用户手里
+  ws.unsaved = false
 }
 
 /** 打开文件：带整个世界数据的（第 2 版）存进世界库并直接显示；只有种子与编辑的旧文件按种子演算 */
 export async function openProject(f: File) {
   try {
     const doc = await parseProject(await f.text())
+    if (!confirmDiscard()) return
     if (doc.world) {
       const id = newWorldId()
       const name = doc.name ?? worldTitle(doc.world)
@@ -1373,12 +1555,16 @@ function scheduleRegen() {
   regenTimer = window.setTimeout(() => generate(true), 350)
 }
 /** pin 为 false：草图编辑改的是大陆本身，不钉住地点（城镇、地名随新的海陆重新生成） */
+/** 现在的编辑与方案（撤销、重做记的一步） */
+const editStep = () => ({
+  edits: snapshotEdits({ ...edits, labels: world && edits.labels ? world.labels.map((l) => ({ ...l })) : edits.labels }),
+  terrainVariant: ws.params.terrainVariant ?? 0,
+  placeVariant: ws.params.placeVariant ?? 0,
+})
 function pushUndo(pin = true) {
-  undoStack.push({
-    edits: snapshotEdits({ ...edits, labels: world && edits.labels ? world.labels.map((l) => ({ ...l })) : edits.labels }),
-    terrainVariant: ws.params.terrainVariant ?? 0,
-    placeVariant: ws.params.placeVariant ?? 0,
-  })
+  undoStack.push(editStep())
+  syncHistory()
+  ws.unsaved = true
   // 一开始编辑就把现有地点钉住：之后改地形、改气候重算时，城镇与地名不会整体洗牌
   if (pin && !edits.labels && world) {
     edits.labels = world.labels.map((l) => ({ ...l }))
@@ -1404,12 +1590,22 @@ function releasePlaces() {
   editor?.refreshEdits(edits)
 }
 export function undo() {
-  const prev = undoStack.undo()
-  if (!prev) return
-  edits = prev.edits
-  ws.params.terrainVariant = prev.terrainVariant
-  ws.params.placeVariant = prev.placeVariant
-  edits.terrainRev = (edits.terrainRev ?? 0) + 1
+  if (undoStack.undoCount) applyStep(undoStack.undo(editStep()))
+}
+export function redo() {
+  if (undoStack.redoCount) applyStep(undoStack.redo(editStep()))
+}
+/** 换成撤销、重做取回的那一步，重算 */
+function applyStep(step: ReturnType<typeof editStep> | undefined) {
+  if (!step) return
+  // 地形版本号只增不减：回到旧的编辑也算一次新的地形
+  const rev = (edits.terrainRev ?? 0) + 1
+  edits = step.edits
+  ws.params.terrainVariant = step.terrainVariant
+  ws.params.placeVariant = step.placeVariant
+  edits.terrainRev = Math.max(rev, (edits.terrainRev ?? 0) + 1)
+  syncHistory()
+  ws.unsaved = true
   editor?.refreshEdits(edits)
   syncSketch()
   scheduleRegen()
@@ -1537,7 +1733,12 @@ defineStrings([
   ['从一片汪洋开始，自己圈出大陆、画出山脉，细节按种子生成', 'Start from open ocean, outline the continents and draw the ranges yourself; details come from the seed', '一面の海から始め、大陸を囲み山脈を描く。細部はシードから生成'],
   ['真实地球的大陆、山脉与海深（ETOPO1），气候与地名照常模拟', "Earth's real continents, mountains and ocean depths (ETOPO1); climate and names are simulated as usual", '実在の地球の大陸・山脈・海深（ETOPO1）。気候と地名は通常どおり模擬'],
   ['高程、气候、群系、河湖与自然地物名称都取自真实数据；没有人文层', 'Elevation, climate, biomes, rivers, lakes and natural feature names from real data; no human layer', '標高・気候・バイオーム・河川と湖・自然地物の名称を実データから。人文レイヤーはない'],
-  ['新建世界会丢掉当前世界的编辑（没有保存到世界库）。继续吗？', 'A new world discards the edits of the current one (not saved to the library). Continue?', '新しい世界を作ると、現在の世界の編集（書庫未保存）は失われます。続けますか？'],
+  ['当前世界有未保存的编辑。继续吗？', 'This world has unsaved edits. Continue?', 'この世界には未保存の編集があります。続けますか？'],
+  ['有未保存的编辑', 'Unsaved edits', '未保存の編集あり'],
+  ['查找城镇', 'Find a town', '町を検索'],
+  ['没有找到', 'No match', '見つかりません'],
+  ['重做', 'Redo', 'やり直し'],
+  ['重做（Ctrl+Shift+Z）', 'Redo (Ctrl+Shift+Z)', 'やり直し（Ctrl+Shift+Z）'],
   ['自然', 'Nature', '自然'],
   ['人文', 'Human', '人文'],
   ['外观', 'Look', '表示'],
@@ -1880,6 +2081,7 @@ function showRegionInspector(id: number) {
 export function editRegionName(key: 'name' | 'zh' | 'ja', v: string) {
   const m = edits.regionMeta?.[editor?.selectedRegion ?? -1]
   if (!m || !ws.region) return
+  ws.unsaved = true
   m[key] = v
   ws.region[key] = v
   // 只改名：区域没动，原地改对应的那条大洲名
@@ -1925,12 +2127,14 @@ function loadAreas() {
 /** 一次改动开始前记下原样（拖顶点、改名、新建、删除……），Ctrl+Z 撤回；prev：事先存下的原样（拖动真的动了才记） */
 export function areaCheckpoint(prev?: Area[]) {
   areaUndo.push(prev ?? structuredClone(toRaw(ws.areas)))
+  syncHistory()
 }
 /** 区域视图里的改动写进编辑，纸图注记按新的区域重排（拖动过程中不调：重排一次要几百毫秒，松手时调） */
 let areaTimer = 0
 export function commitAreas() {
   edits.areas = structuredClone(toRaw(ws.areas))
   ws.areasEdited = true
+  ws.unsaved = true
   clearTimeout(areaTimer)
   areaTimer = window.setTimeout(() => {
     relabelAtlas()
@@ -1938,9 +2142,16 @@ export function commitAreas() {
   }, 80)
 }
 export function undoAreas() {
-  const prev = areaUndo.undo()
-  if (!prev) return
-  ws.areas = prev
+  if (areaUndo.undoCount) showAreas(areaUndo.undo(structuredClone(toRaw(ws.areas))))
+}
+export function redoAreas() {
+  if (areaUndo.redoCount) showAreas(areaUndo.redo(structuredClone(toRaw(ws.areas))))
+}
+/** 换成撤销、重做取回的那份区域 */
+function showAreas(areas: Area[] | undefined) {
+  if (!areas) return
+  ws.areas = areas
+  syncHistory()
   if (ws.areaSel && !ws.areas.some((a) => a.id === ws.areaSel)) ws.areaSel = null
   commitAreas()
 }
@@ -1952,6 +2163,7 @@ export function resetAreas() {
   if (!edits.areas) return
   areaCheckpoint()
   edits.areas = undefined
+  ws.unsaved = true
   loadAreas()
   relabelAtlas()
   refreshAtlas()
@@ -2032,32 +2244,33 @@ export function deleteArea(id: string) {
 window.addEventListener('keydown', (e) => {
   if (app.module !== 'world') return
   const typing = isTypingTarget(e)
-  if (ws.mode === 'areas' && !typing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+  // Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做：区域视图与编辑视图各管各的记录
+  const key = e.key.toLowerCase()
+  const step = !(e.ctrlKey || e.metaKey) || e.altKey ? '' : key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : ''
+  if (step && !typing && (ws.mode === 'areas' || ws.mode === 'edit')) {
     e.preventDefault()
-    undoAreas()
+    if (ws.mode === 'areas') (step === 'undo' ? undoAreas : redoAreas)()
+    else (step === 'undo' ? undo : redo)()
     return
   }
+  // Esc 收起选中城镇的卡片
+  if (e.key === 'Escape' && ws.place >= 0 && !typing && (ws.mode === '2d' || ws.mode === '3d')) selectPlace(-1)
   if (ws.mode === 'edit' && !typing) {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-      e.preventDefault()
-      undo()
-      return
-    }
     if ((e.key === 'Delete' || e.key === 'Backspace') && editor?.selected) deleteSelected()
     else if ((e.key === 'Delete' || e.key === 'Backspace') && ws.tool === 'ridge' && ws.range) deleteRange()
     else if (editor && !e.ctrlKey && !e.metaKey && !e.altKey) {
-      const step = e.shiftKey ? 240 : 80
+      const pan = e.shiftKey ? 240 : 80
       if (e.key === '+' || e.key === '=') editor.zoomBy(1.25)
       else if (e.key === '-' || e.key === '_') editor.zoomBy(0.8)
       else if (e.key === '0') editor.fit()
-      else if (e.key === 'ArrowLeft') editor.panBy(step, 0)
-      else if (e.key === 'ArrowRight') editor.panBy(-step, 0)
-      else if (e.key === 'ArrowUp') editor.panBy(0, step)
-      else if (e.key === 'ArrowDown') editor.panBy(0, -step)
+      else if (e.key === 'ArrowLeft') editor.panBy(pan, 0)
+      else if (e.key === 'ArrowRight') editor.panBy(-pan, 0)
+      else if (e.key === 'ArrowUp') editor.panBy(0, pan)
+      else if (e.key === 'ArrowDown') editor.panBy(0, -pan)
     }
   }
   if (e.ctrlKey || e.metaKey || e.altKey || typing) return
-  if (e.key === 'r' || e.key === 'R') randomSeed()
+  if (e.key === 'r' || e.key === 'R') (e.shiftKey ? rollBack : randomSeed)()
 })
 
 // 离开页面（含开发时的整页刷新）时立即交还两个 WebGL 上下文的显存：
@@ -2065,6 +2278,18 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('pagehide', () => {
   holo?.renderer.forceContextLoss()
   scene?.renderer.forceContextLoss()
+})
+// 从往返缓存里回来的页面（后退、前进）：上面交还的上下文要回来，场景收到 restored 事件后自己重建
+window.addEventListener('pageshow', (e) => {
+  if (!e.persisted) return
+  holo?.renderer.forceContextRestore()
+  scene?.renderer.forceContextRestore()
+})
+// 有没保存的编辑时离开页面（关闭、刷新）先由浏览器问一句
+window.addEventListener('beforeunload', (e) => {
+  if (!ws.unsaved) return
+  e.preventDefault()
+  e.returnValue = ''
 })
 
 // —— 语言：地图文字重排版 ——

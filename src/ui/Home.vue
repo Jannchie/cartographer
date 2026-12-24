@@ -30,6 +30,8 @@ const plates = [
 <template>
   <div class="home">
     <div class="home-sheet">
+      <!-- 语言在页头右上角，压在图廓内侧的留白里，不占标题的高度 -->
+      <div class="home-lang"><LangSelect /></div>
       <header class="home-title">
         <h1>Cartographer</h1>
         <p>{{ t('为你的世界观绘制地图：从整片大陆的山川气候，到一座城镇的街巷。') }}</p>
@@ -44,11 +46,13 @@ const plates = [
           </span>
         </button>
       </div>
+      <!-- 村落生长没有封面图版：在页脚里是一枚带框的按钮，比旁边的文字链接醒目 -->
       <footer class="home-foot">
+        <button type="button" class="home-grow" :title="t('从一片荒地长成聚落：按规划自己长，也可以随时动手画路、摆建筑、改地形')" @click="app.module = 'grow'">
+          <Icon :icon="IconSprout" :size="15" />{{ t('村落生长') }}<Icon :icon="IconArrowRight" :size="14" />
+        </button>
         <button type="button" class="link" @click="emit('open')"><Icon :icon="IconLibrary" :size="14" />{{ t('世界库…') }}</button>
-        <button type="button" class="link" :title="t('从一片荒地长成聚落：按规划自己长，也可以随时动手画路、摆建筑、改地形')" @click="app.module = 'grow'"><Icon :icon="IconSprout" :size="14" />{{ t('村落生长…') }}</button>
         <button type="button" class="link" data-open="plugins" @click="openPlugins()"><Icon :icon="IconPuzzle" :size="14" />{{ t('插件…') }}</button>
-        <LangSelect />
       </footer>
     </div>
   </div>

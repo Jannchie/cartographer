@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconLocate, IconTrash } from '@jannchie/icons'
+import { IconLocate, IconRedo, IconTrash, IconUndo } from '@jannchie/icons'
 import { computed } from 'vue'
 import type { AreaKind } from '../../gen/areas'
 import { placeName } from '../../i18n'
@@ -33,8 +33,14 @@ const groups = computed(() => {
   return KINDS.map((k) => ({ ...k, items: ws.areas.filter((a) => a.kind === k.value).map((a) => ({ id: a.id, name: placeName(a) })) })).filter((g) => g.items.length)
 })
 const val = (e: Event) => (e.target as HTMLInputElement).value
+/** 改名：进了输入框、真的改了第一个字才记一步撤销（只是点进去不记） */
+let naming = false
+const beginName = () => (naming = false)
 function editName(key: 'name' | 'zh' | 'ja', v: string) {
-  if (sel.value) sel.value[key] = v
+  if (!sel.value) return
+  if (!naming) W.areaCheckpoint()
+  naming = true
+  sel.value[key] = v
 }
 function setKind(k: AreaKind) {
   if (!sel.value || sel.value.kind === k) return
@@ -56,12 +62,16 @@ function pick(id: string) {
       </Field>
       <button v-if="ws.areasEdited" type="button" class="link" :title="t('丢掉全部区域改动，回到自动推断的边界与名字')" @click="W.resetAreas()">{{ t('恢复自动推断') }}</button>
     </div>
+    <div class="pair">
+      <button type="button" :disabled="!ws.history.areaUndo" :title="t('撤销（Ctrl+Z）')" @click="W.undoAreas()"><Icon :icon="IconUndo" :size="14" />{{ t('撤销') }}</button>
+      <button type="button" :disabled="!ws.history.areaRedo" :title="t('重做（Ctrl+Shift+Z）')" @click="W.redoAreas()"><Icon :icon="IconRedo" :size="14" />{{ t('重做') }}</button>
+    </div>
 
     <div v-if="sel" class="inspector">
       <h3>{{ t(kindLabel(sel.kind)) }}</h3>
-      <Field label="原名"><input :value="sel.name" spellcheck="false" @focus="W.areaCheckpoint()" @input="editName('name', val($event))" @change="W.commitAreas()" /></Field>
-      <Field label="中文名"><input :value="sel.zh" spellcheck="false" @focus="W.areaCheckpoint()" @input="editName('zh', val($event))" @change="W.commitAreas()" /></Field>
-      <Field label="日文名"><input :value="sel.ja ?? ''" spellcheck="false" @focus="W.areaCheckpoint()" @input="editName('ja', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="原名"><input :value="sel.name" spellcheck="false" @focus="beginName" @input="editName('name', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="中文名"><input :value="sel.zh" spellcheck="false" @focus="beginName" @input="editName('zh', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="日文名"><input :value="sel.ja ?? ''" spellcheck="false" @focus="beginName" @input="editName('ja', val($event))" @change="W.commitAreas()" /></Field>
       <Field label="类型">
         <Dropdown :options="KINDS" :model-value="sel.kind" @update:model-value="setKind" />
       </Field>

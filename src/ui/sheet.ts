@@ -51,11 +51,33 @@ export function useSheet(panel: Ref<HTMLElement | undefined>) {
     }
   })
 
-  /** 吸附到某一档；舞台尺寸变了就让纸图按新尺寸重新适配（与窗口缩放同一套处理） */
+  /**
+   * 舞台让位的过渡走完后通知一次，让纸图按新尺寸重新适配（与窗口缩放同一套处理）。
+   * 不能只等过渡的时长：点页签的同时纸图在重排，主线程忙的时候过渡开始得晚，到点量到的是半路的尺寸。
+   * 所以逐帧看舞台的高度，过了过渡的时长、又连着几帧不动才算停稳。
+   */
+  let settleRaf = 0
+  function afterSettle() {
+    cancelAnimationFrame(settleRaf)
+    const t0 = performance.now()
+    let last = -1
+    let still = 0
+    const tick = () => {
+      const el = [...document.querySelectorAll<HTMLElement>('.app > .stage')].find((e) => e.clientHeight > 0)
+      const h = el?.clientHeight ?? 0
+      still = h === last ? still + 1 : 0
+      last = h
+      const dt = performance.now() - t0
+      if ((still >= 3 && dt > 320) || dt > 3000) window.dispatchEvent(new Event('resize'))
+      else settleRaf = requestAnimationFrame(tick)
+    }
+    settleRaf = requestAnimationFrame(tick)
+  }
+  /** 吸附到某一档 */
   function setSnap(s: Snap) {
     const before = stage.value
     snap.value = s
-    if (stage.value !== before) setTimeout(() => window.dispatchEvent(new Event('resize')), 320)
+    if (stage.value !== before) afterSettle()
   }
   /** 收起时点页签：顺手拉到半屏，好看见这一页的内容 */
   function reveal() {

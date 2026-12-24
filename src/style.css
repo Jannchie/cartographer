@@ -31,7 +31,7 @@
   --paper-3: #d9ceb5;
   --ink: #1e1a15;
   --ink-2: #564e43;
-  --ink-3: #8a8072;
+  --ink-3: #70675a;
   --rule: rgba(30, 26, 21, 0.14);
   --rule-2: rgba(30, 26, 21, 0.32);
   --accent: #3f6e62;
@@ -189,6 +189,16 @@ select {
   gap: 8px;
   white-space: nowrap;
 }
+/* 「保存」旁的点：有没保存的编辑 */
+.unsaved-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 0.12em;
+}
 /*
  * 分页：品牌名下面一排等宽的图标页签，名称写在图标下。
  * 与底栏对称：固定的页头、页脚与中间滚动区之间用墨线，页头内部（品牌名与页签之间）用淡线
@@ -289,7 +299,10 @@ select {
   z-index: 10;
   display: flex;
   flex-direction: column;
+  /* 绝对定位贴右：不给宽度的话按钮那一格的宽度会把每一项挤成一词一行 */
+  width: max-content;
   min-width: 96px;
+  max-width: min(260px, calc(100vw - 32px));
   padding: 4px 0;
   background: var(--grain), var(--paper);
   border: 1px solid var(--ink);
@@ -310,6 +323,10 @@ select {
 }
 .export-list button:hover {
   background: var(--paper-2);
+}
+/* 现在做不了的项（点它在原处说明原因） */
+.export-list button.off {
+  color: var(--ink-3);
 }
 .pop-enter-active,
 .pop-leave-active {
@@ -437,6 +454,7 @@ select:focus-visible {
 }
 select.lang {
   width: auto;
+  height: 28px;
   /* 宽度跟着当前语言走，不按最长的一项留 */
   field-sizing: content;
   border: 0;
@@ -474,6 +492,16 @@ select.lang:hover {
     background 0.15s,
     color 0.15s;
 }
+.dice-pair {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+.dice:disabled {
+  border-color: var(--rule-2);
+  color: var(--rule-2);
+  pointer-events: none;
+}
 .dice:hover {
   background: var(--ink);
   color: var(--paper);
@@ -502,7 +530,8 @@ select.lang:hover {
   position: relative;
   height: 24px;
   cursor: pointer;
-  touch-action: none;
+  /* 竖着划留给面板滚动，横着划才是拖滑杆（见 kit/Scale.vue） */
+  touch-action: pan-y;
   outline: none;
 }
 .scale.dragging .scale-track {
@@ -852,9 +881,16 @@ select.lang:hover {
   width: 100%;
   height: auto;
   cursor: crosshair;
-  touch-action: none;
+  /* 竖着划留给面板滚动；圆点周围那一圈（.lp-grab）才是拖动（见 kit/LayoutPicker.vue） */
+  touch-action: pan-y;
   outline: none;
   overflow: visible;
+}
+.lp-grab {
+  touch-action: none;
+}
+.lp-hit {
+  fill: transparent;
 }
 .layout-picker svg:focus-visible .lp-tri {
   stroke: var(--accent);
@@ -1054,6 +1090,18 @@ select.lang:hover {
     background-position: 17px 0;
   }
 }
+/* 小号的文字按钮与步进箭头：看着不变，可点的范围往外放 */
+.link,
+.counter-ctl button {
+  position: relative;
+}
+.link::after,
+.counter-ctl button::after {
+  content: '';
+  position: absolute;
+  inset: -6px -3px;
+}
+
 .link {
   font-size: 11.5px;
   color: var(--ink-2);
@@ -1092,10 +1140,15 @@ select.lang:hover {
     background 0.15s,
     color 0.15s;
 }
-.pair button:hover,
-.wide:hover {
+.pair button:hover:not(:disabled),
+.wide:hover:not(:disabled) {
   background: var(--ink);
   color: var(--paper);
+}
+.pair button:disabled,
+.wide:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .pair {
   display: grid;
@@ -1478,8 +1531,12 @@ select.lang:hover {
   font-size: 12.5px;
   text-align: left;
 }
-.realm-list button:hover {
+.realm-list button:hover,
+.realm-list button.on {
   background: var(--paper-2);
+}
+.realm-list .counter-note {
+  padding: 5px 2px;
 }
 .realm-list small {
   flex: none;
@@ -1492,6 +1549,22 @@ select.lang:hover {
   padding-top: 14px;
   border-top: 1px solid var(--rule-2);
   animation: rise 0.35s var(--ease);
+}
+
+/* 纸图上选中城镇的圈（舞台上的叠加层，见 world/WorldStage.vue）：纸色衬底，深浅各种风格上都看得见 */
+.place-ring {
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px var(--paper),
+    inset 0 0 0 1.5px var(--paper);
+  pointer-events: none;
 }
 
 /* ———————————————————— 舞台 ———————————————————— */
@@ -1693,6 +1766,9 @@ select.lang:hover {
   left: 50%;
   transform: translate(-50%, -50%);
   display: flex;
+  /* left: 50% 之后可用宽度只剩舞台的一半：按内容定宽，免得窄舞台上页签折行 */
+  width: max-content;
+  max-width: calc(100% - 24px);
   z-index: 3;
   background: var(--paper);
   border: 1px solid var(--ink);
@@ -1704,6 +1780,7 @@ select.lang:hover {
   gap: 6px;
   padding: 6px 14px;
   font-size: 12.5px;
+  white-space: nowrap;
   color: var(--ink-2);
   transition:
     background 0.15s,
@@ -2113,6 +2190,33 @@ select.lang:hover {
   box-shadow: 0 0 0 4px rgba(26, 24, 21, 0.5);
   pointer-events: none;
 }
+.probe.away {
+  right: auto;
+  left: 30px;
+}
+/* 说明与读数同在时不相叠：读数在右，说明收窄到它左边；读数让到左边、或舞台窄得并排不下时，读数抬到说明上面 */
+@media (min-width: 761px) {
+  .stage:has(> .probe:not(.away)) > .hint {
+    max-width: calc(100% - 362px);
+  }
+  .stage:has(> .hint) > .probe.away {
+    bottom: 76px;
+  }
+  .stage:has(> .timeline):has(> .hint) > .probe.away {
+    bottom: 146px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1360px) {
+  .stage:has(> .probe:not(.away)) > .hint {
+    max-width: calc(100% - 130px);
+  }
+  .stage:has(> .hint) > .probe {
+    bottom: 76px;
+  }
+  .stage:has(> .timeline):has(> .hint) > .probe {
+    bottom: 146px;
+  }
+}
 .probe-title {
   margin-bottom: 8px;
   padding-bottom: 7px;
@@ -2385,14 +2489,18 @@ select.lang:hover {
   overflow-y: auto;
   background: var(--grain), var(--paper);
 }
+/*
+ * 整页正好一屏：标题、图版、页脚三行，多出来的高度都给图版的图（见 .plate-img），页脚不用滚动就看得到。
+ * 矮到图版的图只剩最小高度还放不下时，页面才出现滚动
+ */
 .home-sheet {
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: clamp(28px, 5vh, 56px);
+  gap: clamp(18px, 4.5vh, 56px);
   min-height: calc(100% - 48px);
   margin: 24px;
-  padding: clamp(28px, 5vw, 64px) clamp(24px, 5vw, 72px) 28px;
+  padding: clamp(24px, min(5vw, 5vh), 64px) clamp(24px, 5vw, 72px) clamp(16px, 3vh, 28px);
   border: 1px solid var(--ink);
   box-shadow:
     inset 0 0 0 5px var(--paper),
@@ -2435,14 +2543,21 @@ select.lang:hover {
   margin: 0;
   font-family: var(--display);
   font-weight: 400;
-  font-size: clamp(60px, 10.5vw, 164px);
+  /* 矮的窗口里标题跟着高度收小，把地方让给图版 */
+  font-size: clamp(60px, min(10.5vw, 17vh), 164px);
   line-height: 0.86;
   letter-spacing: -0.02em;
   animation: rise 0.9s var(--ease) both;
 }
+.home-lang {
+  position: absolute;
+  top: clamp(8px, 1.8vh, 20px);
+  right: clamp(24px, 5vw, 72px);
+  z-index: 1;
+}
 .home-title p {
   justify-self: end;
-  max-width: 19em;
+  max-width: 22em;
   margin: 0 0 0.5em;
   font-family: var(--cjk-serif);
   font-size: clamp(15px, 1.35vw, 19px);
@@ -2451,38 +2566,44 @@ select.lang:hover {
   color: var(--ink-2);
   animation: rise 0.9s 0.08s var(--ease) both;
 }
+/* 两行：图一行（占满剩下的高度）、图注一行；各图版共用这两行（subgrid），图注长短不一图也一样高 */
 .plates {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: clamp(28px, 4vw, 56px);
-  align-content: end;
+  grid-template-rows: 1fr auto;
+  gap: clamp(10px, 2vh, 16px) clamp(28px, 4vw, 56px);
 }
 .plate {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
   text-align: left;
   animation: rise 0.9s calc(0.2s + var(--i) * 0.12s) var(--ease) both;
 }
+/* 图框占满图那一行（不高过图版大致的宽度，多出来的空在上面）；图铺满图框，本身不撑高度 */
 .plate-img {
+  position: relative;
   display: block;
-  padding: 7px;
+  align-self: end;
+  height: 100%;
+  min-height: 130px;
+  max-height: min(560px, 40vw);
   border: 1px solid var(--ink);
   background: var(--paper-2);
+  overflow: hidden;
 }
 .plate-img img {
+  position: absolute;
+  left: 7px;
+  top: 7px;
   display: block;
-  width: 100%;
-  height: auto;
-  height: clamp(180px, calc(100vh - 470px), 560px);
+  width: calc(100% - 14px);
+  height: calc(100% - 14px);
   object-fit: cover;
   filter: sepia(0.12) contrast(1.02);
   transition:
     transform 0.7s var(--ease),
     filter 0.4s;
-}
-.plate-img {
-  overflow: hidden;
 }
 .plate:hover .plate-img img {
   transform: scale(1.04);
@@ -2490,6 +2611,7 @@ select.lang:hover {
 }
 .plate-cap {
   display: grid;
+  align-content: start;
   gap: 4px;
 }
 .plate-no {
@@ -2530,11 +2652,29 @@ select.lang:hover {
 }
 .home-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 20px;
-  padding-top: 14px;
+  gap: 10px 20px;
+  padding-top: clamp(10px, 2vh, 14px);
   border-top: 1px solid var(--rule-2);
   animation: rise 0.9s 0.5s var(--ease) both;
+}
+/* 页脚里的村落生长入口 */
+.home-grow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  padding: 7px 12px;
+  border: 1px solid var(--ink);
+  font-size: 12.5px;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+.home-grow:hover {
+  background: var(--ink);
+  color: var(--paper);
 }
 @keyframes rise {
   from {
@@ -2740,6 +2880,31 @@ select.lang:hover {
     left: 16px;
     bottom: 16px;
     width: min(248px, calc(100% - 88px));
+    padding: 9px 12px 11px;
+  }
+  /* 抽屉半开时舞台只剩半屏：读数并成一行，除人口外只留数值 */
+  .place-card header {
+    margin-bottom: 6px;
+    padding-bottom: 5px;
+  }
+  .place-card .probe-row {
+    display: inline;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .place-card .probe-row i,
+  .place-card .probe-row ~ .probe-row span {
+    display: none;
+  }
+  .place-card .probe-row span {
+    margin-right: 5px;
+  }
+  .place-card .probe-row ~ .probe-row::before {
+    content: ' · ';
+    color: var(--ink-3);
+  }
+  .place-acts {
+    margin-top: 8px;
   }
   .timeline {
     left: 28px;
@@ -2750,7 +2915,8 @@ select.lang:hover {
   .tl-read {
     min-width: 0;
   }
-  .probe {
+  .probe,
+  .probe.away {
     left: 16px;
     right: auto;
     bottom: 16px;
@@ -2767,9 +2933,27 @@ select.lang:hover {
     justify-self: start;
     text-align: left;
   }
+  /* 上边多留一行给右上角的语言 */
   .home-sheet {
     margin: 16px;
     min-height: calc(100% - 32px);
+    padding-top: 44px;
+  }
+  /* 图版上下排：各自一图一注，图按窗口高度定高，不再去填剩下的高度 */
+  .plates {
+    grid-template-rows: none;
+    row-gap: 28px;
+  }
+  .plate {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    grid-row: auto;
+  }
+  .plate-img {
+    align-self: stretch;
+    height: clamp(180px, calc(100vh - 470px), 560px);
+    max-height: none;
   }
 }
 @keyframes fade-in {
@@ -2788,14 +2972,14 @@ select.lang:hover {
     min-height: 34px;
   }
   /* 文字按钮与步进按钮字小：外面垫一圈看不见的点击区 */
-  .link,
-  .wordmark,
-  .counter-ctl button {
+  .link::after,
+  .counter-ctl button::after {
+    inset: -10px -5px;
+  }
+  .wordmark {
     position: relative;
   }
-  .link::before,
-  .wordmark::before,
-  .counter-ctl button::before {
+  .wordmark::before {
     content: '';
     position: absolute;
     inset: -10px -5px;
@@ -3096,6 +3280,10 @@ select.lang:hover {
   background-image: var(--grain);
   color: var(--ink);
   box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+}
+/* 打开时焦点落在浮层本身（见 kit/Sheet.vue）：它不是控件，不画焦点框 */
+.modal-sheet:focus {
+  outline: none;
 }
 .modal-head {
   display: flex;

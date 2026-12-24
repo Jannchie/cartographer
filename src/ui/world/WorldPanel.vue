@@ -13,6 +13,7 @@ import {
   IconLock,
   IconPen,
   IconPlus,
+  IconRedo,
   IconReset,
   IconRegion,
   IconShapes,
@@ -27,7 +28,7 @@ import {
   IconWaves,
   type Icon as IconDef,
 } from '@jannchie/icons'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import type { EditTool, EditView } from '../../editor/editor'
 import type { Label, WorldParams } from '../../gen/types'
 import type { EarthRes } from '../../gen/earth/real'
@@ -46,6 +47,7 @@ import Icon from '../kit/Icon.vue'
 import Legend from '../kit/Legend.vue'
 import Scale from '../kit/Scale.vue'
 import Section from '../kit/Section.vue'
+import SeedDice from '../kit/SeedDice.vue'
 import Seg from '../kit/Seg.vue'
 import Swatches from '../kit/Swatches.vue'
 import Variant from '../kit/Variant.vue'
@@ -62,18 +64,20 @@ const signed = (d: number) => (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(d)}
 
 type NumKey = Exclude<keyof WorldParams, 'seed' | 'naming' | 'setting' | 'width' | 'height' | 'globe' | 'earth' | 'earthReal' | 'earthRes'>
 type ScaleDef = { key: NumKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string; inputScale?: number }
+/** 滑杆的范围与地址里读来的参数共用一份（见 world.ts 的 PARAM_RANGE） */
+const range = (k: keyof typeof W.PARAM_RANGE) => ({ min: W.PARAM_RANGE[k][0], max: W.PARAM_RANGE[k][1] })
 const terrainScales: ScaleDef[] = [
-  { key: 'landRatio', label: '陆地比例', min: 0.12, max: 0.65, step: 0.01, fmt: pct, inputScale: 100 },
-  { key: 'plates', label: '板块数量', min: 4, max: 30, step: 1, fmt: (v) => String(v) },
-  { key: 'mountains', label: '造山强度', min: 0, max: 2, step: 0.05, fmt: x100 },
-  { key: 'coastRoughness', label: '海岸破碎', min: 0, max: 1, step: 0.05, fmt: x100 },
-  { key: 'erosion', label: '侵蚀风化', min: 0, max: 2, step: 0.05, fmt: x100 },
-  { key: 'latNorth', label: '北缘纬度', min: -60, max: 88, step: 1, fmt: latFmt },
-  { key: 'latSouth', label: '南缘纬度', min: -88, max: 60, step: 1, fmt: latFmt },
+  { key: 'landRatio', label: '陆地比例', ...range('landRatio'), step: 0.01, fmt: pct, inputScale: 100 },
+  { key: 'plates', label: '板块数量', ...range('plates'), step: 1, fmt: (v) => String(v) },
+  { key: 'mountains', label: '造山强度', ...range('mountains'), step: 0.05, fmt: x100 },
+  { key: 'coastRoughness', label: '海岸破碎', ...range('coastRoughness'), step: 0.05, fmt: x100 },
+  { key: 'erosion', label: '侵蚀风化', ...range('erosion'), step: 0.05, fmt: x100 },
+  { key: 'latNorth', label: '北缘纬度', ...range('latNorth'), step: 1, fmt: latFmt },
+  { key: 'latSouth', label: '南缘纬度', ...range('latSouth'), step: 1, fmt: latFmt },
 ]
 const climateScales: ScaleDef[] = [
-  { key: 'rainfall', label: '降水倍率', min: 0.3, max: 2, step: 0.05, fmt: x100 },
-  { key: 'temperature', label: '气温偏移', min: -15, max: 12, step: 0.5, fmt: (v) => `${v > 0 ? '+' : ''}${v}°` },
+  { key: 'rainfall', label: '降水倍率', ...range('rainfall'), step: 0.05, fmt: x100 },
+  { key: 'temperature', label: '气温偏移', ...range('temperature'), step: 0.5, fmt: (v) => `${v > 0 ? '+' : ''}${v}°` },
 ]
 const RES = [
   { value: '768', label: '快', title: '768 × 480' },
@@ -201,12 +205,27 @@ const hasHuman = computed(() => !p.earthReal && p.settlements !== false)
 const brushTool = computed(() => !['select', 'place', 'region', 'lasso', 'ridge'].includes(ws.tool))
 const regionTool = computed(() => ws.tool.startsWith('region'))
 const val = (e: Event) => (e.target as HTMLInputElement).value
+
+/** 查找城镇：按三种语言的名字找（不分大小写），最多列八个 */
+const townQuery = ref('')
+const found = computed(() => {
+  // 世界本身不是响应式的：换了世界（概览读数跟着换）、换了语言时重算
+  void ws.info
+  void langRef.value
+  const q = townQuery.value.trim().toLowerCase()
+  if (!q) return []
+  return W.towns()
+    .filter(({ l }) => [l.name, l.zh, l.ja ?? ''].some((n) => n.toLowerCase().includes(q)))
+    .slice(0, 8)
+    .map(({ i, l }) => ({ i, name: placeName(l), capital: l.kind === 'capital' }))
+})
 </script>
 
 <template>
   <div class="panel-body">
+    <!-- 种子与骰子在各页常驻（窄屏的半高抽屉里只占一行）；定稿说明与来源只在地形页 -->
     <div v-if="ws.tab !== 'stats'" class="world-head">
-      <div v-if="ws.frozen" class="frozen-note">
+      <div v-if="ws.frozen && ws.tab === 'terrain'" class="frozen-note">
         <h3>{{ t('已定稿') }}<template v-if="ws.entry"> · {{ ws.entry.name }}</template></h3>
         <p>{{ t('地形已是数据，与种子无关：种子与地形参数不再起作用，地形画笔直接修改这份地形；气候、水系与人文层仍可调整与重算。') }}</p>
         <button type="button" class="link" :title="t('去掉定稿地形，重新由种子、参数与草图生成')" @click="W.unfreeze()">{{ t('解除定稿') }}</button>
@@ -221,19 +240,12 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
           @input="p.seed = val($event); W.markDirty()"
           @keydown.enter="W.generate()"
         />
-        <button type="button" class="dice" :title="t('随机种子并生成（R）')" @click="W.randomSeed()"><Icon :icon="IconDices" :size="14" />{{ t('随机') }}</button>
+        <SeedDice :title="t('随机种子并生成（R）')" :can-back="ws.canRollBack" @roll="W.randomSeed()" @back="W.rollBack()" />
       </div>
-      <div class="source">
+      <div v-if="ws.tab === 'terrain'" class="source">
         <span>{{ t('来源') }} · <b>{{ t(sourceName) }}</b></span>
         <button type="button" class="link" :title="t('换一种来源，或打开世界库里保存的世界')" @click="W.openLibrary()"><Icon :icon="IconPlus" :size="13" />{{ t('新建…') }}</button>
       </div>
-      <!-- 只有一个世界观时不显示这一项 -->
-      <Field v-if="SETTINGS.length > 1" label="世界观" title="一整套人文设定：可用的命名风格、各文化的制度与城镇的文明。只影响地名与人文层，不影响地形与气候">
-        <Dropdown :options="SETTINGS.map((s) => ({ value: s.id, label: s.name, desc: s.desc }))" :model-value="p.setting" @update:model-value="(s) => W.setSetting(s)" />
-      </Field>
-      <Field label="命名" title="地名的命名风格：同一个地名在中英日三种语言里意思一致">
-        <Dropdown :options="namingOpts.map((n) => ({ value: n.id, label: n.label, desc: n.tip }))" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
-      </Field>
     </div>
 
     <!-- 地形：预设、草图、地形方案、图幅、地形参数与地形笔刷 -->
@@ -326,6 +338,9 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
       </div>
       <div class="tool-group">
         <h3>{{ t('地理区域') }}</h3>
+        <Field v-if="!p.earthReal" label="命名" title="地名的命名风格：同一个地名在中英日三种语言里意思一致">
+          <Dropdown :options="namingOpts.map((n) => ({ value: n.id, label: n.label, desc: n.tip }))" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
+        </Field>
         <template v-if="ws.mode === 'areas'">
           <AreaPanel />
           <button type="button" class="wide" @click="W.setMode('2d')">{{ t('完成区域编辑') }}</button>
@@ -339,6 +354,15 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
 
     <!-- 人文：城镇、政区与交通，地理定下后再添加 -->
     <Section v-show="ws.tab === 'human'">
+      <template v-if="!p.earthReal">
+        <!-- 只有一个世界观时不显示这一项 -->
+        <Field v-if="SETTINGS.length > 1" label="世界观" title="一整套人文设定：可用的命名风格、各文化的制度与城镇的文明。只影响地名与人文层，不影响地形与气候">
+          <Dropdown :options="SETTINGS.map((s) => ({ value: s.id, label: s.name, desc: s.desc }))" :model-value="p.setting" @update:model-value="(s) => W.setSetting(s)" />
+        </Field>
+        <Field label="命名" title="地名的命名风格：同一个地名在中英日三种语言里意思一致">
+          <Dropdown :options="namingOpts.map((n) => ({ value: n.id, label: n.label, desc: n.tip }))" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
+        </Field>
+      </template>
       <p v-if="p.earthReal" class="plan-note">{{ t('真实地球的地形与气候取自观测数据，不生成人文层。') }}</p>
       <template v-else-if="!hasHuman">
         <p class="plan-note">{{ t('人文层包括城镇、政区与交通。地形与自然地理定下后再添加，之后改动地形时随之重算。') }}</p>
@@ -366,6 +390,15 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
         </div>
         <div class="tool-group">
           <h3>{{ t('城镇') }}</h3>
+          <input v-model="townQuery" class="find" inputmode="search" enterkeyhint="search" spellcheck="false" autocomplete="off" :placeholder="t('查找城镇')" :aria-label="t('查找城镇')" @keydown.enter="found[0] && W.gotoPlace(found[0].i)" @keydown.esc="townQuery = ''" />
+          <ul v-if="townQuery.trim()" class="realm-list">
+            <li v-for="f in found" :key="f.i">
+              <button type="button" :class="{ on: f.i === ws.place }" @click="W.gotoPlace(f.i)">
+                <span>{{ f.name }}</span><small>{{ t(f.capital ? '都城' : '城镇') }}</small>
+              </button>
+            </li>
+            <li v-if="!found.length" class="counter-note">{{ t('没有找到') }}</li>
+          </ul>
           <Seg :cols="4" :options="TOWN_TOOLS" :model-value="ws.tool" @update:model-value="W.pickTool" />
         </div>
         <button type="button" class="link" :title="t('去掉城镇、政区与交通，继续修改自然地理')" @click="W.setSettlements(false)">{{ t('移除人文层') }}</button>
@@ -383,9 +416,10 @@ const val = (e: Event) => (e.target as HTMLInputElement).value
       </div>
       <Legend :items="[{ label: '显示地名', on: ws.showNames }]" @toggle="W.setShowNames(!ws.showNames)" />
       <div class="pair">
-        <button type="button" :title="t('撤销（Ctrl+Z）')" @click="W.undo()"><Icon :icon="IconUndo" :size="14" />{{ t('撤销') }}</button>
-        <button type="button" :title="t('清除全部编辑')" @click="W.clearEdits()"><Icon :icon="IconReset" :size="14" />{{ t('清除编辑') }}</button>
+        <button type="button" :disabled="!ws.history.undo" :title="t('撤销（Ctrl+Z）')" @click="W.undo()"><Icon :icon="IconUndo" :size="14" />{{ t('撤销') }}</button>
+        <button type="button" :disabled="!ws.history.redo" :title="t('重做（Ctrl+Shift+Z）')" @click="W.redo()"><Icon :icon="IconRedo" :size="14" />{{ t('重做') }}</button>
       </div>
+      <button type="button" class="link" :title="t('清除全部编辑')" @click="W.clearEdits()">{{ t('清除编辑') }}</button>
       <div v-if="ws.insp" class="inspector">
         <h3>{{ t('地点') }}</h3>
         <Field label="原名"><input :value="ws.insp.name" spellcheck="false" @input="W.editLabelName('name', val($event))" @change="W.endLabelEdit()" /></Field>
