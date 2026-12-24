@@ -70,6 +70,14 @@ export interface Life {
   born: number
   died: number
 }
+const ALWAYS: Life = { born: 0, died: Infinity }
+/** x 的生卒（没有记录的一直都在） */
+export const lifeOf = (h: HistoryState, x: object): Life => h.life.get(x) ?? ALWAYS
+/** 有没有同时在的时候 */
+export const coexist = (a: Life, b: Life) => Math.max(a.born, b.born) < Math.min(a.died, b.died)
+/** 历史上有过的全部某样东西：最终状态里的，和只在历史上出现过的 */
+export const everOf = <K extends OutKey>(ctx: Ctx, key: K) =>
+  [...ctx.out[key], ...ctx.history.past.filter((x) => x.key === key).map((x) => x.item)] as Ctx['out'][K]
 
 /** 生成成长史时的记录（ctx.history）：各样东西的生卒，和只在历史上出现过、最终状态里没有的东西 */
 export interface HistoryState {
@@ -82,7 +90,8 @@ export interface HistoryState {
   countPop: (id: string, k: number) => number
   /**
    * 只要最后那一刻的地图（单次生成）：城外整片的形态（田野、荒地、城外的村子）先不盖，
-   * 调度完只盖到最后还在的那些——它们不住人，盖不盖不影响别的片区怎么长
+   * 调度完只盖到最后还在的那些——里面住的人很少（田野里零星的农舍），盖不盖对别的片区怎么长影响很小。
+   * 紧跟着零散农家的田野除外（农家是在田里一户户添的，田、树留到最后，见 historyWards），那种照样先盖
    */
   lazy?: boolean
 }

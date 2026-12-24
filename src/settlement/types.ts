@@ -251,8 +251,8 @@ export interface Road {
   name?: Tri
   /** 调用方给的、已经铺好的路（见 SettlementParams.guides），不是规划出来的 */
   given?: boolean
-  /** 端头画成圆的（不给是方头）：一段一段手铺的路首尾相接、几条交在一点时，接头不露棱角 */
-  roundEnds?: boolean
+  /** 村落生长里手动铺的，不是规划长出来的 */
+  hand?: boolean
 }
 
 export interface Crossing {

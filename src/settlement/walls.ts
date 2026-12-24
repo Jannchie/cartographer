@@ -1,9 +1,10 @@
-import { bboxOf, chaikin, dist, LineIndex, pointInPoly, polylineLength, resample, segDist, segIntersect, signedArea, type P } from './geom'
+import { bboxOf, chaikin, dist, lerpP, LineIndex, pointInPoly, polylineLength, resample, segDist, segIntersect, segSegDist, signedArea, type P } from './geom'
 import { simplify } from '../gen/contour'
 import { MinHeap } from '../gen/util'
 import { memo, rngAt, type Ctx } from './ctx'
 import type { Road, Wall } from './types'
-import { addRoad, nearestRoad, through } from './roads'
+import { coexist, everOf, lifeOf } from './history'
+import { addRoad, nearestRoad, SegGrid, through } from './roads'
 import { touchesSea, type TerrainResult } from './terrain'
 import { demolish, drop, removable } from './undo'
 import * as dmath from '../gen/dmath'
@@ -231,6 +232,74 @@ function dryTowers(ctx: Ctx, w: Wall) {
     if (best) out.push(best)
   }
   w.towers = out
+}
+
+/** 残墙的塔：留下的每一截两端各一座，中间每隔几个顶点一座 */
+export function remnantTowers(loop: P[], solid: boolean[]): P[] {
+  const n = loop.length
+  const towers: P[] = []
+  for (let i = 0; i < n; i++) {
+    const a = solid[(i - 1 + n) % n]
+    const b = solid[i]
+    if ((a !== b && (a || b)) || (b && i % 5 === 0)) towers.push(loop[i])
+  }
+  return towers
+}
+
+/** 路让出来以后，残墙剩下的一截至少这么多段（一段约 10 米）才留：两座塔夹一小段墙，认不出是城墙 */
+const REMNANT_MIN = 3
+
+/**
+ * 残墙让路：残墙不开城门，按位置取舍时也不知道路会怎么走；路网定了以后（见 weld.ts），和它同时在的路压到的墙段拆掉，
+ * 断口旁边剩下不到 REMNANT_MIN 段的一小截也不留，塔按剩下的墙段重排。一段都不剩的整道去掉。走廊不动：让开过的房子不必再挪。
+ */
+export function openRemnants(ctx: Ctx) {
+  const h = ctx.history
+  const standing = new Set<Wall>(everOf(ctx, 'walls'))
+  const remnants = ctx.remnants.filter((w) => standing.has(w))
+  if (!remnants.length) return
+  const roads = everOf(ctx, 'roads').filter((r) => r.kind !== 'path' && r.kind !== 'stair' && r.line.length > 1)
+  const lives = roads.map((r) => lifeOf(h, r))
+  const net = new SegGrid()
+  roads.forEach((r, i) => net.add(r.line, r.width / 2, i))
+  const gone = new Set<Wall>()
+  for (const w of remnants) {
+    const l = lifeOf(h, w)
+    const n = w.loop.length
+    // 路面碰到墙身才算压到（横穿的、贴着墙身走的）：老墙根下本来就有顺墙的街，隔着几米并排走的不拆
+    const reach = w.thickness / 2
+    const cut = w.loop.map((a, k) => {
+      if (!w.solid[k]) return false
+      const b = w.loop[(k + 1) % n]
+      return net.around(lerpP(a, b, 0.5), dist(a, b) / 2 + reach + 8).some((s) => coexist(l, lives[s.road!]) && segSegDist(a, b, s.a, s.b) < s.hw + reach)
+    })
+    // 塔比墙身粗（见 dryTowers）：立到路面上的不设，墙留着
+    const r = w.thickness * 1.25
+    const clear = (towers: P[]) => towers.filter((q) => !net.around(q, r + 8).some((s) => coexist(l, lives[s.road!]) && segDist(q, s.a, s.b).d < s.hw + r))
+    if (!cut.some(Boolean)) {
+      const towers = clear(w.towers)
+      if (towers.length < w.towers.length) w.towers = towers
+      continue
+    }
+    cut.forEach((c, k) => c && (w.solid[k] = false))
+    const start = w.solid.indexOf(false)
+    for (let i = 0; i < n; ) {
+      const k = (start + i) % n
+      let m = 0
+      while (m < n && w.solid[(k + m) % n]) m++
+      if (m > 0 && m < REMNANT_MIN && (cut[(k - 1 + n) % n] || cut[(k + m) % n])) for (let j = 0; j < m; j++) w.solid[(k + j) % n] = false
+      i += Math.max(1, m)
+    }
+    if (!w.solid.some(Boolean)) {
+      gone.add(w)
+      continue
+    }
+    w.towers = clear(remnantTowers(w.loop, w.solid))
+    dryTowers(ctx, w)
+  }
+  if (!gone.size) return
+  ctx.out.walls = ctx.out.walls.filter((w) => !gone.has(w))
+  h.past = h.past.filter((x) => !gone.has(x.item as Wall))
 }
 
 /**

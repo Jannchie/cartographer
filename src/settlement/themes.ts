@@ -65,7 +65,8 @@ export interface SettleTheme {
   /** 树冠：底色、右下暗面（darkAlpha 缺省 0.55）、描边、右下的投影色 */
   tree: { fill: string; dark: string; stroke: string | null; darkAlpha?: number; shadow?: string }
   magic: string
-  label: { color: string; halo: string; water: string; district: string }
+  /** 注记；inked：街区涂成深色的主题里，落在城里的字用的颜色与描边 */
+  label: { color: string; halo: string; water: string; district: string; inked?: { color: string; halo: string } }
   font: { title: string; label: string; italic: string }
   /** 街区（院落）的描边 */
   blockStroke?: { color: string; alpha: number; width: number }

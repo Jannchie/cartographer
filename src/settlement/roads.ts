@@ -56,21 +56,24 @@ const BRIDGE_GAP = 45
 const MIN_STUB = 25
 const TOUCH = 4
 
-interface Seg {
+export interface Seg {
   a: P
   b: P
   hw: number
   /** 属于哪条路（给了的话） */
   road?: number
+  /** 查询去重用的记号（见 SegGrid） */
+  seen?: number
 }
 
-class SegGrid {
+export class SegGrid {
   segs: Seg[] = []
   private grid = new Map<number, number[]>()
   private readonly B = 32
+  private tick = 0
   add(line: P[], hw: number, road?: number) {
     for (let i = 0; i + 1 < line.length; i++) {
-      const s = { a: line[i], b: line[i + 1], hw, road }
+      const s = { a: line[i], b: line[i + 1], hw, road, seen: 0 }
       const id = this.segs.length
       this.segs.push(s)
       const x0 = Math.floor(Math.min(s.a[0], s.b[0]) / this.B)
@@ -87,41 +90,36 @@ class SegGrid {
     }
   }
   /** q 周围 r 米（按格子粗查）的线段，每段只给一次 */
-  *around(q: P, r: number): Generator<Seg> {
-    const seen = new Set<number>()
+  around(q: P, r: number): Seg[] {
+    const tick = ++this.tick
+    const out: Seg[] = []
     for (let y = Math.floor((q[1] - r) / this.B); y <= Math.floor((q[1] + r) / this.B); y++)
       for (let x = Math.floor((q[0] - r) / this.B); x <= Math.floor((q[0] + r) / this.B); x++)
         for (const id of this.grid.get(y * 4096 + x) ?? []) {
-          if (seen.has(id)) continue
-          seen.add(id)
-          yield this.segs[id]
+          const s = this.segs[id]
+          if (s.seen === tick) continue
+          s.seen = tick
+          out.push(s)
         }
+    return out
   }
   /** 离 q 最近、且（给了方向时）与方向平行的线段；返回它上面的最近点与净距（减去半宽）。ok 可以筛掉不合适的落点 */
   nearest(q: P, reach: number, dir?: P, ok?: (p: P, s: Seg) => boolean): { p: P; gap: number; s: Seg } | null {
     let best: { p: P; gap: number; s: Seg } | null = null
-    const r = reach + 12
-    const seen = new Set<number>()
-    // 路网整理时每 2 米问一次：不用 around 的生成器，直接扫格子
-    for (let y = Math.floor((q[1] - r) / this.B); y <= Math.floor((q[1] + r) / this.B); y++)
-      for (let x = Math.floor((q[0] - r) / this.B); x <= Math.floor((q[0] + r) / this.B); x++)
-        for (const id of this.grid.get(y * 4096 + x) ?? []) {
-          if (seen.has(id)) continue
-          seen.add(id)
-          const s = this.segs[id]
-          const { d, t } = segDist(q, s.a, s.b)
-          const gap = d - s.hw
-          if (gap > reach || (best && gap >= best.gap)) continue
-          if (dir) {
-            const ex = s.b[0] - s.a[0]
-            const ey = s.b[1] - s.a[1]
-            const cos = Math.abs(dir[0] * ex + dir[1] * ey) / (dmath.hypot(ex, ey) || 1)
-            if (cos < PARALLEL) continue
-          }
-          const p: P = [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t]
-          if (ok && !ok(p, s)) continue
-          best = { p, gap, s }
-        }
+    for (const s of this.around(q, reach + 12)) {
+      const { d, t } = segDist(q, s.a, s.b)
+      const gap = d - s.hw
+      if (gap > reach || (best && gap >= best.gap)) continue
+      if (dir) {
+        const ex = s.b[0] - s.a[0]
+        const ey = s.b[1] - s.a[1]
+        const cos = Math.abs(dir[0] * ex + dir[1] * ey) / (dmath.hypot(ex, ey) || 1)
+        if (cos < PARALLEL) continue
+      }
+      const p: P = [s.a[0] + (s.b[0] - s.a[0]) * t, s.a[1] + (s.b[1] - s.a[1]) * t]
+      if (ok && !ok(p, s)) continue
+      best = { p, gap, s }
+    }
     return best
   }
 }

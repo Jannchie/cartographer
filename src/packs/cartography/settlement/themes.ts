@@ -301,7 +301,7 @@ export const SETTLE_THEMES: SettleTheme[] = [
     roofLines: null,
     shadow: null,
     hatch: null,
-    wall: { fill: '#3a3530', stroke: '#1f1c19' },
+    wall: { fill: '#f1ece0', stroke: '#1f1c19' },
     fields: {
       crop: shades('#e6dfcf'),
       pasture: shades('#e6dfcf'),
@@ -315,11 +315,11 @@ export const SETTLE_THEMES: SettleTheme[] = [
     green: { park: '#e6dfcf', garden: '#e6dfcf', cemetery: '#e6dfcf', courtyard: '#e6dfcf' },
     tree: { fill: '#f1ece0', dark: '#1f1c19', stroke: '#1f1c19', darkAlpha: 0.5 },
     magic: '#1f1c19',
-    label: { color: '#1f1c19', halo: '#f1ece0', water: '#1f1c19', district: '#1f1c19' },
+    label: { color: '#1f1c19', halo: '#f1ece0', water: '#1f1c19', district: '#1f1c19', inked: { color: '#f6f1e6', halo: '#1f1c19' } },
     font: { title: '"IM Fell English SC", "Noto Serif SC", serif', label: '"Noto Serif SC", "Cormorant Garamond", serif', italic: 'italic "IM Fell English", "Noto Serif SC", serif' },
     blockStroke: { color: '#1f1c19', alpha: 0.9, width: 0.6 },
     waterHatch: { kind: 'lines', color: '#1f1c19', alpha: 0.55, width: 0.4, step: 2.4 },
-    patterns: [{ id: 'poche', step: 2, width: 0.5, cross: true, color: '#1f1c19', bg: '#f1ece0' }],
+    patterns: [{ id: 'poche', step: 2.4, width: 0.5, cross: true, color: '#1f1c19', bg: '#5a544c' }],
     brushTitle: false,
   },
   {

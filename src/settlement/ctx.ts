@@ -156,11 +156,18 @@ export class Corridors {
 
   /** 点是否落在某条走廊里；tags 限定只看某几类 */
   hits(p: P, pad = 0, tags?: CorridorTag[]) {
-    for (const id of this.near([p])) {
-      const s = this.segs[id]
-      if (s.dead || (tags && !tags.includes(s.tag))) continue
-      if (segDist(p, s.a, s.b).d < s.hw + pad) return true
-    }
+    // 一段登记在离它半宽再多 2 米以内的格子里（见 cells）：pad 不超过 2 米时只查 p 所在的一格，再大就把 pad 够得着的格子都查到。
+    // 只问有没有，同一段在几格里各碰到一次也不必去重
+    const r = Math.max(0, pad - 2)
+    const x1 = Math.floor((p[0] + r) / this.B)
+    const y1 = Math.floor((p[1] + r) / this.B)
+    for (let y = Math.floor((p[1] - r) / this.B); y <= y1; y++)
+      for (let x = Math.floor((p[0] - r) / this.B); x <= x1; x++)
+        for (const id of this.grid.get(y * 4096 + x) ?? []) {
+          const s = this.segs[id]
+          if (s.dead || (tags && !tags.includes(s.tag))) continue
+          if (segDist(p, s.a, s.b).d < s.hw + pad) return true
+        }
     return false
   }
 
@@ -219,7 +226,9 @@ export class Corridors {
  */
 export class Occupancy {
   /** dead：已删除（只打标记，不重建网格） */
-  private items: { poly: Poly; bb: BBox; dead?: boolean }[] = []
+  private items: { poly: Poly; bb: BBox; dead?: boolean; seen: number }[] = []
+  /** 查询的编号：每个实体记下最后一次被哪次查询看过（去重用，同 Corridors.near） */
+  private stamp = 0
   private grid = new Map<number, number[]>()
   private readonly B = 24
   /** 拆除记录（被 removeWhere 打上 dead 的实体），撤回时复活 */
@@ -233,7 +242,7 @@ export class Occupancy {
   add(poly: Poly) {
     const id = this.items.length
     const bb = bboxOf(poly)
-    this.items.push({ poly, bb })
+    this.items.push({ poly, bb, seen: 0 })
     this.cells(bb, 0, (k) => {
       let l = this.grid.get(k)
       if (!l) this.grid.set(k, (l = []))
@@ -260,38 +269,33 @@ export class Occupancy {
   /** 与已登记实体相交（pad > 0 时还要求留出 pad 米的间隙） */
   overlaps(poly: Poly, pad = 0) {
     const bb = bboxOf(poly)
-    const seen = new Set<number>()
-    let hit = false
-    this.cells(bb, pad, (k) => {
-      if (hit) return
-      for (const id of this.grid.get(k) ?? []) {
-        if (seen.has(id)) continue
-        seen.add(id)
-        const it = this.items[id]
-        if (it.dead) continue
-        if (it.bb[0] > bb[2] + pad || it.bb[2] < bb[0] - pad || it.bb[1] > bb[3] + pad || it.bb[3] < bb[1] - pad) continue
-        if (convexOverlap(poly, it.poly, pad > 0 ? -pad : 0.05)) {
-          hit = true
-          return
+    const q = ++this.stamp
+    const y1 = Math.floor((bb[3] + pad) / this.B)
+    const x1 = Math.floor((bb[2] + pad) / this.B)
+    for (let y = Math.floor((bb[1] - pad) / this.B); y <= y1; y++)
+      for (let x = Math.floor((bb[0] - pad) / this.B); x <= x1; x++) {
+        const l = this.grid.get(y * 8192 + x)
+        if (!l) continue
+        for (const id of l) {
+          const it = this.items[id]
+          if (it.dead || it.seen === q) continue
+          it.seen = q
+          if (it.bb[0] > bb[2] + pad || it.bb[2] < bb[0] - pad || it.bb[1] > bb[3] + pad || it.bb[3] < bb[1] - pad) continue
+          if (convexOverlap(poly, it.poly, pad > 0 ? -pad : 0.05)) return true
         }
       }
-    })
-    return hit
+    return false
   }
 
   /** 圆（树冠、井）是否压到已登记实体 */
   hitsPoint(p: P, r: number) {
     if (r <= 0) {
-      const seen = new Set<number>()
-      let hit = false
-      this.cells([p[0], p[1], p[0], p[1]], 0, (k) => {
-        for (const id of this.grid.get(k) ?? []) {
-          if (hit || seen.has(id)) continue
-          seen.add(id)
-          if (!this.items[id].dead && pointInPoly(p, this.items[id].poly)) hit = true
-        }
-      })
-      return hit
+      for (const id of this.grid.get(Math.floor(p[1] / this.B) * 8192 + Math.floor(p[0] / this.B)) ?? []) {
+        const it = this.items[id]
+        if (it.dead || p[0] < it.bb[0] || p[0] > it.bb[2] || p[1] < it.bb[1] || p[1] > it.bb[3]) continue
+        if (pointInPoly(p, it.poly)) return true
+      }
+      return false
     }
     return this.overlaps(circlePoly(p, r, 8))
   }
@@ -400,6 +404,8 @@ export interface Ctx {
   cityWalls: Wall[]
   /** 成长史里后来拆掉的老城墙：它的走廊（墙体与护城河）的序号范围与拆掉的时刻（人口） */
   razedWalls: { from: number; to: number; died: number }[]
+  /** 老城墙拆掉以后留下的残墙：路网定了以后给路让出口子（见 walls.ts 的 openRemnants） */
+  remnants: Wall[]
   /** 都城布局时预留的宫城矩形（见 generate.ts 的 palaceZone） */
   palaceRect?: Poly
   /** 还能盖多少户民居（house / large）：由目标人口折算，盖满就停 */
