@@ -226,7 +226,7 @@ export function drawScaleBar(ctx: CanvasRenderingContext2D, world: World, theme:
 /** 浏览器图廓里用的比例尺长度候选（随缩放从几公里到几千公里） */
 export const SCALE_NICE_KM = [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000]
 
-/** 比例尺：S 定线宽字号（k = S / 2），kmPx 为每像素多少公里，取 nice 里画出来最接近 240k 像素的长度；(x, y) 为尺的中点 */
+/** 比例尺：S 定线宽字号（k = S / 2），kmPx 为每像素多少公里，取 nice 里画出来最接近 240k 像素的长度；(x, y) 为尺的中点；返回尺长 */
 export function drawScaleBarAt(ctx: CanvasRenderingContext2D, theme: Theme, S: number, kmPx: number, x: number, y: number, nice: number[]) {
   const k = S / 2
   const target = 240 * k * kmPx
@@ -251,6 +251,7 @@ export function drawScaleBarAt(ctx: CanvasRenderingContext2D, theme: Theme, S: n
   ctx.textBaseline = 'middle'
   ctx.fillText(t('公里'), len + 5 * k, 3 * k)
   ctx.restore()
+  return len
 }
 
 // ———————————————————————— 图名 ————————————————————————
