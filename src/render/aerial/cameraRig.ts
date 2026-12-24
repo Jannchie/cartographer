@@ -55,8 +55,9 @@ const MAX_DIST = 320
 /** 俯角下限对应的极角：接近平视，实际的下限由避障的离地余量决定 */
 const MAX_POLAR = Math.PI * 0.492
 const MIN_POLAR = 0.02
-/** 镜头前方这段距离（米）内的视线不得被挡 */
+/** 镜头前方这段距离（米）内的视线不得被挡；画面四角的方向上查得短些 */
 const BLOCK_NEAR = 30
+const BLOCK_CORNER = 8
 /** 全景的俯角（度）；俯视按钮在正俯视与它之间切换。竖屏上沙盘的宽度先顶满，抬高俯角让它在画面里占得高一些 */
 const HOME_PITCH = { wide: 45, tall: 62 }
 /** 极角小于它算正在俯视 */
@@ -64,7 +65,11 @@ const TOP_POLAR = 0.16
 /** 全景时沙盘四周留出的画面比例（左右、上、下）：上下有页签与按钮 */
 const FIT = { x: 0.89, up: 0.84, down: 0.9 }
 
+/** 60 fps 时松手后的惯性每帧衰减的比例 */
+const DAMPING = 0.09
+
 export class CameraRig {
+  private lastUpdate = 0
   readonly controls: OrbitControls
   /** 是否响应键盘（舞台可见时） */
   enabled = false
@@ -83,7 +88,15 @@ export class CameraRig {
   private flight: { t: number; dur: number; t0: THREE.Vector3; t1: THREE.Vector3; s0: THREE.Spherical; s1: THREE.Spherical } | null = null
   private ray = new THREE.Raycaster()
   private ndc = new THREE.Vector2()
-  private v = { a: new THREE.Vector3(), b: new THREE.Vector3(), c: new THREE.Vector3(), sph: new THREE.Spherical() }
+  private v = {
+    a: new THREE.Vector3(),
+    b: new THREE.Vector3(),
+    c: new THREE.Vector3(),
+    right: new THREE.Vector3(),
+    up: new THREE.Vector3(),
+    ray: new THREE.Vector3(),
+    sph: new THREE.Spherical(),
+  }
   private disposers: (() => void)[] = []
 
   constructor(
@@ -113,7 +126,7 @@ export class CameraRig {
     this.controls = new OrbitControls(camera, dom)
     const c = this.controls
     c.enableDamping = true
-    c.dampingFactor = 0.09
+    c.dampingFactor = DAMPING
     c.maxPolarAngle = MAX_POLAR
     c.minPolarAngle = MIN_POLAR
     c.maxDistance = MAX_DIST
@@ -215,10 +228,15 @@ export class CameraRig {
     this.onUserInput?.()
   }
 
+  /** 镜头相对视点的球坐标 */
+  private pose(out = new THREE.Spherical()) {
+    return out.setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+  }
+
   /** 从现在的镜头飞到视点 t1、球坐标 s1；角度取近的一侧转 */
   private fly(t1: THREE.Vector3, s1: THREE.Spherical, dur: number) {
     const t0 = this.controls.target.clone()
-    const s0 = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(t0))
+    const s0 = this.pose()
     const TAU = Math.PI * 2
     s1.theta = s0.theta + ((((s1.theta - s0.theta + Math.PI) % TAU) + TAU) % TAU) - Math.PI
     this.flight = { t: 0, dur, t0, t1, s0, s1 }
@@ -230,7 +248,7 @@ export class CameraRig {
   /** 飞到某处，停在 dist 之外；朝向不变 */
   flyTo(p: THREE.Vector3, dist: number) {
     this.atHome = false
-    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    const s = this.pose()
     s.radius = Math.max(MIN_ORBIT * (this.world?.K ?? 1) * 1.6, dist)
     this.fly(p.clone(), s, 0.8)
   }
@@ -238,7 +256,7 @@ export class CameraRig {
   /** 转回正北 */
   north() {
     this.taken()
-    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    const s = this.pose()
     s.theta = 0
     this.fly(this.controls.target.clone(), s, 0.6)
   }
@@ -246,7 +264,7 @@ export class CameraRig {
   /** 正俯视与斜视互换：视点与距离不变 */
   toggleTop() {
     this.taken()
-    const s = new THREE.Spherical().setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    const s = this.pose()
     s.phi = s.phi < TOP_POLAR ? Math.PI / 2 - this.homePitch : MIN_POLAR
     this.fly(this.controls.target.clone(), s, 0.7)
   }
@@ -336,7 +354,7 @@ export class CameraRig {
   /** 把镜头朝向报给界面（变了才报） */
   report() {
     if (!this.onView) return
-    const s = this.v.sph.setFromVector3(this.v.a.copy(this.camera.position).sub(this.controls.target))
+    const s = this.pose(this.v.sph)
     const deg = Math.round((s.theta * 180) / Math.PI)
     const top = s.phi < TOP_POLAR
     const key = `${deg}${top}`
@@ -362,6 +380,11 @@ export class CameraRig {
    * 推进一帧：按键、飞行、拖动的阻尼、缩放滑行，然后施加约束。返回是否还在动（需要下一帧）
    */
   update(dt: number): boolean {
+    // 惯性是每帧衰减一份的：帧率低时按实际过去的时间折算，不然一秒几帧的设备要滑几十秒才停，一直停在运动中的低清画面
+    const now = performance.now()
+    const frames = Math.min(500, now - this.lastUpdate) / (1000 / 60)
+    this.lastUpdate = now
+    this.controls.dampingFactor = 1 - (1 - DAMPING) ** Math.max(1, frames)
     let busy = this.keyNav(dt)
     if (this.stepFlight(dt)) busy = true
     else if (this.controls.update()) busy = true
@@ -411,14 +434,32 @@ export class CameraRig {
     // 避障：低于包络加余量时，绕视点抬高俯角；连视点正上方都被挡（视点在高塔脚下）就再拉远
     const clear = this.clearance
     const need = (x: number, z: number) => Math.max(w.field.ceiling(x, z), w.ground(x, z)) + clear
-    // 镜头前方近处被挡（贴着一棵树冠、一堵墙）：画面被糊满，也算没让开。远处的遮挡是正常的透视，不管
-    const los = this.v.c
+    // 镜头前方近处被挡（贴着一棵树冠、一堵墙）：画面被糊满，也算没让开。远处的遮挡是正常的透视，不管。
+    // 视线之外，画面四角的方向也各查一小段：林子里视线常常正好穿过树缝，贴着镜头的树冠照样占去画面的一角
+    const { c: los, right, up, ray } = this.v
+    const tanV = Math.tan((cam.fov * Math.PI) / 360)
+    const tanH = tanV * cam.aspect
     const blocked = (q: THREE.Vector3) => {
       los.copy(t).sub(q)
       const L = los.length()
       if (L < 1e-6) return false
       los.divideScalar(L)
-      return w.field.raycast(q, los, Math.min(L * 0.3, BLOCK_NEAR * w.K), 2) > 0
+      if (w.field.raycast(q, los, Math.min(L * 0.3, BLOCK_NEAR * w.K), 2) > 0) return true
+      // 画面的右与上；正俯视时四角都朝下，近处没有东西可挡
+      right.set(-los.z, 0, los.x)
+      if (right.lengthSq() < 1e-6) return false
+      right.normalize()
+      up.crossVectors(right, los)
+      const near = Math.min(L * 0.15, BLOCK_CORNER * w.K)
+      for (let k = 0; k < 4; k++) {
+        ray
+          .copy(los)
+          .addScaledVector(right, k & 1 ? tanH : -tanH)
+          .addScaledVector(up, k & 2 ? tanV : -tanV)
+          .normalize()
+        if (w.field.raycast(q, ray, near, 2) > 0) return true
+      }
+      return false
     }
     const p = cam.position
     if (p.y < need(p.x, p.z) || blocked(p)) {
@@ -447,8 +488,10 @@ export class CameraRig {
         }
         sph.phi = lo
       } else {
+        // 退到视点正上方：镜头底下就是挡着的那个东西（塔顶、树梢），它成了画面的主体，
+        // 离它的距离按到轨道中心的最近距离算。只留避障的余量的话，一个树梢就把画面占满
         sph.phi = MIN_POLAR
-        sph.radius = Math.max(sph.radius, need(t.x, t.z) - t.y + clear)
+        sph.radius = Math.max(sph.radius, need(t.x, t.z) - t.y + Math.max(clear, minR - clear))
       }
       p.setFromSphericalCoords(sph.radius, sph.phi, sph.theta).add(t)
     }

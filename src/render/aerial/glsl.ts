@@ -59,3 +59,26 @@ vec4 texBicubic(sampler2D t, vec2 uv, vec2 size, vec2 gx, vec2 gy) {
        + g1.y * (g0.x * textureGrad(t, vec2(h0.x, h1.y), gx, gy) + g1.x * textureGrad(t, h1, gx, gy));
 }
 `
+
+/** 云影：地形、水面、小模型用同一个式子，影子才接得上 */
+export const CLOUD_SHADOW_GLSL = /* glsl */ `
+uniform sampler2D uCloud;
+uniform vec4 uCloudRect;
+uniform float uCloudY;
+uniform float uCloudOn;
+/** 从 p 朝太阳 L 看过去云有多厚（0 ~ 1），没有云时为 0 */
+float cloudCover(vec3 p, vec3 L) {
+  if (uCloudOn < 0.5) return 0.0;
+  vec2 cp = p.xz + L.xz / max(L.y, 0.08) * (uCloudY - p.y);
+  return smoothstep(0.05, 0.6, texture2D(uCloud, (cp - uCloudRect.xy) / uCloudRect.zw).r);
+}
+`
+
+/** 展厅的背景墙：天空球与桌面的倒影用同一个式子，桌边才没有接缝 */
+export const COVE_GLSL = /* glsl */ `
+/** 朝 dir（归一化）看到的墙，e 是仰角的正弦；太阳的方位上有一片贴地的暖光，没有日轮 */
+vec3 coveWall(vec3 dir, float e, vec3 top, vec3 horizon, float fall, vec3 sun, vec3 sunColor) {
+  float az = max(dot(normalize(dir.xz + 1e-5), normalize(sun.xz + 1e-5)), 0.0);
+  return mix(top, horizon, exp(-e / fall)) + sunColor * az * az * az * exp(-e / (fall * 1.4));
+}
+`

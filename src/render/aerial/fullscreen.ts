@@ -29,6 +29,12 @@ export class FullscreenPass {
     renderer.render(this.scene, this.cam)
   }
 
+  /** 后台编译一种材质（渲染目标由调用方先设好） */
+  compile(renderer: THREE.WebGLRenderer, material: THREE.Material): Promise<unknown> {
+    this.mesh.material = material
+    return renderer.compileAsync(this.scene, this.cam)
+  }
+
   dispose() {
     this.mesh.geometry.dispose()
   }

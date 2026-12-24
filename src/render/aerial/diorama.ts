@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { NOISE_GLSL } from './glsl'
+import { COVE_GLSL, NOISE_GLSL } from './glsl'
 import { createSky } from './sky'
 import { cjkFont, lang } from '../../i18n'
 import type { Daylight } from './daylight'
@@ -85,23 +85,21 @@ function createStrataMaterial() {
           float mica = smoothstep(0.62, 0.7, vnoise(gq * 1.6 + 31.0) * 0.6 + vnoise(gq * 4.1 + 5.0) * 0.4);
           vec3 granite = vec3(0.12, 0.115, 0.11) * mix(0.92, 0.82 + 0.6 * feld - 0.35 * mica, gfine);
           c = mix(c, granite, basement);
-          if (vTop > 0.0) {
-            // 陆地：草皮 → 腐殖质表土 → 渐变到母岩
-            float soil = 0.07 + 0.05 * fbm3(vec2(s * 0.8, 2.3));
-            vec3 humus = vec3(0.13, 0.085, 0.05) * (0.8 + 0.4 * grain);
-            c = mix(humus, c, smoothstep(soil * 0.7, soil * 1.4, below));
-            float turf = 0.012 + 0.012 * vnoise(vec2(s * 14.0, 0.5));
-            c = mix(vec3(0.16, 0.24, 0.07) * (0.8 + 0.4 * grain), c, smoothstep(turf, turf + 0.006, below));
-          } else {
-            // 海床：一层灰黄的泥沙
-            float sed = 0.1 + 0.05 * fbm3(vec2(s * 0.6, 4.1));
-            c = mix(vec3(0.36, 0.32, 0.24) * (0.85 + 0.3 * grain), c, smoothstep(sed, sed * 1.5, below));
-          }
-          diffuseColor.rgb = c;
+          // 陆地：草皮 → 腐殖质表土 → 渐变到母岩
+          float soil = 0.07 + 0.05 * fbm3(vec2(s * 0.8, 2.3));
+          vec3 humus = vec3(0.13, 0.085, 0.05) * (0.8 + 0.4 * grain);
+          vec3 land = mix(humus, c, smoothstep(soil * 0.7, soil * 1.4, below));
+          float turf = 0.012 + 0.012 * vnoise(vec2(s * 14.0, 0.5));
+          land = mix(vec3(0.16, 0.24, 0.07) * (0.8 + 0.4 * grain), land, smoothstep(turf, turf + 0.006, below));
+          // 海床：一层灰黄的泥沙，离岸越远积得越厚（贴岸只是薄薄一层）
+          float sed = (0.1 + 0.05 * fbm3(vec2(s * 0.6, 4.1))) * mix(0.3, 1.0, smoothstep(0.0, 0.3, -vTop));
+          vec3 bed = mix(vec3(0.36, 0.32, 0.24) * (0.85 + 0.3 * grain), c, smoothstep(sed, sed * 1.5, below));
+          // 海陆之间按该列地表的高度过渡：一刀切时岸线上是一道竖直的色块边界
+          diffuseColor.rgb = mix(bed, land, smoothstep(-0.06, 0.012, vTop));
         }`,
     })
   }
-  mat.customProgramCacheKey = () => 'strata'
+  mat.customProgramCacheKey = () => 'strata-2'
   return { mat, uniforms }
 }
 
@@ -176,8 +174,8 @@ function createSeaSectionMaterial() {
   return { mat, uniforms }
 }
 
-/** 胡桃木：沿 x 走向的年轮纹理，清漆面 */
-function walnutMaterial(env: THREE.Texture) {
+/** 胡桃木：四根木条四角斜接，木纹顺着各边走，清漆面（环境图由 Diorama.envLit 接上）。PW、PD 为底座的长宽 */
+function walnutMaterial(PW: number, PD: number) {
   const mat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff',
     // 漆面的高光要收着：太亮时斜照的日光把深色木纹洗成一片灰
@@ -185,28 +183,36 @@ function walnutMaterial(env: THREE.Texture) {
     specularIntensity: 0.5,
     clearcoat: 0.16,
     clearcoatRoughness: 0.3,
-    envMap: env,
-    envMapIntensity: 0.25,
   })
-  mat.onBeforeCompile = (sh) =>
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uPlinth = { value: new THREE.Vector2(PW / 2, PD / 2) }
     shadeByWorldPos(sh, {
+      fragDecl: 'uniform vec2 uPlinth;',
       color: /* glsl */ `
         {
-          // 年轮：到一条沿 x 延伸的"树心"的距离，被低频噪声扭曲
-          vec2 r = vec2(vWp.z, vWp.y) * 2.4;
-          float w = fbm3(vec2(vWp.x * 0.06, vWp.z * 0.2)) * 5.0 + fbm3(vec2(vWp.x * 0.5, vWp.y * 3.0)) * 0.6;
+          // 离哪条边近就属于哪根木条；短边那两根的木纹转过来沿 z 走（错开一段，免得四根长得一样）
+          vec2 toEdge = uPlinth - abs(vWp.xz);
+          float miter = toEdge.x - toEdge.y;
+          vec3 q = miter < 0.0 ? vec3(vWp.z + 37.0 * sign(vWp.x), vWp.y, vWp.x) : vec3(vWp.x, vWp.y, vWp.z);
+          // 年轮：到一条沿木条延伸的"树心"的距离，被低频噪声扭曲
+          vec2 r = vec2(q.z, q.y) * 4.5;
+          float w = fbm3(vec2(q.x * 0.03, q.z * 0.2)) * 2.2 + fbm3(vec2(q.x * 0.5, q.y * 3.0)) * 0.6;
           float ring = fract(length(r + vec2(0.0, 30.0)) + w);
           float band = smoothstep(0.0, 0.18, ring) * (1.0 - smoothstep(0.55, 1.0, ring));
           // 木射线与导管：细长的亮暗纹
-          float pore = vnoise(vec2(vWp.x * 3.0, (vWp.z + vWp.y) * 90.0));
+          float pore = vnoise(vec2(q.x * 3.0, (q.z + q.y) * 90.0));
           vec3 dark = vec3(0.022, 0.011, 0.0055);
           vec3 light = vec3(0.07, 0.036, 0.017);
-          vec3 c = mix(dark, light, band * 0.75 + 0.25 * fbm3(vec2(vWp.x * 0.3, vWp.z * 4.0)));
+          vec3 c = mix(dark, light, band * 0.75 + 0.25 * fbm3(vec2(q.x * 0.3, q.z * 4.0)));
           c *= 0.85 + 0.25 * pore;
+          // 斜接缝
+          float aa = fwidth(miter) + 1e-4;
+          c *= 1.0 - 0.45 * (1.0 - smoothstep(0.012, 0.012 + aa, abs(miter))) * min(1.0, 0.03 / aa);
           diffuseColor.rgb = c;
         }`,
     })
-  mat.customProgramCacheKey = () => 'walnut'
+  }
+  mat.customProgramCacheKey = () => 'walnut-3'
   return mat
 }
 
@@ -228,7 +234,7 @@ function tableMaterial(radius: number, cove: CoveUniforms) {
     sh.uniforms.uR = { value: radius }
     Object.assign(sh.uniforms, cove)
     shadeByWorldPos(sh, {
-      fragDecl: 'uniform float uR;\nuniform vec3 uCoveH;\nuniform vec3 uCoveTop;\nuniform vec3 uFloor;\nuniform float uCoveFall;\nuniform vec3 uCoveSun;\nuniform vec3 uCoveSunColor;\nfloat gFall;',
+      fragDecl: 'uniform float uR;\nuniform vec3 uCoveH;\nuniform vec3 uCoveTop;\nuniform vec3 uFloor;\nuniform float uCoveFall;\nuniform vec3 uCoveSun;\nuniform vec3 uCoveSunColor;\nfloat gFall;' + COVE_GLSL,
       color: /* glsl */ `
         {
           // 亚麻织纹：经纬两向的细密起伏 + 粗细不匀的纱线
@@ -250,8 +256,7 @@ function tableMaterial(radius: number, cove: CoveUniforms) {
       // 视线与桌面夹角的正弦；反射方向的仰角与它相同，背景墙在那个仰角上的亮度乘菲涅耳反射率
       float ce = clamp(normalize(cameraPosition - vWp).y, 0.0, 1.0);
       vec3 cv = normalize(vWp - cameraPosition);
-      float caz = max(dot(normalize(cv.xz + 1e-5), normalize(uCoveSun.xz + 1e-5)), 0.0);
-      vec3 wall = mix(uCoveTop, uCoveH, exp(-ce / uCoveFall)) + uCoveSunColor * caz * caz * caz * exp(-ce / (uCoveFall * 1.4));
+      vec3 wall = coveWall(cv, ce, uCoveTop, uCoveH, uCoveFall, uCoveSun, uCoveSunColor);
       outgoingLight += wall * (0.04 + 0.96 * pow(1.0 - ce, 5.0));
       #include <opaque_fragment>`,
     )
@@ -262,8 +267,8 @@ function tableMaterial(radius: number, cove: CoveUniforms) {
 
 /** 铭牌：黄铜底、刻字 */
 function nameplateTexture(title: string, sub: string) {
-  const W = 2048
-  const H = 160
+  const W = 1536
+  const H = 176
   const cv = document.createElement('canvas')
   cv.width = W
   cv.height = H
@@ -291,11 +296,11 @@ function nameplateTexture(title: string, sub: string) {
     // 刻痕：下沿一道亮边，字本身是暗的
     g.fillStyle = 'rgba(255,236,190,0.55)'
     g.fillText(text, W / 2, y + 2)
-    g.fillStyle = '#3a2708'
+    g.fillStyle = '#241503'
     g.fillText(text, W / 2, y)
   }
-  engrave(title.toUpperCase(), `600 70px "Cormorant Garamond", ${cjkFont(lang)}`, H / 2 - 14, 26)
-  engrave(sub, `600 34px "Cormorant Garamond", ${cjkFont(lang)}`, H / 2 + 42, 8)
+  engrave(title.toUpperCase(), `700 92px "Cormorant Garamond", ${cjkFont(lang)}`, H / 2 - 18, 22)
+  engrave(sub, `600 40px "Cormorant Garamond", ${cjkFont(lang)}`, H / 2 + 52, 7)
   const tex = new THREE.CanvasTexture(cv)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.anisotropy = 8
@@ -322,8 +327,13 @@ export class Diorama {
   /** 随世界重建的部分（原点在岩层底面） */
   private content = new THREE.Group()
   private stageContent = new THREE.Group()
-  private env: THREE.Texture
+  /** 展厅的环境图（渲染目标）：底座的清漆、黄铜包边与铭牌映着它 */
+  private env: THREE.WebGLRenderTarget
   private pmrem: THREE.PMREMGenerator
+  /** 映着环境图的材质与各自白天的反射强度 */
+  private lit: { mat: THREE.MeshPhysicalMaterial; k: number }[] = []
+  /** 展厅的亮度（正午为 1）：环境反射跟着它走，入夜后底座不会还像白天一样亮 */
+  private room = 1
   private sky = createSky()
   private cove: CoveUniforms = {
     uFloor: { value: FLOOR_DAY.clone() },
@@ -336,7 +346,7 @@ export class Diorama {
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.pmrem = new THREE.PMREMGenerator(renderer)
-    this.env = this.pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    this.env = this.pmrem.fromScene(new RoomEnvironment(), 0.04)
     // 背景穹顶与桌面共用同一组颜色
     const u = this.sky.mat.uniforms
     u.uHorizon = this.cove.uCoveH
@@ -370,6 +380,18 @@ export class Diorama {
     u.uStars.value = dl.stars
     u.uMoon.value.copy(dl.moonDir)
     u.uMoonK.value = dl.moonUp * dl.night
+    // 环境图是恒定的白天展厅：反射强度按展厅此刻的亮度收，再除掉终合成的曝光补偿（夜里提亮的是画面，不是这间屋子）
+    this.room = dl.light / dl.exposure
+    for (const l of this.lit) l.mat.envMapIntensity = l.k * this.room
+  }
+
+  /**
+   * 上下文恢复之后：环境图是画出来的，内容没了，重新生成并换给用到它的材质。
+   * 旧的那张不必 dispose：显存里的对象已经随旧上下文一起没了，再去删只会让浏览器报"对象不属于这个上下文"
+   */
+  restore() {
+    this.env = this.pmrem.fromScene(new RoomEnvironment(), 0.04)
+    for (const l of this.lit) l.mat.envMap = this.env.texture
   }
   private tmp = new THREE.Color()
 
@@ -403,6 +425,15 @@ export class Diorama {
       })
       g.clear()
     }
+    this.lit.length = 0
+  }
+
+  /** 登记一块映着环境图的材质：k 是它白天的反射强度 */
+  private envLit<T extends THREE.MeshPhysicalMaterial>(mat: T, k: number): T {
+    mat.envMap = this.env.texture
+    mat.envMapIntensity = k * this.room
+    this.lit.push({ mat, k })
+    return mat
   }
 
   build(o: DioramaOptions) {
@@ -415,22 +446,22 @@ export class Diorama {
     const PD = SZ + m * 2
 
     // 胡桃木底座：顶面略低于岩层底，露出一圈木沿
-    const plinth = new THREE.Mesh(new RoundedBoxGeometry(PW, hP, PD, 4, 0.22), walnutMaterial(this.env))
+    const plinth = new THREE.Mesh(new RoundedBoxGeometry(PW, hP, PD, 4, 0.22), this.envLit(walnutMaterial(PW, PD), 0.25))
     plinth.position.y = -trim - hP / 2
     // 黄铜包边：夹在岩层与木座之间
     const band = new THREE.Mesh(
       new RoundedBoxGeometry(SX + 0.36, trim, SZ + 0.36, 2, 0.05),
-      new THREE.MeshPhysicalMaterial({ color: '#c9a25a', metalness: 1, roughness: 0.28, envMap: this.env, envMapIntensity: 1.1 }),
+      this.envLit(new THREE.MeshPhysicalMaterial({ color: '#c9a25a', metalness: 1, roughness: 0.28 }), 1.1),
     )
     band.position.y = -trim / 2
     for (const x of [plinth, band]) x.castShadow = x.receiveShadow = true
 
     // 铭牌：钉在朝向默认镜头的一面
     const { tex, aspect } = nameplateTexture(o.title, o.subtitle)
-    const ph = hP * 0.42
+    const ph = hP * 0.5
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(ph * aspect, ph),
-      new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.85, roughness: 0.32, envMap: this.env, envMapIntensity: 1.0 }),
+      this.envLit(new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.5, roughness: 0.42 }), 0.6),
     )
     plate.position.set(0, plinth.position.y, PD / 2 + 0.012)
     plate.receiveShadow = true

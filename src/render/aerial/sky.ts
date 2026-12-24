@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { COVE_GLSL } from './glsl'
 
 /**
  * 展厅的弧形背景墙：贴着地平线最亮，向上按指数衰减到 uTop；
@@ -45,6 +46,7 @@ export function createSky() {
       uniform float uCove;
       uniform vec3 uFloor;
       varying vec3 vDir;
+      ${COVE_GLSL}
       float hash13(vec3 p) {
         p = fract(p * 0.1031);
         p += dot(p, p.zyx + 31.32);
@@ -68,10 +70,7 @@ export function createSky() {
       void main() {
         vec3 d = normalize(vDir);
         float e = abs(d.y);
-        vec3 col = mix(uTop, uHorizon, exp(-e / uCove));
-        // 背景墙上没有日轮：太阳的方位上一片贴地的暖光
-        float az = max(dot(normalize(d.xz + 1e-5), normalize(uSun.xz + 1e-5)), 0.0);
-        col += uSunColor * az * az * az * exp(-e / (uCove * 1.4));
+        vec3 col = coveWall(d, e, uTop, uHorizon, uCove, uSun, uSunColor);
         // 地平线以下：地面本身的颜色，加上菲涅耳反光（掠射时趋于背景墙的亮度，往下很快暗下去）
         if (d.y < 0.0) col = uFloor + col * (0.04 + 0.96 * pow(1.0 - e, 5.0));
         // 弧形墙脚：地面色顺着墙往上化开，平视时地平线上没有接缝

@@ -4,6 +4,7 @@ import { Biome, isSettlement, type Label, type World } from '../../gen/types'
 import type { SmoothRiver } from '../rivers'
 import { townKits, type MiniKit } from '../town3d/kits'
 import { BAKED_GLSL } from './bake'
+import { CLOUD_SHADOW_GLSL } from './glsl'
 import type { TerrainUniforms } from './terrainMaterial'
 
 /**
@@ -265,10 +266,7 @@ function materials(terrain: TerrainUniforms, patch: PatchUniforms, lit: boolean)
 varying vec3 vMini;
 varying vec3 vMiniAt;
 varying float vMiniLit;
-uniform sampler2D uCloud;
-uniform vec4 uCloudRect;
-uniform float uCloudY;
-uniform float uCloudOn;
+${CLOUD_SHADOW_GLSL}
 uniform vec3 uSun;
 uniform float uNightGlow;`,
       )
@@ -277,11 +275,8 @@ uniform float uNightGlow;`,
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `#include <lights_fragment_end>
-        // 云影：与地形同一个式子
-        if (uCloudOn > 0.5) {
-          vec3 L = normalize(uSun);
-          vec2 cp = vMiniAt.xz + L.xz / max(L.y, 0.08) * (uCloudY - vMiniAt.y);
-          float cs = 1.0 - 0.72 * smoothstep(0.05, 0.6, texture2D(uCloud, (cp - uCloudRect.xy) / uCloudRect.zw).r);
+        {
+          float cs = 1.0 - 0.72 * cloudCover(vMiniAt, normalize(uSun));
           reflectedLight.directDiffuse *= cs;
           reflectedLight.directSpecular *= cs;
         }

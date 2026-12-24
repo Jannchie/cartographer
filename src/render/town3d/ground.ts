@@ -254,7 +254,11 @@ const GROUND_FRAG_BODY = /* glsl */ `
       vec2 mid = mix(vec2(0.5), fbm3v(gp * 0.085 + 9.7), gFade(6.0, px));
       vec2 fine = vnoise2(gp * 1.1 + 5.0);
       float n1 = mix(0.5, fine.x, gFade(0.9, px));
-      float n2 = mix(0.5, vnoise(gp * 5.3 + 1.0), gFade(0.19, px));
+      // 分米级的颗粒：两层转了不同角度、格距不成整数比的值噪声相加。只有一层的话格点排成横平竖直的方阵，
+      // 贴近地面时草地是一片整齐的点阵
+      float n2 = 0.5
+        + (vnoise(mat2(0.8, -0.6, 0.6, 0.8) * gp * 5.3 + 1.0) - 0.5) * 0.75 * gFade(0.19, px)
+        + (vnoise(mat2(0.447, 0.894, -0.894, 0.447) * gp * 8.1 + 4.3) - 0.5) * 0.65 * gFade(0.123, px);
       float m2 = mid.x;
 
       vec3 col = alb;
@@ -845,7 +849,7 @@ export class TownGround {
    * 按快照与风格重画整幅贴图（宽 4096 像素，掩膜减半），正在用的高清块跟着重画
    *（成长回放时镜头不动，近处与整幅保持一致）。返回耗时（毫秒）
    */
-  paint(st: Settlement, style: SettleStyleId): number {
+  paint(st: Settlement, style: SettleStyleId, draft = false): number {
     const t0 = performance.now()
     if (!this.vec || this.st !== st || this.style !== style) {
       this.vec = buildGroundVector(st, style, this.measurer)
@@ -853,7 +857,7 @@ export class TownGround {
       this.style = style
     }
     const { color, mask } = this.vec
-    const w = Math.min(BASE_W, this.maxTex)
+    const w = Math.min(draft ? BASE_W / 2 : BASE_W, this.maxTex)
     const sc = w / color.MW
     const h = Math.min(this.maxTex, Math.round(color.MH * sc))
     const fit = (cv: HTMLCanvasElement, tex: THREE.Texture, cw: number, ch: number) => {

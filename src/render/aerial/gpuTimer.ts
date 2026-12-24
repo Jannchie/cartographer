@@ -30,6 +30,18 @@ export class GpuTimer {
     return !!this.ext
   }
 
+  /**
+   * 上下文恢复之后调用：旧上下文的查询对象在新上下文里无效，留在队列里的话队首永远读不出结果，
+   * 积满之后不再发新的查询，计时从此停摆（动态分辨率跟着失去输入）。扩展对象也要重新取
+   */
+  reset() {
+    this.frames.length = 0
+    this.pool.length = 0
+    this.cur = null
+    this.open = false
+    this.ext = this.gl.getExtension('EXT_disjoint_timer_query_webgl2')
+  }
+
   frameStart() {
     // 结果积压太多（GPU 跟不上）时这一帧不计
     this.cur = this.ext && this.frames.length < 4 ? [] : null

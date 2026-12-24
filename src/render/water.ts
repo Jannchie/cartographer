@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { BICUBIC_GLSL, NOISE_GLSL } from './aerial/glsl'
+import { BICUBIC_GLSL, CLOUD_SHADOW_GLSL, NOISE_GLSL } from './aerial/glsl'
 import { BAKED_GLSL } from './aerial/bake'
 import { CARVE_GLSL } from './aerial/rivers3d'
 
@@ -112,10 +112,7 @@ const WATER_FRAG = /* glsl */ `
       uniform float uLight;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
-      uniform sampler2D uCloud;
-      uniform vec4 uCloudRect;
-      uniform float uCloudY;
-      uniform float uCloudOn;
+      ${CLOUD_SHADOW_GLSL}
       uniform sampler2D uRoads;
       uniform float uRoadOn;
       varying vec3 vWorld;
@@ -188,11 +185,7 @@ const WATER_FRAG = /* glsl */ `
         float sunUp = smoothstep(-0.05, 0.25, L.y);
 
         // 云影
-        float cs = 1.0;
-        if (uCloudOn > 0.5) {
-          vec2 cp = P + L.xz / max(L.y, 0.08) * (uCloudY - vWorld.y);
-          cs = 1.0 - 0.6 * smoothstep(0.05, 0.6, texture2D(uCloud, (cp - uCloudRect.xy) / uCloudRect.zw).r);
-        }
+        float cs = 1.0 - mix(0.6, 0.38, fine) * cloudCover(vWorld, L);
 
         // —— 水体：海底经吸收后的颜色 + 水的散射色 ——
         vec3 bed = outside ? vec3(0.0) : texture2D(uColor, uv).rgb;
@@ -266,10 +259,10 @@ const WATER_FRAG = /* glsl */ `
         // 高光抗锯齿：法线在一个像素内变化越大，高光瓣放得越宽（按能量归一，总亮度不变），
         // 否则亚像素的闪点会在镜头移动时逐帧跳动
         vec3 dn = fwidth(n);
-        float nv = min(dot(dn, dn) * 4.0 + 0.02 * fine, 1.0);
+        float nv = min(dot(dn, dn) * 4.0 + 0.008 * fine, 1.0);
         float e1 = 900.0 / (1.0 + 900.0 * nv);
         float e2 = 120.0 / (1.0 + 120.0 * nv);
-        float spec = pow(nh, e1) * 3.5 * (e1 + 2.0) / 902.0 + pow(nh, e2) * 0.35 * (e2 + 2.0) / 122.0 + pow(nh, 14.0) * 0.04;
+        float spec = pow(nh, e1) * 3.5 * (e1 + 2.0) / 902.0 + pow(nh, e2) * 0.35 * (e2 + 2.0) / 122.0 + pow(nh, 14.0) * 0.04 * (1.0 - 0.8 * fine);
         #ifdef RIVER
         // 窄河的反光收着些：整段河面一齐过曝就成了一条白带
         spec = spec * 0.45 / (1.0 + spec * 1.2);

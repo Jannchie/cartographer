@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { BICUBIC_GLSL, NOISE_GLSL } from './glsl'
+import { BICUBIC_GLSL, CLOUD_SHADOW_GLSL, NOISE_GLSL } from './glsl'
 import { BAKED_GLSL } from './bake'
 import { HEIGHT_GLSL } from './heightGLSL'
 
@@ -48,22 +48,27 @@ const VERTEX_HEIGHT = /* glsl */ `
 
 /**
  * 顶点：粗网格的 position 就是世界坐标；高清块的 position 是 [0,1]² 的局部网格，
- * 由 uPatch 映射到世界，贴图坐标也按世界坐标重算。
+ * 由 uPatch 映射到世界，贴图坐标也按世界坐标重算。withNormal 为假时是深度材质（没有法线段，也没有贴图坐标）
  */
 function injectVertex(sh: THREE.WebGLProgramParametersWithUniforms, withNormal: boolean, isPatch = false) {
   sh.vertexShader = sh.vertexShader.replace(
     '#include <common>',
-    `#include <common>\nuniform float uVScale;\nuniform vec4 uPatch;\nuniform vec2 uMapSize;\nuniform vec2 uHSize;\n${BAKED_GLSL}\nvarying vec3 vWorld;\nvarying float vErosion;`,
+    `#include <common>\nuniform float uVScale;\nuniform vec4 uPatch;\nuniform vec2 uMapSize;\nuniform vec2 uHSize;\n${BAKED_GLSL}\nvarying vec3 vWorld;\nvarying float vErosion;${isPatch ? '\nvarying float vSkirt;' : ''}`,
   )
   sh.vertexShader = sh.vertexShader.replace(
     '#include <uv_vertex>',
     isPatch
       ? `vec2 pXZ = uPatch.xy + (position.xz - 0.5) * uPatch.z;
 float skirt = position.y;
-#include <uv_vertex>
+vSkirt = skirt;
+#include <uv_vertex>${
+          withNormal
+            ? `
 vec2 tUv = ((pXZ / uMapSize + 0.5) * (uHSize - 1.0) + 0.5) / uHSize;
 vMapUv = tUv;
 vRoughnessMapUv = tUv;`
+            : ''
+        }`
       : 'vec2 pXZ = position.xz;\n#include <uv_vertex>',
   )
   if (withNormal) sh.vertexShader = sh.vertexShader.replace('#include <beginnormal_vertex>', VERTEX_HEIGHT)
@@ -131,7 +136,9 @@ export function createTerrainMaterial(
         isPatch
           ? // 高清块超出沙盘的部分不画
             `#include <clipping_planes_fragment>
-if (abs(vWorld.x) > uMapSize.x * 0.5 || abs(vWorld.z) > uMapSize.y * 0.5) discard;`
+// 裙边在沙盘边沿要再收进去一点：横穿边沿的那道裙边端头正好贴在剖面上，会露出一条亮线
+float rim = vSkirt > 0.0 ? 0.01 + length(fwidth(vWorld.xz)) : 0.0;
+if (abs(vWorld.x) > uMapSize.x * 0.5 - rim || abs(vWorld.z) > uMapSize.y * 0.5 - rim) discard;`
           : // 粗网格让出高清块覆盖的区域；接缝由高清块四周向下的裙边遮住（不用深度偏移，否则浅水岸线会随镜头跳动）
             `#include <clipping_planes_fragment>
 if (uPatch.w > 0.5 && all(lessThan(abs(vWorld.xz - uPatch.xy), vec2(uPatch.z * ${(0.5 - PATCH_LAP).toFixed(3)})))) discard;`,
@@ -139,15 +146,13 @@ if (uPatch.w > 0.5 && all(lessThan(abs(vWorld.xz - uPatch.xy), vec2(uPatch.z * $
       .replace(
         '#include <common>',
         `#include <common>
+${isPatch ? 'varying float vSkirt;' : ''}
 ${BAKED_GLSL}
 varying vec3 vWorld;
 uniform sampler2D uMask;
 uniform sampler2D uMask2;
 uniform float uVScale;
-uniform sampler2D uCloud;
-uniform vec4 uCloudRect;
-uniform float uCloudY;
-uniform float uCloudOn;
+${CLOUD_SHADOW_GLSL}
 uniform vec3 uSun;
 uniform float uDetail;
 uniform vec4 uPatch;
@@ -456,11 +461,8 @@ if (vWorld.y > 0.0 && uDetail > 0.0) {
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-if (uCloudOn > 0.5) {
-  vec3 L = normalize(uSun);
-  vec2 cp = vWorld.xz + L.xz / max(L.y, 0.08) * (uCloudY - vWorld.y);
-  float cd = texture2D(uCloud, (cp - uCloudRect.xy) / uCloudRect.zw).r;
-  float cs = 1.0 - 0.72 * smoothstep(0.05, 0.6, cd);
+{
+  float cs = 1.0 - 0.72 * cloudCover(vWorld, normalize(uSun));
   reflectedLight.directDiffuse *= cs;
   reflectedLight.directSpecular *= cs;
 }
@@ -470,6 +472,29 @@ if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow 
   }
   mat.customProgramCacheKey = () => 'terrain'
   mat.onBeforeCompile = compile(uniforms, false)
+  /**
+   * 阴影深度材质：与画出来的表面同样的顶点位移，否则阴影与地形错位。挖空与裁切也要一致——
+   * 近处的阴影贴图纹素只有几毫米，粗网格（折线近似）与高清块（多几层侵蚀细节）的高低差比它大，
+   * 高清块覆盖的地方若仍由粗网格投影，块上就是一片自遮挡的斑。所以粗网格在整块的范围里不投影（比着色时挖得大一圈：
+   * 搭接的那一圈里画出来的是两层中高的一层，由高清块一层投影，高出来的粗网格不会被它遮住），改由高清块自己投
+   */
+  const makeDepth = (u: TerrainUniforms, isPatch: boolean) => {
+    const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    depth.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, u)
+      injectVertex(sh, false, isPatch)
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec4 uPatch;\nuniform vec2 uMapSize;\nvarying vec3 vWorld;')
+        .replace(
+          '#include <clipping_planes_fragment>',
+          isPatch
+            ? '#include <clipping_planes_fragment>\nif (abs(vWorld.x) > uMapSize.x * 0.5 || abs(vWorld.z) > uMapSize.y * 0.5) discard;'
+            : '#include <clipping_planes_fragment>\nif (uPatch.w > 0.5 && all(lessThan(abs(vWorld.xz - uPatch.xy), vec2(uPatch.z * 0.5)))) discard;',
+        )
+    }
+    depth.customProgramCacheKey = () => (isPatch ? 'terrain-patch-depth' : 'terrain-depth')
+    return depth
+  }
   /** 视口高清块的材质：共用贴图与大部分 uniform，只换烘焙纹理与映射 */
   const makePatch = (baked: THREE.Texture, N: number) => {
     const pm = new THREE.MeshStandardMaterial({ map: color, roughnessMap: rough, roughness: 1, metalness: 0 })
@@ -482,13 +507,7 @@ if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow 
     }
     pm.customProgramCacheKey = () => 'terrain-patch'
     pm.onBeforeCompile = compile(pu, true)
-    return { mat: pm, uniforms: pu }
+    return { mat: pm, uniforms: pu, depth: makeDepth(pu, true) }
   }
-  // 阴影深度材质：同样的顶点位移，否则阴影与地形错位
-  const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-  depth.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms)
-    injectVertex(sh, false)
-  }
-  return { mat, uniforms, depth, makePatch }
+  return { mat, uniforms, depth: makeDepth(uniforms, false), makePatch }
 }
