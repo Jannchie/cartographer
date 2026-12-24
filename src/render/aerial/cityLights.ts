@@ -6,7 +6,10 @@ import { isSettlement, type World } from '../../gen/types'
  * 夜里的城市灯火：每座城市一簇暖色光点（都城最大最密），沿道路零星散着村落的灯，
  * 再给每座城市垫一团很淡的大光晕（城市上空被照亮的薄雾）。
  * 两个 THREE.Points（灯点、光晕各一次绘制），加法混合、不写深度，只在 level > 0 时画。
- * 光晕不做深度测试（点精灵只有一个深度，贴地时会被近处地面切出一道硬边），拉近到很大时淡出。
+ * 光晕是贴着城市的一层薄雾，不是一个球：镜头越平，点精灵在竖直方向压得越扁，中心只比地面高一点。
+ * 点精灵只有一个深度，照实测试会被城前的地面切出一道硬边，不测试又会隔着山透出来；
+ * 这里把深度朝镜头挪出光晕半径的一倍半再测试：光晕自己盖住的那片地面不切它，更靠前的山照常挡住它。
+ * 拉近到很大时淡出。
  * 每盏灯有自己的点亮阈值：黄昏时大城市先亮、小村后亮，破晓时次第熄灭。
  */
 
@@ -20,9 +23,16 @@ const VERT = /* glsl */ `
   varying float vB;
   varying float vHalo;
   varying float vWarm;
+  varying float vSquash;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
+    // 镜头俯角的正弦：俯视时光晕是圆的，平视时压扁
+    vSquash = aHalo > 0.5 ? mix(0.3, 1.0, abs(viewMatrix[1][2])) : 1.0;
+    if (aHalo > 0.5) {
+      vec4 fore = projectionMatrix * vec4(mv.xy, min(mv.z + aSize * 0.75, -0.06), 1.0);
+      gl_Position.z = fore.z / fore.w * gl_Position.w;
+    }
     // 点亮阈值：aSeed 小的先亮
     float on = smoothstep(aSeed * 0.7, aSeed * 0.7 + 0.3, uLevel);
     // 世界尺寸 → 像素；太小时保底 2 像素，亮度按面积折算（远看不会一片刺眼的亮点）
@@ -43,8 +53,10 @@ const FRAG = /* glsl */ `
   varying float vB;
   varying float vHalo;
   varying float vWarm;
+  varying float vSquash;
   void main() {
     vec2 q = gl_PointCoord - 0.5;
+    q.y /= vSquash;
     float r2 = dot(q, q) * 4.0;
     if (r2 > 1.0) discard;
     vec3 warm = mix(vec3(1.0, 0.42, 0.1), vec3(1.0, 0.66, 0.32), vWarm);
@@ -87,7 +99,6 @@ export class CityLights {
     })
     this.haloMat = this.mat.clone()
     this.haloMat.uniforms = this.mat.uniforms
-    this.haloMat.depthTest = false
     this.points = new THREE.Points(new THREE.BufferGeometry(), this.mat)
     this.halos = new THREE.Points(new THREE.BufferGeometry(), this.haloMat)
     for (const p of [this.points, this.halos]) {
@@ -166,8 +177,8 @@ export class CityLights {
         const core = Math.exp(-((x - cx) ** 2 + (z - cz) ** 2) / (R * R * 0.3))
         add(x, z, 0.045 + 0.035 * rand() + 0.03 * core, (0.5 + 0.9 * rand()) * (0.6 + 0.8 * core) * (cap ? 1.25 : 1), order + rand() * 0.25)
       }
-      // 城市上空的光晕：悬在城市上方（贴地的话会被近处的地面切掉一半）
-      add(cx, cz, R * (cap ? 7 : 6), cap ? 0.14 : 0.09, order, 1, R * 1.2)
+      // 城市上空的光晕：中心比地面略高（盖过城里的屋顶与城外的缓坡）
+      add(cx, cz, R * (cap ? 7 : 6), cap ? 0.14 : 0.09, order, 1, R * 0.4)
     }
     // 道路沿线：零星的村落
     for (const r of world.roads ?? []) {

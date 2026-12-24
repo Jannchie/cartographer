@@ -195,8 +195,10 @@ const DOF_FRAG = /* glsl */ `
     // 没有几何体的地方当作远景
     return d >= 1.0 ? uFar : -perspectiveDepthToViewZ(d, uNear, uFar);
   }
-  // 焦点前后留一段清晰带，再平滑过渡到虚化（真实镜头的焦深极浅，沙盘上只剩一条线是清楚的）
+  // 焦点前后留一段清晰带，再平滑过渡到虚化（真实镜头的焦深极浅，沙盘上只剩一条线是清楚的）。
+  // 天空不虚化：它是一片平滑的渐变，糊不糊看不出来，夜里的星星却会被摊成一个个大光斑
   float coc(float z) {
+    if (z >= uFar) return 0.0;
     float d = abs(1.0 - uFocus / z);
     return min(uMaxCoc, uAperture * max(0.0, d - 0.07) * smoothstep(0.07, 0.2, d));
   }
@@ -637,6 +639,21 @@ export class PostPipeline {
     this.accMat.uniforms.uSize.value.set(w, h)
     this.final.uniforms.uAberration.value = (this.aberration * h) / 1000
     this.reset()
+  }
+
+  /**
+   * 出第一帧之前把着色器都编译好（驱动在后台并行编译，不占主线程）：场景的材质、后期各道，外加 extra 里的全屏材质。
+   * 着色器按画到哪里（线性的中间目标还是画布）分别编译，所以要先换上真正的渲染目标，否则首帧又得同步重编一遍
+   */
+  async warmUp(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, extra: THREE.Material[] = []) {
+    const passes = [this.comp, this.dof, this.accMat, this.down, this.up, ...(this.aoMat ? [this.aoMat] : []), ...extra]
+    const prev = renderer.getRenderTarget()
+    renderer.setRenderTarget(this.sceneRT)
+    const jobs = [renderer.compileAsync(scene, camera), ...passes.map((m) => this.fs.compile(renderer, m))]
+    renderer.setRenderTarget(null)
+    jobs.push(this.fs.compile(renderer, this.final))
+    renderer.setRenderTarget(prev)
+    await Promise.all(jobs).catch(() => undefined)
   }
 
   /** 场景、光照或参数变了：丢掉累积的历史 */

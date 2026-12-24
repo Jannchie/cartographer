@@ -6,7 +6,7 @@ import type { MapLabel, Settlement } from '../../settlement/types'
 import { isTypingTarget } from '../keys'
 import { PostPipeline } from '../aerial/post'
 import type { GpuTimer } from '../aerial/gpuTimer'
-import { adaptMotionScale, createCanvasRenderer, fitCanvas, intervalCost, PerfOverlay, SlowGuard } from '../aerial/stage'
+import { createCanvasRenderer, fitCanvas, MotionScaler, PerfOverlay, watchContext } from '../aerial/stage'
 import { QUALITIES, type Look, type QualityId } from '../aerial/looks'
 import { Diorama } from '../aerial/diorama'
 import { daylight, type Daylight } from '../aerial/daylight'
@@ -72,6 +72,8 @@ const RISE = 0.45
 const DETAIL_IDLE = 350
 /** 对焦缓动的时间常数（秒） */
 const FOCUS_TAU = 0.12
+/** 近级阴影方框的最小半边长（米） */
+const SHADOW_NEAR_MIN = 16
 
 const deep = (o: THREE.Object3D) =>
   o.traverse((c) => {
@@ -135,7 +137,7 @@ export class TownScene {
   private riseAt = 0
   private riseDur = RISE
   /** 地面贴图：正在画的人口、下一个要画的人口、上次重画的耗时 */
-  private paint = { busy: false, next: -1, shown: -1, cost: 0, timer: 0 }
+  private paint: { busy: boolean; next: number; shown: number; st: Settlement | null; cost: number; timer: number } = { busy: false, next: -1, shown: -1, st: null, cost: 0, timer: 0 }
   private opts: Town3DOptions
   private raf = 0
   private active = false
@@ -151,8 +153,7 @@ export class TownScene {
   private lastMove = 0
   private detailTimer = 0
   private bakeTimer = 0
-  private motionScale = 1
-  private slow = new SlowGuard()
+  private motion = new MotionScaler()
   /** 缩放降到底仍然卡：交给界面降一档画质 */
   onSlow: (() => void) | null = null
   private lastScale = 0
@@ -270,17 +271,16 @@ export class TownScene {
     const onShow = (e: PageTransitionEvent) => {
       if (e.persisted) this.renderer.forceContextRestore()
     }
-    // 上下文丢失（显卡驱动重置、标签页太多被回收）：拦下默认行为才会有恢复事件；恢复后贴图与缓冲由 three.js 重新上传，
-    // 这里把阴影贴图、表面高度场这些"画出来的"重画一遍
-    const onLost = (e: Event) => e.preventDefault()
-    const onRestored = () => {
-      this.shadows.invalidate()
-      this.post.reset()
-      this.scheduleBake(0)
-      this.invalidate()
-    }
-    el.addEventListener('webglcontextlost', onLost)
-    el.addEventListener('webglcontextrestored', onRestored)
+    // 上下文恢复（见 aerial/stage.ts 的 watchContext）：把展台的环境图、阴影贴图、表面高度场这些"画出来的"重画一遍
+    this.disposers.push(
+      watchContext(this.renderer, this.timer, () => {
+        this.diorama.restore()
+        this.shadows.restore()
+        this.post.reset()
+        this.scheduleBake(0)
+        this.invalidate()
+      }),
+    )
     window.addEventListener('keydown', onKey)
     window.addEventListener('pagehide', onHide)
     window.addEventListener('pageshow', onShow)
@@ -393,7 +393,7 @@ export class TownScene {
       K: this.K,
     })
     // 高处留出最高的塔、阁（约 90 米）
-    this.shadows.setExtent(hx, hz, floor, (hi + 90) * this.K, this.K)
+    this.shadows.setExtent(hx, hz, floor, (hi + 90) * this.K, SHADOW_NEAR_MIN * this.K)
     this.applyShadowSoft()
     this.post.setAO({ radius: 3.2 * this.K, intensity: 1, amount: 0.85 })
     this.focus.snap = true
@@ -406,8 +406,11 @@ export class TownScene {
     for (const m of this.chunks) m.material = detailed ? this.bldMat : this.bldLite
     if (!detailed && this.chunks.length) {
       const probe = new THREE.Mesh(this.chunks[0].geometry, this.bldMat)
-      void this.renderer
-        .compileAsync(probe, this.camera, this.scene)
+      const prev = this.renderer.getRenderTarget()
+      this.renderer.setRenderTarget(this.post.sceneRT)
+      const job = this.renderer.compileAsync(probe, this.camera, this.scene)
+      this.renderer.setRenderTarget(prev)
+      void job
         .catch(() => undefined)
         .then(() => {
           if (this.hist !== hist) return
@@ -416,7 +419,7 @@ export class TownScene {
           this.invalidate()
         })
     }
-    await this.renderer.compileAsync(this.scene, this.camera).catch(() => undefined)
+    await this.post.warmUp(this.renderer, this.scene, this.camera, this.probe ? [this.probe.mat] : [])
     if (this.hist !== hist) return
     this.ready = true
     this.paintGround(pop, st)
@@ -476,7 +479,9 @@ export class TownScene {
     clearTimeout(this.paint.timer)
     clearTimeout(this.bakeTimer)
     this.bakeTimer = 0
-    this.paint = { busy: false, next: -1, shown: -1, cost: 0, timer: 0 }
+    this.paint = { busy: false, next: -1, shown: -1, st: null, cost: 0, timer: 0 }
+    clearTimeout(this.sharpenTimer)
+    this.draft = false
   }
 
   /**
@@ -492,6 +497,9 @@ export class TownScene {
     this.riseDur = Math.max(0.05, dur)
     this.shadows.invalidate()
     this.invalidate()
+    // 拖动、回放时一次接一次：先铺半幅的草图，停下来再补清晰的
+    this.draft = this.riseAt - this.seekAt < 400
+    this.seekAt = this.riseAt
     this.requestPaint(pop)
   }
 
@@ -502,6 +510,23 @@ export class TownScene {
     if (!this.hist) return
     this.paint.shown = -1
     this.requestPaint(this.u.uPop.value)
+  }
+
+  private seekAt = -Infinity
+  /** 地面贴图现在按草图画（传一整幅到显存要上百毫秒，连着变时跟不上） */
+  private draft = false
+  private sharpenTimer = 0
+  private sharpen() {
+    clearTimeout(this.sharpenTimer)
+    this.sharpenTimer = window.setTimeout(() => {
+      if (!this.hist) return
+      if (performance.now() - this.seekAt < 350 || this.paint.timer) return this.sharpen()
+      this.draft = false
+      // 画着的就是这一刻的：只按清晰的尺寸重新栅格化，快照、注记都不用重来
+      const { st, shown, next } = this.paint
+      if (st && shown === next) this.paintGround(shown, st)
+      else this.requestPaint(next)
+    }, 200)
   }
 
   private requestPaint(pop: number) {
@@ -525,8 +550,10 @@ export class TownScene {
   }
 
   private paintGround(pop: number, st: Settlement) {
-    this.paint.cost = this.ground.paint(st, this.style)
+    this.paint.cost = this.ground.paint(st, this.style, this.draft)
+    if (this.draft) this.sharpen()
     this.paint.shown = pop
+    this.paint.st = st
     this.invalidate()
   }
 
@@ -678,10 +705,12 @@ export class TownScene {
       this.u.uT.value = k * k * (3 - 2 * k)
       this.shadows.invalidate()
       this.post.reset()
-      this.focus.dirty = true
       busy = true
-      // 过渡走完后表面高度场要重新烘焙（等时间轴停稳）
-      if (k >= 1) this.scheduleBake(400)
+      // 过渡走完后重新测距、烘焙表面高度场（等时间轴停稳）。过渡中不测：读回要等显存里排着的地面贴图传完，拖时间轴时每帧卡上百毫秒
+      if (k >= 1) {
+        this.focus.dirty = true
+        this.scheduleBake(400)
+      }
     }
     const moved = this.post.cameraChanged(this.camera)
     if (moved) {
@@ -698,7 +727,7 @@ export class TownScene {
     this.labels.update(this.camera, this.rig.distance, this.field, this.K)
     this.perf.tick(
       this.renderer.domElement,
-      () => ` · 移动缩放 ${this.motionScale.toFixed(2)}`,
+      () => ` · 移动缩放 ${this.motion.value.toFixed(2)}`,
       () => {
         const info = this.renderer.info.render
         return [`绘制 ${info.calls} 次 · ${(info.triangles / 1000).toFixed(0)}k 三角形 · 地面重画 ${this.paint.cost.toFixed(0)} ms`]
@@ -750,7 +779,7 @@ export class TownScene {
     // 贴近到百米以内再收一些——眼前就是主体，前后景的虚化要克制
     const meters = f.dist / this.K
     const aperture = this.opts.dof * 22 * Math.min(1.8, Math.sqrt(60 / f.dist)) * (0.5 + 0.5 * Math.min(1, meters / 160))
-    const scale = moved ? this.motionScale : 1
+    const scale = moved ? this.motion.value : 1
     this.lastScale = moved ? scale : 0
     this.trees?.update(cam)
     this.shadows.setFrame(moved ? 0 : this.post.samples)
@@ -771,11 +800,8 @@ export class TownScene {
 
   /** 按一帧移动中的实测耗时调节缩放（同世界沙盘，目标 60 fps） */
   private adaptScale(ms: number, scale: number, interval = false) {
-    if (interval && ms > 400) return
     const target = 1000 / 60
-    const min = this.quality.minScale
-    if (this.slow.feed(ms, scale, min)) this.onSlow?.()
-    this.motionScale = adaptMotionScale(this.motionScale, interval ? intervalCost(ms, target) : ms, scale, target, min)
+    if (this.motion.feed(ms, scale, { target, min: this.quality.minScale, interval })) this.onSlow?.()
   }
 
   /** 地面高清块跟着视点（镜头停稳后）：一次画一级，还有没画的再醒一帧接着画 */

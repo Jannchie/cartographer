@@ -6,13 +6,13 @@ import { createTerrainMaterial, type TerrainUniforms } from './aerial/terrainMat
 import { VolumetricClouds } from './aerial/volumetric'
 import { PostPipeline } from './aerial/post'
 import type { GpuTimer } from './aerial/gpuTimer'
-import { adaptMotionScale, createCanvasRenderer, fitCanvas, intervalCost, PerfOverlay, SlowGuard } from './aerial/stage'
+import { createCanvasRenderer, fitCanvas, MotionScaler, PerfOverlay, watchContext } from './aerial/stage'
 import { CameraTour, type TourPoi } from './aerial/tour'
 import { QUALITIES, type Look, type QualityId } from './aerial/looks'
 import { CameraRig } from './aerial/cameraRig'
 import { Diorama } from './aerial/diorama'
 import { shoreRelief } from './aerial/lakeShore'
-import { installShadowRotation, rotateShadow } from './aerial/softShadow'
+import { SunShadows } from './town3d/sunShadows'
 import { TerrainBake } from './aerial/bake'
 import { RoadMask } from './aerial/roads3d'
 import { buildBridges } from './aerial/bridges'
@@ -47,7 +47,7 @@ export interface View3DOptions {
   roads: boolean
   /** 画质档位：像素比、MSAA、阴影贴图、云的步进、泛光、累积帧数 */
   quality: QualityId
-  /** 阴影柔和度（按 4096 阴影贴图的纹素计，换画质时软硬不变） */
+  /** 阴影柔和度：半影宽度按场景尺寸（每一档 SHADOW_PENUMBRA 个单位），换画质、缩放时软硬不变 */
   shadowSoftness: number
   /** 成片观感：调色与胶片模拟 */
   look: Look
@@ -59,6 +59,10 @@ const CLOUD_FOG = 0.0036
 const SX = 100
 /** 昼夜循环中主光方向转过这么多（弧度）才重画阴影贴图（约 0.6°） */
 const SHADOW_STEP = 0.0105
+/** 阴影柔和度每一档的半影宽度（场景单位）：微缩的树高约 0.1~0.18，半影要比它小得多，影子才立得住 */
+const SHADOW_PENUMBRA = 0.0015
+/** 近级阴影方框的最小半边长（场景单位）：巡览的近景比手动能推到的还近 */
+const SHADOW_NEAR_MIN = 1.5
 
 /**
  * 3D 立体沙盘：地形网格 + 水面 + 河流 + 侧面剖面，
@@ -71,6 +75,8 @@ export class Scene3D {
   /** 镜头：视角控件直接用它 */
   readonly rig: CameraRig
   readonly controls: OrbitControls
+  /** 主光与三级阴影（见 town3d/sunShadows.ts）：全图一级之外，视点附近另有两级细的，拉近后微缩的树和房子才有影子 */
+  private shadows: SunShadows
   private sun: THREE.DirectionalLight
   private hemi: THREE.HemisphereLight
   private group = new THREE.Group()
@@ -80,6 +86,9 @@ export class Scene3D {
   private waterMat: THREE.ShaderMaterial | null = null
   private heightTex: THREE.DataTexture | null = null
   private tempTex: THREE.DataTexture | null = null
+  /** 地表颜色与粗糙度（画布贴图）：材质不拥有贴图，换世界时要单独释放 */
+  private colorTex: THREE.CanvasTexture | null = null
+  private roughTex: THREE.CanvasTexture | null = null
   private maskTex: THREE.DataTexture | null = null
   private mask2Tex: THREE.DataTexture | null = null
   private terrainU: TerrainUniforms | null = null
@@ -115,8 +124,7 @@ export class Scene3D {
   /** 性能读数（按 P 开关）：帧率、GPU 耗时（EXT_disjoint_timer_query_webgl2） */
   private perf: PerfOverlay
   /** 动态分辨率：镜头移动时的渲染缩放（按 GPU 耗时调节）；lastScale 为上一帧移动时用的缩放，静止为 0 */
-  private motionScale = 1
-  private slow = new SlowGuard()
+  private motion = new MotionScaler()
   /** 缩放降到底仍然卡：交给界面降一档画质 */
   onSlow: (() => void) | null = null
   private lastScale = 0
@@ -172,20 +180,8 @@ export class Scene3D {
     this.rig = new CameraRig(this.camera, this.renderer.domElement, touch)
     this.controls = this.rig.controls
 
-    installShadowRotation()
-    this.sun = new THREE.DirectionalLight(0xfff1dc, 3.1)
-    this.sun.castShadow = true
-    const sc = this.sun.shadow.camera
-    sc.left = -70
-    sc.right = 70
-    sc.top = 70
-    sc.bottom = -70
-    sc.near = 1
-    sc.far = 400
-    this.sun.shadow.bias = -0.0004
-    this.sun.shadow.normalBias = 0.04
-    this.scene.add(this.sun)
-    this.scene.add(this.sun.target)
+    this.shadows = new SunShadows(this.scene)
+    this.sun = this.shadows.sun
     this.hemi = new THREE.HemisphereLight(0xc4d7ea, 0x5b4a3a, 0.9)
     this.scene.add(this.hemi)
     this.scene.add(this.group)
@@ -214,6 +210,7 @@ export class Scene3D {
     })
 
     new ResizeObserver(() => this.resize()).observe(container)
+    watchContext(this.renderer, this.timer, () => this.restoreContext())
     this.applyQuality()
     this.post.setLook(this.opts.look)
     this.updateSun()
@@ -239,7 +236,7 @@ export class Scene3D {
       requestAnimationFrame(loop)
       this.trackRefresh(now)
       this.rig.enabled = this.active && !this.tour.active
-      if (!this.active) return
+      if (!this.active || this.warming) return
       const dt = this.lastRaf2 ? (now - this.lastRaf2) / 1000 : 0
       this.lastRaf2 = now
       if (this.opts.dayCycle && this.world) this.advanceTime(Math.min(dt, 0.1), now)
@@ -266,7 +263,7 @@ export class Scene3D {
       this.minis.update(this.camera.position)
       this.renderFrame()
       this.timer.frameEnd()
-      this.perf.tick(this.renderer.domElement, () => ` · 刷新 ${(1000 / this.refreshMs).toFixed(0)} Hz · 移动缩放 ${this.motionScale.toFixed(2)}`)
+      this.perf.tick(this.renderer.domElement, () => ` · 刷新 ${(1000 / this.refreshMs).toFixed(0)} Hz · 移动缩放 ${this.motion.value.toFixed(2)}`)
       this.updateLabels()
     }
     requestAnimationFrame(loop)
@@ -446,11 +443,15 @@ export class Scene3D {
     // 焦点越近弥散圆越大（固定镜头拍更小的物体），拉近时微缩感更强
     const aperture = this.opts.dof * 22 * Math.min(1.25, Math.sqrt(60 / focus))
     // 移动中缩小渲染，静止时全分辨率累积成片
-    const scale = moved ? this.motionScale : 1
+    const scale = moved ? this.motion.value : 1
     this.lastScale = moved ? scale : 0
     this.timer.tag = this.lastScale
     this.lights.viewportHeight = this.container.clientHeight * this.renderer.getPixelRatio() * scale
-    rotateShadow(this.sun, moved ? 0 : this.post.samples)
+    // 近、中两级阴影跟着视点；重画与否不动累积（镜头动了累积本来就重来，内容变了由改动处重来，昼夜循环则不打断）。
+    // 地形每画一级阴影就是整张网格：镜头在动、昼夜在走时一帧只画一级，静止时一次画完再累积
+    this.shadows.fit(this.controls.target, this.rig.distance)
+    this.shadows.setFrame(moved ? 0 : this.post.samples)
+    this.shadows.flush(this.renderer, moved || this.opts.dayCycle ? 1 : 3)
     if (this.clouds) this.clouds.march.uniforms.uView.value = this.rig.distance
     this.post.render(this.renderer, this.scene, cam, focus, aperture, this.opts.clouds ? this.clouds : null, this.timer, scale)
   }
@@ -467,12 +468,8 @@ export class Scene3D {
 
   /** 按一帧移动中的实测耗时调节缩放（interval：ms 是帧间隔而不是 GPU 耗时），目标是显示器的刷新间隔，最高按 120 Hz（再高不值得拿清晰度换）；巡览是持续运动，以 60 fps 为目标，画面优先 */
   private adaptScale(ms: number, scale: number, interval = false) {
-    // 帧间隔里混着停顿（切走页签、长任务）：太长的不算
-    if (interval && ms > 400) return
     const target = Math.max(this.refreshMs, this.tour.active ? 1000 / 60 : 1000 / 120)
-    const min = this.quality.minScale
-    if (this.slow.feed(ms, scale, min)) this.onSlow?.()
-    this.motionScale = adaptMotionScale(this.motionScale, interval ? intervalCost(ms, target) : ms, scale, target, min)
+    if (this.motion.feed(ms, scale, { target, min: this.quality.minScale, interval })) this.onSlow?.()
   }
 
   private resize() {
@@ -515,28 +512,20 @@ export class Scene3D {
     const q = this.quality
     const cap = this.renderer.capabilities
     this.post.setQuality(q, cap.maxSamples)
-    const size = Math.min(q.shadowMap, cap.maxTextureSize)
-    const sh = this.sun.shadow
-    if (sh.mapSize.x !== size) {
-      sh.mapSize.set(size, size)
-      sh.map?.dispose()
-      sh.map = null
-      this.renderer.shadowMap.needsUpdate = true
-    }
+    this.shadows.setSize(Math.min(q.shadowMap, cap.maxTextureSize))
     if (this.clouds) {
       this.clouds.march.uniforms.uSteps.value = q.cloudSteps
       this.clouds.scale = q.cloudScale
     }
     this.minis.setDensity(q.trees)
-    this.renderer.shadowMap.needsUpdate = true
+    this.shadows.invalidate()
     this.applyShadow()
     this.resize()
   }
 
-  /** 阴影软硬：PCF 半径以纹素计，按阴影贴图尺寸换算成同样的世界尺度。只影响采样，不必重画阴影贴图 */
+  /** 阴影软硬：半影宽度按场景尺寸给（月光的更柔），各级换算成自己的纹素数。只影响采样，不必重画阴影贴图 */
   private applyShadow() {
-    // 月光的阴影更柔
-    this.sun.shadow.radius = Math.max(1, (this.opts.shadowSoftness * this.dl.shadowSoft * this.sun.shadow.mapSize.x) / 4096)
+    this.shadows.setPenumbra(this.opts.shadowSoftness * this.dl.shadowSoft * SHADOW_PENUMBRA)
     this.post.reset()
   }
 
@@ -548,7 +537,7 @@ export class Scene3D {
     for (const c of this.group.children)
       if (c.userData.bridge && c.visible !== !!roadsOn) {
         c.visible = !!roadsOn
-        this.renderer.shadowMap.needsUpdate = true
+        this.shadows.invalidate()
       }
     if (this.terrainU) this.terrainU.uRoadOn.value = roadsOn
     if (this.waterMat) this.waterMat.uniforms.uRoadOn.value = roadsOn
@@ -566,8 +555,8 @@ export class Scene3D {
   /**
    * 按当前时刻铺开整套光照（aerial/daylight.ts 算好的数值分发给各个材质）。
    * immediate：累积重来，主光方向有任何变化都立即重画阴影贴图；昼夜循环逐帧推进时为 false——
-   * 阴影只在主光转过 SHADOW_STEP 或日月交接时重画，累积不打断。
-   * 阴影贴图只取决于主光方向与投影物（地形、剖面、底座、桥），
+   * 阴影只在主光转过 SHADOW_STEP 或日月交接时重画（其间只转照射方向，着色不跳），累积不打断。
+   * 阴影贴图只取决于主光方向与投影物（地形、剖面、底座、桥、微缩的树和城），
    * 霾、云、景深、展台、阴影软硬等选项不改变它，不重画。
    */
   private applyDaylight(immediate: boolean) {
@@ -575,21 +564,20 @@ export class Scene3D {
     const softChanged = dl.shadowSoft !== this.dl.shadowSoft
     this.dl = dl
     const d = dl.keyDir
+    // 主光：白天是太阳，夜里是月亮（同一盏投影的平行光）
     if (dl.moonKey !== this.shadowMoon || (immediate ? !this.shadowDir.equals(d) : this.shadowDir.angleTo(d) > SHADOW_STEP)) {
-      this.renderer.shadowMap.needsUpdate = true
+      this.shadows.setDirection(d)
       this.shadowDir.copy(d)
       this.shadowMoon = dl.moonKey
-    }
+    } else this.shadows.aim(d)
     if (immediate) this.post.reset()
-    if (softChanged) this.sun.shadow.radius = Math.max(1, (this.opts.shadowSoftness * dl.shadowSoft * this.sun.shadow.mapSize.x) / 4096)
-    // 主光：白天是太阳，夜里是月亮（同一盏投影的平行光）
-    this.sun.position.copy(d).multiplyScalar(150)
-    this.sun.target.position.set(0, 0, 0)
+    if (softChanged) this.shadows.setPenumbra(this.opts.shadowSoftness * dl.shadowSoft * SHADOW_PENUMBRA)
     this.sun.color.copy(dl.keyColor)
     this.sun.intensity = dl.keyIntensity
     this.hemi.color.copy(dl.hemiSky)
     this.hemi.groundColor.copy(dl.hemiGround)
-    this.hemi.intensity = dl.hemiIntensity
+    // 夜里天光补足一些：背着月光的山坡、针叶林不至于糊成一片死黑
+    this.hemi.intensity = dl.hemiIntensity * (1 + 0.9 * dl.night)
     // 水面的高光：太阳，或夜里月亮的一道碎银
     const glint = dl.moonKey ? 0.22 * dl.moonUp : 1
     if (this.waterMat) {
@@ -629,6 +617,27 @@ export class Scene3D {
   /** 最近一次烘焙的地表高度采样（读回按块缓存，重建几何前一直有效） */
   private bakedFn: ((x: number, z: number) => number) | null = null
 
+  /** 提前算好的岸线起伏与材质遮罩（见 prepare），setWorld 取走；世界换掉了没用上的随它一起回收 */
+  private prepared = new WeakMap<World, { done: Promise<void>; maps?: { relief: Float32Array; mask: Uint8Array; detail: Uint8Array } }>()
+  /** setWorld 之前先分几帧把它要的几份贴图数据算好：不碰场景，中间页面照常响应。同一个世界只算一遍 */
+  prepare(world: World): Promise<void> {
+    const had = this.prepared.get(world)
+    if (had) return had.done
+    const pause = () => new Promise((r) => setTimeout(r, 0))
+    const compute = async () => {
+      await pause()
+      const relief = shoreRelief(world)
+      await pause()
+      const mask = buildMaterialMask({ ...world, elevation: relief })
+      await pause()
+      job.maps = { relief, mask, detail: buildDetailMask(world) }
+      await pause()
+    }
+    const job: { done: Promise<void>; maps?: { relief: Float32Array; mask: Uint8Array; detail: Uint8Array } } = { done: compute() }
+    this.prepared.set(world, job)
+    return job.done
+  }
+
   setWorld(world: World, color: HTMLCanvasElement, rough: HTMLCanvasElement, rivers: SmoothRiver[] = []) {
     this.stopTour()
     this.riverList = rivers
@@ -646,6 +655,8 @@ export class Scene3D {
         else mat?.dispose()
       })
     }
+    // 阴影用的深度材质挂在网格上而不在 material 里，上面的遍历释放不到
+    this.terrain?.customDepthMaterial?.dispose()
     this.heightTex?.dispose()
     // 烘焙器绑着旧世界的高度纹理：网格尺寸相同也不能复用
     this.bake?.dispose()
@@ -654,7 +665,9 @@ export class Scene3D {
     this.riverMat = null
 
     const { W, H } = world
-    this.relief = shoreRelief(world)
+    const pre = this.prepared.get(world)?.maps
+    this.prepared.delete(world)
+    this.relief = pre?.relief ?? shoreRelief(world)
     const ht = new THREE.DataTexture(this.relief as Float32Array<ArrayBuffer>, W, H, THREE.RedFormat, THREE.FloatType)
     ht.magFilter = THREE.LinearFilter
     ht.minFilter = THREE.LinearFilter
@@ -668,21 +681,25 @@ export class Scene3D {
     tt.needsUpdate = true
     this.tempTex = tt
 
+    this.colorTex?.dispose()
     const colorTex = new THREE.CanvasTexture(color)
     colorTex.colorSpace = THREE.SRGBColorSpace
     colorTex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
     colorTex.flipY = false
+    this.colorTex = colorTex
+    this.roughTex?.dispose()
     const roughTex = new THREE.CanvasTexture(rough)
     roughTex.flipY = false
+    this.roughTex = roughTex
     this.maskTex?.dispose()
-    this.mask = buildMaterialMask({ ...world, elevation: this.relief })
+    this.mask = pre?.mask ?? buildMaterialMask({ ...world, elevation: this.relief })
     const mk = new THREE.DataTexture(this.mask, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
     mk.magFilter = THREE.LinearFilter
     mk.minFilter = THREE.LinearFilter
     mk.needsUpdate = true
     this.maskTex = mk
     this.mask2Tex?.dispose()
-    const mk2 = new THREE.DataTexture(buildDetailMask(world), W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
+    const mk2 = new THREE.DataTexture((pre?.detail ?? buildDetailMask(world)) as Uint8Array<ArrayBuffer>, W, H, THREE.RGBAFormat, THREE.UnsignedByteType)
     mk2.magFilter = THREE.LinearFilter
     mk2.minFilter = THREE.LinearFilter
     mk2.needsUpdate = true
@@ -696,6 +713,9 @@ export class Scene3D {
       const pm = makePatch(bake.rt.texture, PATCH_N)
       this.patchGeo ??= patchGeometry(PATCH_N)
       const mesh = new THREE.Mesh(this.patchGeo, pm.mat)
+      // 高清块自己投影：它覆盖的地方粗网格不投（见 terrainMaterial.ts 的深度材质）
+      mesh.customDepthMaterial = pm.depth
+      mesh.castShadow = true
       mesh.receiveShadow = true
       mesh.frustumCulled = false
       mesh.visible = false
@@ -795,7 +815,7 @@ export class Scene3D {
       u.uBaked.value = this.bake.rt.texture
       u.uGSize.value.set(GW, GH)
     }
-    this.renderer.shadowMap.needsUpdate = true
+    this.shadows.invalidate()
     this.water!.geometry.dispose()
     this.water!.geometry = this.waterGeometry(w, vs)
     this.waterMat!.uniforms.uVScale.value = vs
@@ -812,6 +832,10 @@ export class Scene3D {
     const hx = SX / 2
     const hz = this.SZ / 2
     const floor = this.diorama.tableY
+    // 阴影的范围：自桌面到最高的山顶，上面留出微缩的树与城楼
+    let peak = 0
+    for (const h of this.relief) if (h > peak) peak = h
+    this.shadows.setExtent(hx, hz, floor, peak * vs + 1, SHADOW_NEAR_MIN)
     const ground = (x: number, z: number) => (Math.abs(x) <= hx && Math.abs(z) <= hz ? Math.max(0, this.heightAt(x, z)) : floor)
     // 地面之上只有微缩的树和房子：包络取树高，不逐棵求交
     this.rig.setWorld({ ground, field: { ceiling: (x, z) => ground(x, z) + 0.15, raycast: () => -1 }, hx, hz, floor, top: 1, K: RIG_K })
@@ -821,6 +845,36 @@ export class Scene3D {
     this.buildPlaces()
     this.buildClouds()
     this.applyLook()
+    this.warm = this.warmUp()
+  }
+
+  /**
+   * 上下文恢复之后（见 aerial/stage.ts 的 watchContext）：烘焙的地形、河谷下切、道路遮罩、环境图、阴影贴图都是画出来的，
+   * 内容全没了。按重建几何的路子从头画一遍（桥、剖面、地点读回的高度也跟着重来）；高清块先收起，等镜头停稳自己重新烘焙
+   */
+  private restoreContext() {
+    this.diorama.restore()
+    this.shadows.restore()
+    const w = this.world
+    if (w && this.roadMask && this.terrainU) {
+      this.roadMask.renderRoads(this.renderer, w, new THREE.Vector2(SX, this.SZ))
+      if (this.patch) this.patch.mesh.visible = false
+      this.terrainU.uPatch.value.w = 0
+      this.rebuildGeometry()
+    }
+    this.post.reset()
+  }
+
+  /** 着色器编译好、可以出图时兑现 */
+  warm: Promise<void> = Promise.resolve()
+  private warming = 0
+  /** 换了世界：材质都是新的，在后台编译完再接着出帧（期间画布留着上一帧） */
+  private async warmUp() {
+    this.warming++
+    await this.post.warmUp(this.renderer, this.scene, this.camera, this.clouds ? [this.clouds.march] : [])
+    this.warming--
+    this.post.reset()
+    this.lastInteract = performance.now()
   }
 
   /** 世界坐标 → 格坐标 */
@@ -842,6 +896,7 @@ export class Scene3D {
       if (p.mesh.visible) {
         p.mesh.visible = false
         u.uPatch.value.w = 0
+        this.shadows.invalidate()
       }
       return
     }
@@ -861,6 +916,8 @@ export class Scene3D {
     p.u.uBOrigin.value.set(cx, cz)
     p.u.uBMapSize.value.set(S, S)
     u.uPatch.value.set(cx, cz, S, 1)
+    // 投影的几何换了（粗网格让出这一块、高清块顶上）：阴影贴图跟着重画
+    this.shadows.invalidate()
     this.post.reset()
     Object.assign(p, { cx, cz, S, vs })
     p.mesh.visible = true
@@ -1026,29 +1083,46 @@ export class Scene3D {
     return g
   }
 
-  /** 沙盘四周的剖面：岩层 + 海水截面（aTop 为该列地表 / 海床高度），岩层底面在 base */
+  /**
+   * 沙盘四周的剖面：岩层 + 海水截面（aTop 为该列地表 / 海床高度），岩层底面在 base。
+   * 墙顶取烘焙好的地表高度（整条边一次读回），取样点就是地形网格边上的顶点：直接用世界的高度的话，
+   * 陡岸贴着沙盘边的地方与画出来的地表（B 样条、侵蚀、河谷下切）差出一截，墙顶高出地面、露着一道边
+   */
   private skirts(w: World, vs: number, base: number): THREE.Object3D[] {
-    const { W, H, elevation: e } = w
+    const bake = this.bake!
+    const strip = (x0: number, y0: number, sw: number, sh: number) => {
+      const d = new Float32Array(sw * sh * 4)
+      this.renderer.readRenderTargetPixels(bake.rt, x0, y0, sw, sh, d)
+      return d
+    }
+    // 烘焙纹理的边 → 网格边上第 k 个顶点的高度（两者分辨率不同，沿边线性取样，与顶点着色器里的取法一致）
+    const along = (d: Float32Array, n: number, count: number) => (k: number) => {
+      const t = (k / (count - 1)) * (n - 1)
+      const i = Math.min(n - 2, Math.floor(t))
+      return (d[i * 4] + (d[(i + 1) * 4] - d[i * 4]) * (t - i)) * vs
+    }
+    const { GW, GH } = this.meshDims(w)
+    const hx = SX / 2
+    const hz = this.SZ / 2
+    const north = along(strip(0, 0, bake.GW, 1), bake.GW, GW)
+    const south = along(strip(0, bake.GH - 1, bake.GW, 1), bake.GW, GW)
+    const west = along(strip(0, 0, 1, bake.GH), bake.GH, GH)
+    const east = along(strip(bake.GW - 1, 0, 1, bake.GH), bake.GH, GH)
     const rockPos: number[] = []
     const rockTop: number[] = []
     const seaPos: number[] = []
     const seaTop: number[] = []
-    const edges: [number, number][][] = [
-      Array.from({ length: W }, (_, x) => [x, 0]),
-      Array.from({ length: W }, (_, x) => [W - 1 - x, H - 1]),
-      Array.from({ length: H }, (_, y) => [0, H - 1 - y]),
-      Array.from({ length: H }, (_, y) => [W - 1, y]),
+    // 四条边依次首尾相接：[x, z, 地表高度]
+    const edges: [number, number, number][][] = [
+      Array.from({ length: GW }, (_, k) => [(k / (GW - 1)) * SX - hx, -hz, north(k)]),
+      Array.from({ length: GW }, (_, k) => [hx - (k / (GW - 1)) * SX, hz, south(GW - 1 - k)]),
+      Array.from({ length: GH }, (_, k) => [-hx, hz - (k / (GH - 1)) * this.SZ, west(GH - 1 - k)]),
+      Array.from({ length: GH }, (_, k) => [hx, (k / (GH - 1)) * this.SZ - hz, east(k)]),
     ]
-    const dx = SX / (W - 1)
-    const dz = this.SZ / (H - 1)
     for (const edge of edges) {
       for (let k = 0; k < edge.length - 1; k++) {
-        const [x0, y0] = edge[k]
-        const [x1, y1] = edge[k + 1]
-        const X0 = x0 * dx - SX / 2, Z0 = y0 * dz - this.SZ / 2
-        const X1 = x1 * dx - SX / 2, Z1 = y1 * dz - this.SZ / 2
-        const h0 = e[y0 * W + x0] * vs
-        const h1 = e[y1 * W + x1] * vs
+        const [X0, Z0, h0] = edge[k]
+        const [X1, Z1, h1] = edge[k + 1]
         quad(rockPos, rockTop, [X0, h0, Z0], [X1, h1, Z1], [X1, base, Z1], [X0, base, Z0], h0, h1)
         if (h0 < 0 || h1 < 0) {
           quad(seaPos, seaTop, [X0, 0, Z0], [X1, 0, Z1], [X1, Math.min(h1, 0), Z1], [X0, Math.min(h0, 0), Z0], h0, h1)
@@ -1112,7 +1186,7 @@ export class Scene3D {
     if (!w || !height || !this.patch) return
     this.lights.build(w, { SX, SZ: this.SZ, height })
     this.minis.build(w, { SX, SZ: this.SZ, vs: this.vScale, mask: this.mask!, rivers: this.riverList, height, terrain: this.terrainU!, patch: this.patch.u })
-    this.renderer.shadowMap.needsUpdate = true
+    this.shadows.invalidate()
     this.post.reset()
   }
 

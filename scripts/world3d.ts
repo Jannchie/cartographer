@@ -7,7 +7,8 @@
  * 机位：预设 overview / north / east / south / west / top / low / peak / peaklow / coast / river / plain / corner / city / cap#i，
  * 或 x,z,dist,azimuth,pitch[:名字]（场景单位，沙盘宽 100；azimuth 0 为从南向北看，pitch 90 为正俯视）。
  * --opt 覆盖三维选项（View3DOptions）：布尔、数字按值解析。--eval=<脚本> 在截图前于页面里执行（window.__scene 为场景）。
- * --ui 保留界面。--perf 另外实测每个机位转动中各渲染阶段的 GPU 耗时。
+ * --ui 保留界面。--perf 另外实测每个机位转动中各渲染阶段的 GPU 耗时，以及平移、缩放中整帧的 GPU 耗时（均值 / 95 分位 / 最大：
+ * 转动不换视点，平移与缩放才会触发近处阴影的重拟合、重画）。
  */
 import { existsSync, mkdirSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
@@ -48,6 +49,7 @@ try {
   await page.waitForFunction("!document.querySelector('.stage .loading')", { timeout: 120_000, polling: 300 })
   await page.evaluate("document.querySelector('.stage .tabs button:nth-child(2)').click()")
   await page.waitForFunction('window.__scene?.world', { timeout: 120_000, polling: 300 })
+  await page.evaluate('window.__scene.warm')
   if (!flags.includes('--ui'))
     await page.addStyleTag({ content: '.stage{position:fixed!important;inset:0!important;z-index:9999;width:100vw!important;height:100vh!important}.stage>:not(.view),.tour-fade{display:none!important}' })
   for (const o of flags.filter((a) => a.startsWith('--opt='))) {
@@ -136,7 +138,7 @@ try {
           const s = (window as any).__scene
           s.timer.detail = true
           s.timer.ms.clear()
-          s.motionScale = 1
+          s.motion.value = 1
           s.adaptScale = () => {}
           for (let i = 0; i < 90; i++) {
             const p = s.camera.position.clone().sub(s.controls.target).applyAxisAngle(s.camera.up, 0.004)
@@ -149,6 +151,46 @@ try {
           return [...s.timer.ms] as [string, number][]
         })
         console.log(`    ${ms.map(([k, x]) => `${k} ${x.toFixed(2)}`).join(' · ')}`)
+        // 平移（每帧挪视距的 1.2%，共 120 帧）与缩放（先推近到 0.4 倍再拉回）：逐帧记整帧的 GPU 耗时
+        const moving = (await page.evaluate(async () => {
+          const s = (window as any).__scene
+          const frames: number[] = []
+          const old = s.timer.onFrame
+          s.timer.onFrame = (ms: number) => frames.push(ms)
+          const run = async (n: number, step: (i: number) => void) => {
+            frames.length = 0
+            for (let i = 0; i < n; i++) {
+              step(i)
+              s.controls.update()
+              s.lastInteract = performance.now()
+              await new Promise((r) => requestAnimationFrame(r))
+            }
+            await new Promise((r) => setTimeout(r, 200))
+            const a = [...frames].sort((x, y) => x - y)
+            return [a.reduce((x, y) => x + y, 0) / Math.max(1, a.length), a[Math.floor(a.length * 0.95)] ?? 0, a[a.length - 1] ?? 0]
+          }
+          const t0 = s.controls.target.clone()
+          const c0 = s.camera.position.clone()
+          const d = c0.distanceTo(t0)
+          const pan = await run(120, (i) => {
+            const dx = (i < 60 ? 1 : -1) * d * 0.012
+            s.controls.target.x += dx
+            s.camera.position.x += dx
+          })
+          s.controls.target.copy(t0)
+          s.camera.position.copy(c0)
+          const zoom = await run(120, (i) => {
+            const k = i < 60 ? 0.985 : 1 / 0.985
+            s.camera.position.sub(s.controls.target).multiplyScalar(k).add(s.controls.target)
+          })
+          s.controls.target.copy(t0)
+          s.camera.position.copy(c0)
+          s.controls.update()
+          s.timer.onFrame = old
+          return { pan, zoom }
+        })) as { pan: number[]; zoom: number[] }
+        const f3 = (a: number[]) => a.map((x) => x.toFixed(2)).join(' / ')
+        console.log(`    平移 ${f3(moving.pan)} · 缩放 ${f3(moving.zoom)}（整帧 GPU 毫秒：均值 / 95 分位 / 最大）`)
       }
     }
   }

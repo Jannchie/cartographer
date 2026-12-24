@@ -49,7 +49,7 @@ export class FocusProbe {
   /** 有一次读回还没回来（期间不接受新的请求） */
   pending = false
   private rt: THREE.WebGLRenderTarget
-  private mat: THREE.ShaderMaterial
+  readonly mat: THREE.ShaderMaterial
   private fs = new FullscreenPass()
   private buf = new Float32Array(4)
   private serial = 0
