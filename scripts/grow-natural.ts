@@ -20,6 +20,8 @@ const { buildSettlementVector } = await import('../src/render/settlementMap')
 type GrowState = import('../src/settlement/grow').GrowState
 type GrowP = import('../src/settlement/grow').GrowP
 type GrowDriver = import('../src/settlement/grow/demands').GrowDriver
+/** 画出来的这条路是不是手动铺的（折线就是状态里那条的） */
+const manualRoad = (s: GrowState, r: { line: unknown }) => s.roads.some((x) => x.id < WAY_ID && x.pts === r.line)
 
 const seed = process.argv[2] ?? 'aki'
 const horizon = Number(process.argv[3] ?? 3000)
@@ -121,7 +123,7 @@ if (!('error' in through)) {
   const moved = after.lots.find((l) => l.id === site.id)!
   ok(moved.poly.join() !== site.poly.join() && after.lots.filter((l) => l.ref !== undefined).every((l) => !block.poly(l.poly)), '认路之后：被路压到的住户挪走了，没有规划的地块还压在手动的路上')
   const drawn = toSettlement(after)
-  ok(drawn.buildings.every((bd) => !block.poly(bd.poly as never)) && drawn.roads.some((r) => r.hand), '画出来：路压到的房子不画，多了这条手动的路')
+  ok(drawn.buildings.every((bd) => !block.poly(bd.poly as never)) && drawn.roads.some((r) => manualRoad(after, r)), '画出来：路压到的房子不画，多了这条手动的路')
   const hand = placeAt(after, { use: 'shop' }, [c[0] + 20, c[1] + 16])
   ok(!('error' in hand) && hand.lot.ref === undefined, `路边可以手动摆一块地（没有 ref）${'error' in hand ? `：${hand.error}` : ''}`)
   ok('error' in removeRoad(after, after.roads.find((r) => r.id >= WAY_ID)!.id) && !('error' in removeRoad(after, through.road.id)), '规划的路不能拆，手动的路可以拆')
@@ -174,7 +176,7 @@ if (!('error' in through)) {
   ok(!!beside, '找得到一段可以并排铺路的规划的路')
   if (beside) {
     const inState = (st: GrowState) => st.roads.filter((r) => r.id >= WAY_ID).reduce((a, r) => a + polylineLength(r.pts), 0)
-    const drawn = (st: GrowState) => toSettlement(st).roads.filter((r) => !r.hand).reduce((a, r) => a + polylineLength(r.line), 0)
+    const drawn = (st: GrowState) => toSettlement(st).roads.filter((r) => !manualRoad(st, r)).reduce((a, r) => a + polylineLength(r.line), 0)
     const tidy = settleNatural(beside.state)
     ok(inState(tidy) < inState(mid) - 30, `并排铺一条手动的路：规划的路 ${inState(mid).toFixed(0)} → ${inState(tidy).toFixed(0)} 米`)
     ok(Math.abs(inState(tidy) - drawn(tidy)) < 1, '状态里规划的路和画出来的一样长（同一份修剪）')

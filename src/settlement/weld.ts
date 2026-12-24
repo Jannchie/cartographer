@@ -1,7 +1,7 @@
 import type { Ctx } from './ctx'
 import { BoxGrid, bboxOf, dist, edgeDist, lerpP, pointInPoly, polylineLength, resample, segCross, segDist, segPolyDist, type P } from './geom'
 import { coexist, everOf, lifeOf as lifeIn, type Life } from './history'
-import { SegGrid, type Seg } from './roads'
+import { byRank, SegGrid, through, type Seg } from './roads'
 import type { Road } from './types'
 import * as dmath from '../gen/dmath'
 import { addTo, interner } from '../gen/util'
@@ -46,7 +46,7 @@ export function weldRoads(ctx: Ctx) {
   const lifeOf = (x: object): Life => lifeIn(h, x)
   const all = everOf(ctx, 'roads').filter((r) => {
     const l = lifeOf(r)
-    return r.kind !== 'path' && r.kind !== 'stair' && r.line.length > 1 && l.born < l.died
+    return through(r) && r.line.length > 1 && l.born < l.died
   })
   // 房子、院墙按外框登记到格子里：查某一段路旁边、底下有没有
   const solids = new BoxGrid<Solid>(32)
@@ -285,11 +285,9 @@ function unfold(line: P[]): P[] {
 /** 去掉重合的段落，返回还在的路（拆成几截的换成新的几条） */
 function dropLaps(ctx: Ctx, all: Road[], lifeOf: (x: object) => Life, presses: (r: Road, a: P, b: P) => boolean): Road[] {
   const h = ctx.history
-  const RANK: Partial<Record<Road['kind'], number>> = { highway: 0, main: 0, street: 1, lane: 2 }
-  const order = all.map((_, i) => i).sort((a, b) => RANK[all[a].kind]! - RANK[all[b].kind]! || all[b].width - all[a].width || a - b)
   const net = new SegGrid()
   const swap = new Map<Road, Road[]>()
-  for (const i of order) {
+  for (const i of byRank(all)) {
     const r = all[i]
     const l = lifeOf(r)
     const hw = r.width / 2
