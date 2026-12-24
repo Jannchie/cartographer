@@ -1,3 +1,4 @@
+import { clamp } from '../../gen/util'
 import { FEATURE, FUNCTIONS, type FeatureId } from '../../settlement/features'
 import { POP_MAX, POP_MIN } from '../../settlement/scale'
 import { MOTIF_INFO } from '../../settlement/tensor'
@@ -96,7 +97,7 @@ export function decodeSettlement(q: URLSearchParams): { params: Partial<Settleme
       const n = Number(v)
       if (v.trim() === '' || !Number.isFinite(n)) continue
       const r = RANGES[k as keyof SettlementParams]
-      x = r ? Math.min(r[1], Math.max(r[0], n)) : n
+      x = r ? clamp(n, r[0], r[1]) : n
     } else if (typeof d === 'boolean') x = v === '1' || v === 'true'
     const allowed = ENUMS[k as keyof SettlementParams]
     if (allowed && !allowed.includes(x)) continue

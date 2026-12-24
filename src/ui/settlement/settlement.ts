@@ -19,7 +19,7 @@ import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
 import { t } from '../i18n'
 import { lang, onLang, settlementTitle } from '../../i18n'
-import { isTypingTarget } from '../../render/keys'
+import { isTypingTarget, undoKey } from '../../render/keys'
 import { decodeSettlement, encodeSettlement, roundParams } from './route'
 import { describeAt } from '../../settlement/describe'
 import { terrainKey } from '../../settlement/terrain'
@@ -95,8 +95,6 @@ const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: 
 let qualityPicked = town3dSaved.qualityPicked ?? (!!town3dSaved.quality && town3dSaved.quality !== 'high')
 const lookOf = (id: string): Look => structuredClone((LOOKS.find((l) => l.id === id) ?? LOOKS[0]).look)
 export const ss = reactive({
-  /** 有没有随机之前的聚落可退 */
-  canRollBack: false,
   params: initialParams,
   // 绘图风格：地址里的，否则上次选用的（不可用时换成默认的并提示）
   style: fromUrl ? fromUrl.style : stored('settleStyle', settleThemes, startNotices),
@@ -155,8 +153,6 @@ export const ss = reactive({
   regions: [] as SettleRegion[],
   regionSel: null as string | null,
   regionsEdited: false,
-  /** 区域视图里可撤销、可重做的步数 */
-  regionHistory: { undo: 0, redo: 0 },
   /** 地图在舞台上的位置（区域叠加层跟着它）：页面坐标 → 屏幕 = x + 页面·k；米 → 页面 = M + 米·S；frame 是露出地图的图框内框 */
   paper: { x: 0, y: 0, k: 1, M: 0, S: 1, half: 0, frame: { x: 0, y: 0, w: 0, h: 0 } },
   /** 侧边栏当前的分页 */
@@ -281,7 +277,6 @@ export function randomSeed() {
     const shown = { params: structuredClone(toRaw(ss.applied)) as SettlementParams, from: ss.from }
     const last = seedTrail.last
     if (!last || paramSig(last.params) !== paramSig(shown.params)) seedTrail.push(shown)
-    ss.canRollBack = true
   }
   const fixed = ss.random.terrain === 'fixed'
   // 固定地形：把现在的地形钉住（之后换种子、换文明，山、河、海岸都不变）；否则地形跟着新种子
@@ -350,12 +345,11 @@ async function historyFor(population: number, stage = '推演城市的成长史'
 }
 
 /** 随机之前的一座座聚落 */
-const seedTrail = new UndoStack<{ params: SettlementParams; from: number }>(20)
+export const seedTrail = new UndoStack<{ params: SettlementParams; from: number }>(20)
 /** 退回随机之前的那座聚落 */
 export function rollBack() {
   const prev = seedTrail.undo()
   if (!prev) return
-  ss.canRollBack = seedTrail.undoCount > 0
   ss.from = prev.from
   replaceParams(ss.params, prev.params)
   run()
@@ -769,14 +763,13 @@ function currentRegions(): SettleRegion[] {
   return regionEdits() ?? (hist ? defaultRegions(hist.st) : [])
 }
 /** 区域视图的撤销记录，只对一座城有意义（regionUndoKey）：换了城就清空，免得撤销把上一座城的区域写进这一座 */
-const regionUndo = new UndoStack<SettleRegion[]>(60)
+export const regionUndo = new UndoStack<SettleRegion[]>(60)
 let regionUndoKey = ''
 function loadRegions() {
   const k = regionKey()
   if (k !== regionUndoKey) {
     regionUndo.clear()
     regionUndoKey = k
-    syncRegionHistory()
   }
   ss.regions = structuredClone(currentRegions())
   ss.regionsEdited = !!regionEdits()
@@ -784,9 +777,7 @@ function loadRegions() {
 }
 export function regionCheckpoint(prev?: SettleRegion[]) {
   regionUndo.push(prev ?? structuredClone(toRaw(ss.regions)))
-  syncRegionHistory()
 }
-const syncRegionHistory = () => Object.assign(ss.regionHistory, { undo: regionUndo.undoCount, redo: regionUndo.redoCount })
 let regionTimer = 0
 /** 改动存起来、注记按新的区域重排（拖动过程中不调，松手时调） */
 export function commitRegions(edited: SettleRegion[] | null = structuredClone(toRaw(ss.regions))) {
@@ -807,16 +798,15 @@ export function commitRegions(edited: SettleRegion[] | null = structuredClone(to
   }, 80)
 }
 export function undoRegions() {
-  if (regionUndo.undoCount) showRegions(regionUndo.undo(structuredClone(toRaw(ss.regions))))
+  showRegions(regionUndo.undo(structuredClone(toRaw(ss.regions))))
 }
 export function redoRegions() {
-  if (regionUndo.redoCount) showRegions(regionUndo.redo(structuredClone(toRaw(ss.regions))))
+  showRegions(regionUndo.redo(structuredClone(toRaw(ss.regions))))
 }
 /** 换成撤销、重做取回的那份区域 */
 function showRegions(regions: SettleRegion[] | undefined) {
   if (!regions) return
   ss.regions = regions
-  syncRegionHistory()
   if (ss.regionSel && !ss.regions.some((r) => r.id === ss.regionSel)) ss.regionSel = null
   commitRegions()
 }
@@ -1045,11 +1035,10 @@ export function focusRegion(id: string) {
 
 window.addEventListener('keydown', (e) => {
   if (app.module !== 'settlement') return
-  // Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做
-  const key = e.key.toLowerCase()
-  if (ss.mode === 'areas' && !isTypingTarget(e) && (e.ctrlKey || e.metaKey) && !e.altKey && (key === 'z' || key === 'y')) {
+  const step = undoKey(e)
+  if (step && ss.mode === 'areas' && !isTypingTarget(e)) {
     e.preventDefault()
-    ;(key === 'z' && !e.shiftKey ? undoRegions : redoRegions)()
+    ;(step === 'undo' ? undoRegions : redoRegions)()
     return
   }
   if (e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e)) return

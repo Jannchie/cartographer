@@ -20,7 +20,7 @@ import { lang } from '../../i18n'
 import { app, download, downloadPng, initialQuery, registerRoute, storeGet, storeSet, stored, syncRoute, type Notice } from '../app'
 import { mapFontsReady } from '../fonts'
 import { t } from '../i18n'
-import { isTypingTarget } from '../../render/keys'
+import { isTypingTarget, undoKey } from '../../render/keys'
 import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { UndoStack } from '../undo'
 import { syllableSeed } from '../seed'
@@ -218,9 +218,6 @@ export const gs = reactive({
   planning: false,
   /** 标出手动的东西（手动的路、地块，拆空的地方）：分清哪些是自己画的、哪些是生成的 */
   showHand: storeGet('growShowHand') === '1',
-  /** 能撤销、重做几步 */
-  undoCount: 0,
-  redoCount: 0,
 })
 
 export function setTab(tab: GrowTab) {
@@ -230,22 +227,16 @@ export function setTab(tab: GrowTab) {
 
 // —— 撤销、重做：每次手动操作（一个手势算一次）、单步、一段播放之前记一份 ——
 type Snap = { state: GrowState; driver: GrowDriver }
-const undos = new UndoStack<Snap>(200)
+export const undos = new UndoStack<Snap>(200)
 const snap = (): Snap => ({ state: gs.state, driver: gs.driver })
-const syncCounts = () => {
-  gs.undoCount = undos.undoCount
-  gs.redoCount = undos.redoCount
-}
 function checkpoint() {
   undos.push(snap())
-  syncCounts()
 }
 function restore(dir: 'undo' | 'redo') {
   if (gs.loading || !(dir === 'undo' ? undos.undoCount : undos.redoCount)) return
   pause()
   cancelDraft()
   const u = dir === 'undo' ? undos.undo(snap())! : undos.redo(snap())!
-  syncCounts()
   const other = !sameSetup(setupOf(u.state), setupOf(gs.state))
   commit(u.state, u.driver)
   if (other) {
@@ -1061,10 +1052,10 @@ window.addEventListener('keydown', (e) => {
     return
   }
   if (e.ctrlKey || e.metaKey) {
-    if (key === 'z' || key === 'y') {
+    const step = undoKey(e)
+    if (step) {
       e.preventDefault()
-      if (key === 'y' || e.shiftKey) redo()
-      else undo()
+      restore(step)
     }
     return
   }
