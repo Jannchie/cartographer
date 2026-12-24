@@ -1,9 +1,11 @@
 import { cultures } from '../settlement/culture'
 import { contours, simplify, type Ring } from '../gen/contour'
 import { DisplayList, rasterArea, rasterPoly, type BBox, type Fill, type Item, type LabelArea, type PathItem, type Stroke } from './atlas/svg/displayList'
-import { blur } from '../gen/util'
-import { bboxOf, centroid, circlePoly, dist, obb, pointAt, pointInPoly, polylineLength, rect, signedArea, type P, type Poly } from '../settlement/geom'
+import { addTo, blur, interner } from '../gen/util'
+import { BoxGrid, bboxOf, centroid, circlePoly, dist, obb, pointAt, pointInPoly, polylineLength, rect, resample, segDist, signedArea, type P, type Poly } from '../settlement/geom'
 import { buildingPalette, dioramaGround, settleThemes, type SettleStyleId, type SettleTheme } from '../settlement/themes'
+import { SegGrid } from '../settlement/roads'
+import { roadCorners, type RoadCorner } from '../settlement/weld'
 import type { BuildingKind, Field, MapLabel, Road, Settlement, SettlementSize } from '../settlement/types'
 import { LAND_USES, isDarkGround, landUseColor, landUseOf, landUseStats, type LandUse } from '../settlement/landuse'
 import { settlementTitle, tr } from '../i18n'
@@ -511,7 +513,8 @@ function hatchLines(poly: Poly, angle: number, step: number): P[][] {
  * 逐帧重画时按块复用绘制项：东西按所在的 CHUNK 米方格分块，块的记号是 tag、比例与块里各对象（按对象）的编号，
  * 块里的东西没变就直接取用上次的绘制项（连解析好的 Path2D 一起；成长动画里多数块是没变的城外林子、田）。
  * make 给出一块的各层绘制项，各块的同一层放在一起（别块的下层不会压住这块的上层）。
- * 每个方格只记最近几个版本（来回拖人口时也命中），内存按地图的方格数封顶
+ * 每个方格只记最近几个版本（来回拖人口时也命中），内存按地图的方格数封顶。
+ * 画法还取决于对象之外的东西时，用 mark 给出每样东西的档位（小整数）
  */
 const CHUNK = 250
 const CHUNK_KEEP = 4
@@ -530,19 +533,17 @@ function groupPrint(group: object[]) {
 const chunkMemo = new Map<string, { key: string; layers: (PathItem | undefined)[] }[]>()
 /** 换了一座城：旧城的分块不会再命中，放掉 */
 export const clearVectorChunks = () => chunkMemo.clear()
-function chunked<T extends object>(R: Painter, tag: string, things: T[], at: (t: T) => P | undefined, make: (group: T[]) => (PathItem | undefined)[]) {
+function chunked<T extends object>(R: Painter, tag: string, things: T[], at: (t: T) => P | undefined, make: (group: T[]) => (PathItem | undefined)[], mark?: (t: T) => number) {
   const byChunk = new Map<string, T[]>()
   for (const t of things) {
     const p = at(t)
     if (!p) continue
     const k = `${tag}|${Math.floor(p[0] / CHUNK)},${Math.floor(p[1] / CHUNK)}`
-    let g = byChunk.get(k)
-    if (!g) byChunk.set(k, (g = []))
-    g.push(t)
+    addTo(byChunk, k, t)
   }
   const layers: PathItem[][] = []
   for (const [cell, group] of byChunk) {
-    const key = `${R.S}|${group.length}|${groupPrint(group)}`
+    const key = `${R.S}|${group.length}|${groupPrint(group)}|${mark ? group.map(mark).join('') : ''}`
     let slots = chunkMemo.get(cell)
     if (!slots) chunkMemo.set(cell, (slots = []))
     let hit = slots.find((x) => x.key === key)
@@ -574,25 +575,61 @@ function fieldsBBox(R: Painter, fs: Field[]): BBox {
   return [bb[0] * R.S, bb[1] * R.S, bb[2] * R.S, bb[3] * R.S]
 }
 
+/** 离城越远的田画得越淡，分四档（0 不变，FADE_MAX 最淡）：城是主体，铺满全幅的田一样浓就和它抢 */
+const FADE_MAX = 3
+const FADE_FILL = 0.55
+const FADE_LINE = 0.6
+function fieldFade(st: Settlement): (f: Field) => number {
+  let area = 0
+  let cx = 0
+  let cy = 0
+  for (const w of st.wards) {
+    if (!w.inner || w.rural || w.type === 'water') continue
+    const a = Math.abs(signedArea(w.poly))
+    const c = centroid(w.poly)
+    area += a
+    cx += c[0] * a
+    cy += c[1] * a
+  }
+  if (!area) return () => 0
+  // 城一点点长大时，半径与中心跨过一档才变，田的档位不至于逐帧跳
+  const step = 1.12
+  const r = Math.max(60, step ** Math.round(Math.log(Math.sqrt(area / Math.PI)) / Math.log(step)))
+  const c: P = [Math.round(cx / area / 25) * 25, Math.round(cy / area / 25) * 25]
+  return (f) => {
+    const t = Math.min(1, Math.max(0, (dist(centroid(f.poly), c) / r - 1.3) / 1.5))
+    return Math.round(t * t * (3 - 2 * t) * FADE_MAX)
+  }
+}
+
 /** 田块的底色：同一块里同色的田合成一条路径 */
 function fieldFills(R: Painter, st: Settlement, th: SettleTheme) {
-  const color = (f: Field) => pick(th.fields[f.kind], f.tone)
-  chunked(R, `fill${lookId(th.fields)}`, st.fields, (f) => f.poly[0], (fs) => {
+  const fade = fieldFade(st)
+  const color = (f: Field) => {
+    const c = pick(th.fields[f.kind], f.tone)
+    const t = fade(f) / FADE_MAX
+    return t && c.startsWith('#') && th.ground.startsWith('#') ? mix(c, th.ground, t * FADE_FILL) : c
+  }
+  chunked(R, `fill${lookId([th.fields, th.ground])}`, st.fields, (f) => f.poly[0], (fs) => {
     const byColor = new Map<string, Field[]>()
-    for (const f of fs) {
-      let g = byColor.get(color(f))
-      if (!g) byColor.set(color(f), (g = []))
-      g.push(f)
-    }
+    for (const f of fs) addTo(byColor, color(f), f)
     const bb = fieldsBBox(R, fs)
     return [...byColor].map(([c, g]) => DisplayList.item(g.map((f) => R.polyD(f.poly)).join(''), { fill: R.fillOf(c, 1) }, bb))
-  })
+  }, fade)
 }
 
 function furrows(R: Painter, st: Settlement, th: SettleTheme) {
   const fc = th.furrow.color
-  const fa = th.furrow.alpha
-  chunked(R, `furrow${lookId([th.furrow, th.tree.dark])}`, st.fields, (f) => f.poly[0], (fs) => {
+  const fade = fieldFade(st)
+  chunked(R, `furrow${lookId([th.furrow, th.tree.dark])}`, st.fields, (f) => f.poly[0], (all) => {
+    const levels = new Map<number, Field[]>()
+    for (const f of all) addTo(levels, fade(f), f)
+    return [...levels].flatMap(([level, fs]) => {
+      const t = level / FADE_MAX
+      return marks(fs, th.furrow.alpha * (1 - FADE_LINE * t), 1 - 0.4 * t)
+    })
+  }, fade)
+  function marks(fs: Field[], fa: number, dotA: number) {
     const bb = fieldsBBox(R, fs)
     const of = (kind: Field['kind']) => fs.filter((f) => f.kind === kind)
     const hatch = (kind: Field['kind'], step: number) => of(kind).flatMap((f) => hatchLines(f.poly, f.angle, step)).map((l) => R.lineD(l)).join('')
@@ -605,13 +642,13 @@ function furrows(R: Painter, st: Settlement, th: SettleTheme) {
       DisplayList.item(hatch('meadow', 6), { stroke: { color: fc, alpha: fa * 1.4, width: 0.6, cap: 'round', dash: [0.01, 2.4] } }, bb),
       // 葡萄园：一行行架子（细线）上排着一株株葡萄（圆头短虚线画成的圆点，比逐个画圆省得多）
       DisplayList.item(vine, { stroke: { color: fc, alpha: fa * 1.5, width: 0.35 } }, bb),
-      DisplayList.item(vine, { stroke: { color: th.tree.dark, alpha: 0.95, width: Math.max(1, 1.35 * R.S), cap: 'round', dash: [0.01, 2.3 * R.S] } }, bb),
+      DisplayList.item(vine, { stroke: { color: th.tree.dark, alpha: 0.95 * dotA, width: Math.max(1, 1.35 * R.S), cap: 'round', dash: [0.01, 2.3 * R.S] } }, bb),
       DisplayList.item(outline(of('paddy')), { stroke: { color: fc, alpha: fa * 1.6, width: 0.7 } }, bb),
       // 田块边界；牧场是一圈篱笆（虚线），里面有一两小群羊
       DisplayList.item(outline(fs.filter((f) => f.kind !== 'paddy' && f.kind !== 'pasture' && f.kind !== 'meadow')), { stroke: { color: fc, alpha: fa * 1.3, width: 0.5 } }, bb),
       DisplayList.item(outline(of('pasture')), { stroke: { color: fc, alpha: fa * 2, width: 0.7, dash: [2.2, 1.6] } }, bb),
     ]
-  })
+  }
   const sheep = flock(st).map((q) => R.circleD(q, 0.95))
   if (sheep.length) R.list.path('map', sheep.join(''), { fill: { color: th.paper, alpha: 1 }, stroke: { color: th.ink, alpha: 0.75, width: 0.5 } })
 }
@@ -697,29 +734,213 @@ function treeChunk(R: Painter, trees: Settlement['trees'], withShadow: boolean) 
 
 // —————————————————————— 道路与城区 ——————————————————————
 
+/** 判断一点是不是在城里铺了石板的地方（街区之内、院地之外的缝）；城里没有街区时为 null */
+type Paved = ((q: P) => boolean) | null
+const pavedMemo = new WeakMap<Settlement, { f: Paved }>()
+function pavedGaps(st: Settlement): Paved {
+  let m = pavedMemo.get(st)
+  if (!m) pavedMemo.set(st, (m = { f: findPaved(st) }))
+  return m.f
+}
+function findPaved(st: Settlement): Paved {
+  const index = (polys: Poly[]) => {
+    const grid = new BoxGrid<{ poly: Poly; b: BBox }>(48)
+    for (const poly of polys) {
+      const b = bboxOf(poly)
+      grid.add(b, { poly, b })
+    }
+    return (q: P) => grid.some([q[0], q[1], q[0], q[1]], ({ poly, b }) => q[0] >= b[0] && q[0] <= b[2] && q[1] >= b[1] && q[1] <= b[3] && pointInPoly(q, poly))
+  }
+  const wards = st.wards.filter((x) => x.inner && !x.rural && x.type !== 'water').map((x) => x.poly)
+  if (!wards.length) return null
+  const inner = index(wards)
+  const block = index(st.blocks)
+  return (q) => inner(q) && !block(q)
+}
+
+/**
+ * 石板街接到土路上的端头：石板齐着土路的边收住（圆头会在土路上盖出半个圆饼）。
+ * 每条街记两端各退多少米；不是这种端头的为 -1
+ */
+const dirtMemo = new WeakMap<Road[], Map<Road, [number, number]>>()
+function dirtEnds(roads: Road[]): Map<Road, [number, number]> {
+  const had = dirtMemo.get(roads)
+  if (had) return had
+  const out = new Map<Road, [number, number]>()
+  dirtMemo.set(roads, out)
+  const net = new SegGrid()
+  let widest = 0
+  roads.forEach((r, i) => {
+    if (r.kind === 'path') return
+    net.add(r.line, r.width / 2, i)
+    widest = Math.max(widest, r.width / 2)
+  })
+  const stone = (r: Road) => r.kind === 'street' || r.kind === 'main'
+  for (const r of roads) {
+    if (!stone(r) || r.line.length < 2) continue
+    const back = (e: P): number => {
+      let t = -1
+      for (const s of net.around(e, widest + 1)) {
+        const q = roads[s.road!]
+        if (q === r || segDist(e, s.a, s.b).d > s.hw + 1) continue
+        if (stone(q)) return -1
+        // 土路从旁边横过：退到它的边上；土路接着往前走：就在相接的地方换
+        const end = Math.min(dist(e, q.line[0]), dist(e, q.line[q.line.length - 1])) < q.width / 2 + 1
+        t = Math.max(t, end ? 0 : q.width / 2 - 0.3)
+      }
+      return t
+    }
+    const a = back(r.line[0])
+    const b = back(r.line[r.line.length - 1])
+    if ((a >= 0 || b >= 0) && polylineLength(r.line) > Math.max(0, a) + Math.max(0, b) + 3) out.set(r, [a, b])
+  }
+  return out
+}
+/** 折线上从 s0 到 s1 的一段 */
+function stretch(line: P[], s0: number, s1: number): P[] {
+  const out: P[] = [pointAt(line, s0).p]
+  let s = 0
+  for (let i = 1; i < line.length; i++) {
+    s += dist(line[i - 1], line[i])
+    if (s > s0 + 0.01 && s < s1 - 0.01) out.push(line[i])
+  }
+  out.push(pointAt(line, s1).p)
+  return out
+}
+
+/** 街道的路缘：沿路面外沿一圈，两边都是石板的地方断开（不然缝比街宽时，街心里多出一道沟） */
+interface Kerb {
+  kerb: P[]
+}
+const kerbOf = interner<Kerb>(40000)
+/** 不带路缘的同一块圆角（按原来的那块认，地面贴图好知道哪一块没变） */
+const plainCorner = new WeakMap<RoadCorner, RoadCorner>()
+function cornersOnGround(st: Settlement): RoadCorner[] {
+  const paved = pavedGaps(st)
+  const all = roadCorners(st.roads)
+  if (!paved) return all
+  return all.map((c) => {
+    // 弧的中点再往外一点
+    const m = c.poly[c.poly.length >> 1]
+    const J = c.poly[0]
+    const L = dist(J, m) || 1
+    if (!paved([m[0] + ((m[0] - J[0]) / L) * 1.2, m[1] + ((m[1] - J[1]) / L) * 1.2])) return c
+    let p = plainCorner.get(c)
+    if (!p) plainCorner.set(c, (p = { ...c, curb: c.poly }))
+    return p
+  })
+}
+function streetKerbs(st: Settlement): Kerb[] {
+  const paved = pavedGaps(st)
+  const out: Kerb[] = []
+  const flush = (run: P[]) => {
+    if (run.length < 2) return
+    const a = run[0]
+    const m = run[run.length >> 1]
+    const b = run[run.length - 1]
+    const key = `${run.length}|${[a, m, b].map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')}`
+    out.push(kerbOf(key, () => ({ kerb: run })))
+  }
+  for (const r of st.roads) {
+    if ((r.kind !== 'street' && r.kind !== 'main') || r.line.length < 2) continue
+    const hw = r.width / 2 + 0.2
+    const cut = dirtEnds(st.roads).get(r)
+    const full = toEdge(r.line, st)
+    const line = cut ? stretch(full, Math.max(0, cut[0]), polylineLength(full) - Math.max(0, cut[1])) : full
+    const L = polylineLength(line)
+    const n = Math.max(1, Math.ceil(L / 3))
+    // 外沿一圈：左边、末端的半圆、右边、起点的半圆
+    const ring: { p: P; o: P; open?: boolean }[] = []
+    const side = (sgn: number) => {
+      for (let k = 0; k <= n; k++) {
+        const { p, angle } = pointAt(line, (L * (sgn > 0 ? k : n - k)) / n)
+        ring.push({ p, o: [-dmath.sin(angle) * sgn, dmath.cos(angle) * sgn] })
+      }
+      const { p, angle } = pointAt(line, sgn > 0 ? L : 0)
+      // 收在土路边上的那头敞着
+      if (cut && cut[sgn > 0 ? 1 : 0] >= 0) {
+        ring.push({ p, o: [0, 0], open: true })
+        return
+      }
+      for (let k = 1; k < 6; k++) {
+        const a = angle + (sgn > 0 ? Math.PI / 2 : -Math.PI / 2) - (Math.PI * k) / 6
+        ring.push({ p, o: [dmath.cos(a), dmath.sin(a)] })
+      }
+    }
+    side(1)
+    side(-1)
+    ring.push(ring[0])
+    let run: P[] = []
+    for (const { p, o, open } of ring) {
+      if (open || paved?.([p[0] + o[0] * (hw + 1), p[1] + o[1] * (hw + 1)])) {
+        flush(run)
+        run = []
+      } else run.push([p[0] + o[0] * hw, p[1] + o[1] * hw])
+    }
+    flush(run)
+  }
+  return out
+}
+
+/** 土巷伸进城里石板路面（街坊之间的缝）的那一截：改铺石板 */
+interface LaneMouth {
+  mouth: P[]
+  width: number
+}
+const mouthOf = interner<LaneMouth>(20000)
+function laneMouths(st: Settlement): LaneMouth[] {
+  const paved = pavedGaps(st)
+  if (!paved) return []
+  const out: LaneMouth[] = []
+  for (const r of st.roads) {
+    if (r.kind !== 'lane' || r.line.length < 2) continue
+    const L = polylineLength(r.line)
+    for (const head of [true, false]) {
+      const at = (s: number) => pointAt(r.line, head ? s : L - s).p
+      let s = 0
+      while (s < Math.min(L, 24) && paved(at(s))) s += 1
+      // 只擦到一条窄缝的不算：铺出来是土路上孤零零一块石板
+      if (s < r.width * 0.8) continue
+      const key = `${r.width}|${[at(0), at(s / 2), at(s)].map((q) => `${q[0].toFixed(1)},${q[1].toFixed(1)}`).join(' ')}`
+      out.push(mouthOf(key, () => ({ mouth: Array.from({ length: s + 1 }, (_, k) => at(k)), width: r.width })))
+    }
+  }
+  return out
+}
+
+const EDGE = 8
+/** 通到画幅边上的路延出去一截（会被裁掉）：不然圆头在地图边上露出两个缺角 */
+function toEdge(line: P[], st: Settlement): P[] {
+  const beyond = (e: P, from: P): P | null => {
+    if (e[0] > EDGE && e[1] > EDGE && e[0] < st.width - EDGE && e[1] < st.height - EDGE) return null
+    const L = dist(from, e) || 1
+    return [e[0] + ((e[0] - from[0]) / L) * EDGE * 2, e[1] + ((e[1] - from[1]) / L) * EDGE * 2]
+  }
+  if (line.length < 2) return line
+  const a = beyond(line[0], line[1])
+  const b = beyond(line[line.length - 1], line[line.length - 2])
+  return a || b ? [...(a ? [a] : []), ...line, ...(b ? [b] : [])] : line
+}
+
 /**
  * 各种路一起画，不描边：路面比四周的地面亮，靠这个显出来。城外的巷子与城内的街道同色，
  * 与街坊之间的缝（街）连成一张路网；只有官道用路的颜色（测绘图里是黄的）。官道在下，街巷、小径在上
  */
 function roads(R: Painter, st: Settlement, th: SettleTheme) {
   const S = R.S
-  /** 同样宽、同样端头的路一起画，宽的先画 */
+  /** 同样宽的路一起画，宽的先画 */
   const byWidth = (kinds: Road['kind'][]) => {
-    const g = new Map<string, { w: number; round: boolean; lines: P[][] }>()
-    for (const r of st.roads) {
-      if (!kinds.includes(r.kind)) continue
-      const k = `${r.width}|${r.roundEnds ? 1 : 0}`
-      let l = g.get(k)
-      if (!l) g.set(k, (l = { w: r.width, round: !!r.roundEnds, lines: [] }))
-      l.lines.push(r.line)
-    }
-    return [...g.values()].sort((a, b) => b.w - a.w)
+    const g = new Map<number, P[][]>()
+    for (const r of st.roads) if (kinds.includes(r.kind)) addTo(g, r.width, toEdge(r.line, st))
+    return [...g].sort((a, b) => b[0] - a[0])
   }
-  // 端头是方的（平头，多出半个路宽，接到别的路上不露缝；roundEnds 的路是圆头）；拐角是圆的
-  const ends = (round: boolean) => ({ cap: round ? 'round' : 'square', join: 'round' }) as const
-  for (const { w, round, lines } of byWidth(['highway'])) R.lines(lines, { color: th.road.fill, alpha: 1, width: w * S, ...ends(round) })
-  for (const { w, round, lines } of byWidth(['lane', 'main', 'street'])) R.lines(lines, { color: th.street, alpha: 1, width: w * S, ...ends(round) })
-  for (const { w, round, lines } of byWidth(['path'])) R.lines(lines, { color: th.plaza, alpha: 1, width: Math.max(1, w * S), ...ends(round) })
+  const ends = { cap: 'round', join: 'round' } as const
+  const corners = roadCorners(st.roads)
+  R.polys(corners.filter((c) => c.kind === 'highway').map((c) => c.poly), { color: th.road.fill, alpha: 1 })
+  for (const [w, lines] of byWidth(['highway'])) R.lines(lines, { color: th.road.fill, alpha: 1, width: w * S, ...ends })
+  R.polys(corners.filter((c) => c.kind !== 'highway').map((c) => c.poly), { color: th.street, alpha: 1 })
+  for (const [w, lines] of byWidth(['lane', 'main', 'street'])) R.lines(lines, { color: th.street, alpha: 1, width: w * S, ...ends })
+  for (const [w, lines] of byWidth(['path'])) R.lines(lines, { color: th.plaza, alpha: 1, width: Math.max(1, w * S), ...ends })
   for (const r of st.roads.filter((r) => r.kind === 'stair')) {
     R.lines([r.line], { color: th.road.casing ?? th.ink, alpha: 0.8, width: (r.width + 1) * S, cap: 'round', join: 'round' })
     R.lines([r.line], { color: th.road.fill, alpha: 1, width: r.width * S, cap: 'round', join: 'round' })
@@ -887,7 +1108,7 @@ function buildingLayers(R: Painter, st: Settlement, th: SettleTheme) {
     for (const b of st.buildings) {
       if (b.kind === 'shed' || b.kind === 'torii') continue
       const off = b.floors ? 0.5 + b.floors * 0.55 : 1.6
-      ;(byOff.get(off) ?? byOff.set(off, []).get(off)!).push(b.poly.map(([x, y]) => [x + off, y + off] as P))
+      addTo(byOff, off, b.poly.map(([x, y]) => [x + off, y + off] as P))
     }
     for (const polys of byOff.values()) R.polys(polys, { color: th.shadow, alpha: 1 })
   }
@@ -1268,11 +1489,6 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
   const solid = (color: string): Fill => ({ color, alpha: 1 })
   const line = (color: string, width: number, cap: CanvasLineCap = 'butt', alpha = 1): Stroke => ({ color, alpha, width, cap, join: 'round' })
   const matLine = (id: number, width: number, cap: CanvasLineCap = 'butt'): GroundMatPaint => ({ stroke: { color: matColor(id), width, cap, join: 'round' } })
-  const add = (m: Map<string, string[]>, k: string, d: string) => {
-    const l = m.get(k)
-    if (l) l.push(d)
-    else m.set(k, [d])
-  }
   const w = G.color.MW
   const h = G.color.MH
   G.put(`M-4 -4L${w + 4} -4L${w + 4} ${h + 4}L-4 ${h + 4}Z`, { fill: solid(pal.wild) }, { fill: matColor(MAT.wild) })
@@ -1283,15 +1499,15 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
     const byMat = new Map<string, string[]>()
     for (const f of fs) {
       const d = R.polyD(f.poly)
-      add(byColor, pick(pal.fields[f.kind], f.tone), d)
-      add(byMat, matColor(MAT[f.kind], f.angle), d)
+      addTo(byColor, pick(pal.fields[f.kind], f.tone), d)
+      addTo(byMat, matColor(MAT[f.kind], f.angle), d)
     }
     for (const [c, ds] of byColor) out(0, ds.join(''), { fill: solid(c) }, null)
     for (const [c, ds] of byMat) out(0, ds.join(''), null, { fill: c })
     const outline = (keep: (f: Field) => boolean) => fs.filter(keep).map((f) => R.polyD(f.poly)).join('')
     out(1, outline((f) => f.kind !== 'paddy' && f.kind !== 'pasture' && f.kind !== 'meadow'), { stroke: line(pal.balk, 1.1 * S) }, matLine(MAT.wild, 1.1 * S))
     out(1, outline((f) => f.kind === 'paddy'), { stroke: line(pal.bund, 0.9 * S) }, matLine(MAT.path, 0.9 * S))
-    out(1, outline((f) => f.kind === 'pasture'), { stroke: { color: pal.fence, alpha: 0.85, width: Math.max(0.5, 0.3 * S), dash: [1.4 * S, 0.9 * S] } }, null)
+    out(1, outline((f) => f.kind === 'pasture'), { stroke: line(pal.fence, 0.45 * S, 'butt', 0.5) }, matLine(MAT.wild, 0.9 * S))
   })
   const sheep = flock(st).map((q) => R.circleD(q, 0.8))
   if (sheep.length) G.put(sheep.join(''), { fill: solid('#ddd8cb'), stroke: { color: '#5a5145', alpha: 0.6, width: 0.3 * S } }, null)
@@ -1325,16 +1541,37 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
   })
   wonderGlow(R, st, R.th)
 
-  // 端头用圆的：半径正好半个路宽，接到别的路上不露缝，拐角处也不会戳出尖角
   // 路：官道有路肩、车辙与路中的一条；街道有路缘；巷子、小径是土路。巷子在下，街道压在路口上
-  G.tiled(`${tag}|road`, st.roads, (r) => r.line, (rs, out) => {
+  // 端头都是圆的（半径半个路宽，正好落在别的路的中心线上，不露缝也不戳出尖角）；路口的内角补上圆角，和路同层
+  G.tiled<Road | RoadCorner | LaneMouth | Kerb>(`${tag}|road`, [...st.roads, ...cornersOnGround(st), ...laneMouths(st), ...streetKerbs(st)], (r) => ('poly' in r ? r.poly : 'mouth' in r ? r.mouth : 'kerb' in r ? r.kerb : r.line), (all, out) => {
+    const kerbs = all.filter((k): k is Kerb => 'kerb' in k)
+    out(6, kerbs.map((k) => R.lineD(k.kerb)).join(''), { stroke: line(pal.gutter, 0.8 * S, 'round') }, null)
+    const rs = all.filter((r): r is Road => 'line' in r)
+    for (const m of all) if ('mouth' in m) out(6, R.lineD(m.mouth), { stroke: line(pal.street, (m.width + 0.2) * S) }, matLine(MAT.street, (m.width + 0.2) * S))
+    const cs = all.filter((r): r is RoadCorner => 'poly' in r)
+    const fan = (key: 'poly' | 'curb', ...kinds: Road['kind'][]) => cs.filter((c) => kinds.includes(c.kind)).map((c) => R.polyD(c[key])).join('')
+    out(1, fan('poly', 'highway'), { fill: solid(pal.road) }, { fill: matColor(MAT.road) })
+    out(4, fan('poly', 'lane'), { fill: solid(pal.lane) }, { fill: matColor(MAT.lane) })
+    out(6, fan('curb', 'street', 'main'), { fill: solid(pal.gutter) }, { fill: matColor(MAT.street) })
+    out(7, fan('poly', 'street', 'main'), { fill: solid(pal.street) }, null)
+    const cuts = dirtEnds(st.roads)
+    const blunt = new Map<number, string[]>()
     const byWidth = (kinds: Road['kind'][]) => {
       const g = new Map<number, string[]>()
       for (const r of rs) {
         if (!kinds.includes(r.kind)) continue
-        const l = g.get(r.width)
-        if (l) l.push(R.lineD(r.line))
-        else g.set(r.width, [R.lineD(r.line)])
+        const cut = cuts.get(r)
+        let line = toEdge(r.line, st)
+        if (cut) {
+          // 收在土路边上的端头：圆头缩回去，末一截用平头另画
+          const hw = r.width / 2 + 0.4
+          const L = polylineLength(line)
+          const [a, b] = cut
+          if (a >= 0) addTo(blunt, r.width, R.lineD(stretch(line, a, a + hw + 0.5)))
+          if (b >= 0) addTo(blunt, r.width, R.lineD(stretch(line, L - b - hw - 0.5, L - b)))
+          line = stretch(line, a >= 0 ? a + hw : 0, L - (b >= 0 ? b + hw : 0))
+        }
+        addTo(g, r.width, R.lineD(line))
       }
       return [...g].sort((a, b) => b[0] - a[0]).map(([wd, ds]) => [wd, ds.join('')] as const)
     }
@@ -1351,8 +1588,12 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
       if (wd >= 3) out(5, d, { stroke: line(pal.rut, wd * 0.45 * S, 'round', 0.5) }, null)
     }
     for (const [wd, d] of byWidth(['main', 'street'])) {
-      out(6, d, { stroke: line(pal.gutter, (wd + 0.8) * S, 'round') }, matLine(MAT.street, (wd + 0.8) * S, 'round'))
+      out(6, d, null, matLine(MAT.street, (wd + 0.8) * S, 'round'))
       out(7, d, { stroke: line(pal.street, wd * S, 'round') }, null)
+    }
+    for (const [wd, ds] of blunt) {
+      out(6, ds.join(''), null, matLine(MAT.street, (wd + 0.8) * S))
+      out(7, ds.join(''), { stroke: line(pal.street, wd * S) }, null)
     }
     for (const [wd, d] of byWidth(['path'])) out(8, d, { stroke: line(pal.path, Math.max(1, wd * S), 'round') }, matLine(MAT.path, Math.max(1, wd * S), 'round'))
     for (const r of rs) {
@@ -1424,6 +1665,10 @@ function segHitsBox(a: P, b: P, box: Box, pad: number): boolean {
   return true
 }
 
+/** 片区名挪开的格点（以 0.9 个字高为单位） */
+const NUDGES: P[] = []
+for (let j = -3; j <= 3; j++) for (let i = -4; i <= 4; i++) if (i || j) NUDGES.push([i, j])
+
 function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: CanvasRenderingContext2D, lg: Lang, zoning?: { reserve: Box }, regions?: SettleRegion[]) {
   const S = R.S
   const list = R.list
@@ -1450,7 +1695,9 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
             : l.kind === 'street' || l.kind === 'poi'
               ? 0
               : 1
-  const sizeOf = (l: MapLabel) => labelPx(tierOf(l), lg !== 'en', list.labelK)
+  // 片区很多的大城（里坊制的城有几十个坊）：片区名是一层底，降两级、不加粗，不盖过城墙与街网
+  const crowded = !zoning && (regions ?? st.labels.filter((l) => l.kind === 'district')).length > 25
+  const sizeOf = (l: MapLabel) => labelPx(tierOf(l) - (crowded && l.kind === 'district' ? 2 : 0), lg !== 'en', list.labelK)
   const fontOf = (l: MapLabel) => {
     const f = th.font
     const px = `${sizeOf(l).toFixed(1)}px`
@@ -1461,6 +1708,8 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
       case 'street':
       case 'poi':
         return `400 ${px} ${f.label}`
+      case 'district':
+        return `${crowded ? 500 : 600} ${px} ${f.label}`
       default:
         return `600 ${px} ${f.label}`
     }
@@ -1473,8 +1722,9 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
   let area: LabelArea | undefined
   // along：沿路径排布的字在路径上的位置（见 TextItem.along）
   type Along = { line: [number, number][]; c: number; at: number }
+  let haloColor = th.label.halo
   const halo = (t: string, x: number, y: number, font: string, m: [number, number, number, number, number, number] | undefined, w: number, along?: Along) => {
-    list.text('map', { t, x, y, font, align: 'middle', baseline: 'central', stroke: { color: th.label.halo, alpha: 0.85, width: w }, m, opacity: 1, bbox: [x - 200, y - 40, x + 200, y + 40], g: anchor, along, area })
+    list.text('map', { t, x, y, font, align: 'middle', baseline: 'central', stroke: { color: haloColor, alpha: 0.85, width: w }, m, opacity: 1, bbox: [x - 200, y - 40, x + 200, y + 40], g: anchor, along, area })
   }
   const text = (t: string, x: number, y: number, font: string, color: string, m?: [number, number, number, number, number, number], along?: Along) => {
     list.text('map', { t, x, y, font, align: 'middle', baseline: 'central', fill: { color, alpha: 1 }, m, opacity: 1, bbox: [x - 200, y - 40, x + 200, y + 40], g: anchor, along, area })
@@ -1534,6 +1784,14 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
     for (const run of w.moat?.runs ?? [])
       for (let i = 1; i < run.length; i++) barriers.push({ a: [run[i - 1][0] * S, run[i - 1][1] * S], b: [run[i][0] * S, run[i][1] * S], pad: (w.moat!.width / 2) * S })
   }
+  // 大街（像素坐标，带半宽）：片区名尽量让开
+  const avenues: typeof barriers = []
+  if (!zoning)
+    for (const r of st.roads) {
+      if (r.kind !== 'main') continue
+      const l = resample(r.line, 18)
+      for (let i = 1; i < l.length; i++) avenues.push({ a: [l[i - 1][0] * S, l[i - 1][1] * S], b: [l[i][0] * S, l[i][1] * S], pad: (r.width / 2) * S })
+    }
   const onWall = (box: Box) => barriers.some((s) => segHitsBox(s.a, s.b, box, s.pad))
   // 城门：字往城里挪（朝最近那道城墙的中心）
   const gates = st.walls.flatMap((w) => {
@@ -1548,10 +1806,16 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
     const d = dist(best.c, p) || 1
     return [(best.c[0] - p[0]) / d, (best.c[1] - p[1]) / d]
   }
+  const inner = st.wards.filter((w) => w.inner && !w.rural)
   for (const l of labels) {
     const font = fontOf(l)
     measurer.font = font
-    const color = colorOf(l.kind)
+    // 街区涂成深色的主题：落在城里的字反白
+    const inked = th.label.inked && !zoning && l.kind !== 'river' && l.kind !== 'water' && inner.some((w) => pointInPoly(l.p, w.poly)) ? th.label.inked : null
+    const color = inked?.color ?? colorOf(l.kind)
+    // 河名写在河面上：描边用水色，窄一些，不把河擦断
+    const onRiver = l.kind === 'river' && th.water.startsWith('#')
+    haloColor = inked?.halo ?? (onRiver ? th.water : th.label.halo)
     const size = sizeOf(l)
     // 字距：中日文片区名、水名疏排；英文片区名全大写、略疏，其余照常
     const spacing = lg === 'en' ? (l.kind === 'district' ? 2 : l.kind === 'water' ? 4 : l.kind === 'river' ? 2 : 0.3) : l.kind === 'district' ? 4 : l.kind === 'water' ? 8 : l.kind === 'river' ? 5 : 1
@@ -1599,7 +1863,7 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
           const c = dmath.cos(g.a)
           const sn = dmath.sin(g.a)
           const m: [number, number, number, number, number, number] = [c, sn, -sn, c, g.p[0], g.p[1]]
-          halo(g.c, 0, 0, font, m, size * HALO_RATIO, { line, c: mid, at: g.at })
+          halo(g.c, 0, 0, font, m, size * HALO_RATIO * (onRiver ? 0.6 : 1), { line, c: mid, at: g.at })
         }
         for (const g of glyphs) {
           const c = dmath.cos(g.a)
@@ -1636,10 +1900,34 @@ function labelLayers(R: Painter, st: Settlement, th: SettleTheme, measurer: Canv
       }
       spots.push([ax, ay - size * 1.05], [ax, ay + size * 1.05], [ax + w / 2 + size * 0.7, ay], [ax - w / 2 - size * 0.7, ay])
     } else spots.push([ax, ay])
-    const spot = spots.find(([cx, cy]) => {
+    const free = ([cx, cy]: P) => {
       const b = boxAt(cx, cy)
       return !placed.some((q) => overlap(b, q)) && !(point && onWall(b))
-    })
+    }
+    let spot = spots.find(free)
+    // 片区名压在大街上时在片区里就近挪开：字被街道穿过，街和字都看不清
+    if (l.kind === 'district' && !zoning) {
+      const poly = regionPoly.get(l) ?? st.wards.find((wd) => pointInPoly(l.p, wd.poly))?.poly
+      if (poly) {
+        const cost = (p: P) => {
+          const b = boxAt(p[0], p[1])
+          let c = (Math.hypot(p[0] - ax, p[1] - ay) / size) * 0.3
+          for (const s of avenues) if (segHitsBox(s.a, s.b, b, s.pad)) c += 1.2
+          if (onWall(b)) c += 2
+          return c
+        }
+        let best = spot ? cost(spot) : Infinity
+        if (best > 0) for (const [i, j] of NUDGES) {
+          const p: P = [ax + i * size * 0.9, ay + j * size * 0.9]
+          if (!pointInPoly([p[0] / S, p[1] / S], poly) || !free(p)) continue
+          const c = cost(p)
+          if (c < best - 1e-6) {
+            best = c
+            spot = p
+          }
+        }
+      }
+    }
     if (!spot) continue
     const [x, y] = spot
     // 点状的（地标、兴趣点）以图标为锚点：放大时字向图标收拢；面状的以字的中心
@@ -1747,7 +2035,7 @@ function zoningMap(R: Painter, st: Settlement, th: SettleTheme, opts: SettleOpts
     return u && !hidden.has(u) ? [{ w, u, faint: u === 'rural' || w.type === 'suburb' }] : []
   })
   const byColor = new Map<string, Poly[]>()
-  const add = (c: string, p: Poly) => (byColor.get(c) ?? byColor.set(c, []).get(c)!).push(p)
+  const add = (c: string, p: Poly) => addTo(byColor, c, p)
   // 城郊（城外沿路的住宅）：住宅色的细斜纹，暗底上混色会发灰、认不出是哪一类，斜纹保得住色相
   const suburb = zoned.some((z) => z.w.type === 'suburb') ? stripes(list, 'zone-suburb', mix(ground, landUseColor('residential', dark), dark ? 0.12 : 0.1), landUseColor('residential', dark), dark ? 0.7 : 0.6, 3.6) : ''
   for (const z of zoned) add(z.w.type === 'suburb' ? suburb : mix(ground, landUseColor(z.u, dark), z.faint ? K.faint : K.ward), z.w.poly)
@@ -1874,9 +2162,9 @@ function titleBlock(list: DisplayList, st: Settlement, th: SettleTheme, X: numbe
   const sub = `${other} · ${st.params.capital ? CAPITAL_NAME[lg] : SIZE_NAME[lg][st.params.size]} · ${POP_TEXT[lg](st.stats.population.toLocaleString(lg === 'zh' ? 'zh-CN' : lg))}`
   const subFont = `italic 400 ${Math.max(9, 14 * f)}px ${th.font.italic.replace(/^italic /, '')}`
   measurer.font = subFont
-  const bw = Math.max(tw + 60 * f, f < 1 ? measurer.measureText(sub).width + 20 : 0)
+  const bw = Math.max(tw + 60 * f, measurer.measureText(sub).width + (f < 1 ? 20 : 44 * f))
   const bh = 104 * f
-  list.path('page', `M${tx} ${ty}h${bw}v${bh}h${-bw}Z`, { fill: { color: th.paper, alpha: 0.9 }, stroke: { color: ink, alpha: 1, width: 1.2 } })
+  list.path('page', `M${tx} ${ty}h${bw}v${bh}h${-bw}Z`, { fill: { color: th.paper, alpha: 1 }, stroke: { color: ink, alpha: 1, width: 1.2 } })
   list.path('page', `M${tx + 4 * f} ${ty + 4 * f}h${bw - 8 * f}v${bh - 8 * f}h${-(bw - 8 * f)}Z`, { stroke: { color: ink, alpha: 0.6, width: 0.6 } })
   list.text('page', { t: title, x: tx + bw / 2, y: ty + 44 * f, font: zhFont, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 1 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })
   list.text('page', { t: sub, x: tx + bw / 2, y: ty + 80 * f, font: subFont, align: 'middle', baseline: 'central', fill: { color: th.label.color, alpha: 0.85 }, opacity: 1, bbox: [tx, ty, tx + bw, ty + bh] })

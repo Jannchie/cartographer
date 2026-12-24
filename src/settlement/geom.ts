@@ -1,4 +1,5 @@
 import * as dmath from '../gen/dmath'
+import { addTo } from '../gen/util'
 /**
  * 聚落用的平面几何：单位是米，多边形为顶点数组（逆时针或顺时针均可，函数内部按需归一）。
  * 城市结构里的多边形几乎都是凸的（Voronoi 单元、半平面裁剪、直线二分），
@@ -489,6 +490,12 @@ export function segIntersect(a0: P, a1: P, b0: P, b1: P): { t: number; u: number
   return { t: (qx * sy - qy * sx) / den, u: (qx * ry - qy * rx) / den }
 }
 
+/** 两条线段真的相交（交点落在两段之内）才返回参数：segIntersect 求的是两条直线的交点，延长线上相交的也给 */
+export function segCross(a0: P, a1: P, b0: P, b1: P): { t: number; u: number } | null {
+  const x = segIntersect(a0, a1, b0, b1)
+  return x && x.t >= -1e-9 && x.t <= 1 + 1e-9 && x.u >= -1e-9 && x.u <= 1 + 1e-9 ? x : null
+}
+
 /** 点键：用于把共享顶点归并成图节点 */
 export const keyOf = (p: P) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`
 
@@ -715,5 +722,33 @@ export class LineIndex {
   nearPoly(poly: Poly, d: number) {
     const [x0, y0, x1, y1] = bboxOf(poly)
     return this.around(x0, y0, x1, y1, (a, b) => segPolyDist(a, b, poly) < d)
+  }
+}
+
+/** 按格子登记包围盒的索引 */
+export class BoxGrid<T> {
+  private m = new Map<number, T[]>()
+  constructor(private cell: number) {}
+  add(b: BBox, item: T) {
+    const [x0, y0, x1, y1] = this.span(b)
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) addTo(this.m, y * 65536 + x, item)
+  }
+  /** 可能与 b 相交的（按格子粗查），每样只给一次 */
+  near(b: BBox): T[] {
+    const out = new Set<T>()
+    this.some(b, (x) => {
+      out.add(x)
+      return false
+    })
+    return [...out]
+  }
+  /** 可能与 b 相交的里有没有满足 f 的（同一样可能问几次） */
+  some(b: BBox, f: (item: T) => boolean): boolean {
+    const [x0, y0, x1, y1] = this.span(b)
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (this.m.get(y * 65536 + x)?.some(f)) return true
+    return false
+  }
+  private span(b: BBox) {
+    return b.map((v) => Math.floor(v / this.cell)) as BBox
   }
 }

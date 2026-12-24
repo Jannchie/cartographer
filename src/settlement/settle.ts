@@ -1,7 +1,7 @@
 import type { Ctx } from './ctx'
-import { area, bboxOf, centroid, convexOverlap, edgeDist, pointInPoly, segDist, segPolyDist, segSegDist, type BBox, type P, type Poly } from './geom'
-import type { Life } from './history'
-import type { Building, Road, Tree, Wall } from './types'
+import { area, bboxOf, centroid, convexOverlap, edgeDist, pointInPoly, segDist, segPolyDist, segSegDist, BoxGrid, type BBox, type P, type Poly } from './geom'
+import { coexist, everOf, lifeOf as lifeIn, type Life } from './history'
+import type { Building, Tree, Wall } from './types'
 import * as dmath from '../gen/dmath'
 
 /**
@@ -23,8 +23,7 @@ import * as dmath from '../gen/dmath'
 export function settleConflicts(ctx: Ctx) {
   const h = ctx.history
   const { MW, MH } = ctx
-  const past = <T>(key: string) => h.past.filter((x) => x.key === key).map((x) => x.item as T)
-  const lifeOf = (x: object): Life => h.life.get(x) ?? ALWAYS
+  const lifeOf = (x: object): Life => lifeIn(h, x)
   /** 要改寿命时取（没有记录的补一条"一直都在"） */
   const edit = (x: object): Life => {
     let l = h.life.get(x)
@@ -40,17 +39,13 @@ export function settleConflicts(ctx: Ctx) {
     const l = edit(x)
     l.died = Math.max(l.born, Math.min(l.died, t))
   }
-  const both = (a: object, b: object) => {
-    const la = lifeOf(a)
-    const lb = lifeOf(b)
-    return Math.max(la.born, lb.born) < Math.min(la.died, lb.died)
-  }
+  const both = (a: object, b: object) => coexist(lifeOf(a), lifeOf(b))
 
-  const buildings = [...ctx.out.buildings, ...past<Building>('buildings')].filter((b) => lifeOf(b).born < lifeOf(b).died)
-  const enclosures = [...ctx.out.enclosures, ...past<Poly>('enclosures')]
-  const trees = [...ctx.out.trees, ...past<Tree>('trees')]
-  const roads = [...ctx.out.roads, ...past<Road>('roads')]
-  const walls = [...ctx.out.walls, ...past<Wall>('walls')]
+  const buildings = everOf(ctx, 'buildings').filter((b) => lifeOf(b).born < lifeOf(b).died)
+  const enclosures = everOf(ctx, 'enclosures')
+  const trees = everOf(ctx, 'trees')
+  const roads = everOf(ctx, 'roads')
+  const walls = everOf(ctx, 'walls')
 
   // —— 画幅之外 ——
   const off = (q: P, m: number) => q[0] < m || q[1] < m || q[0] > MW - m || q[1] > MH - m
@@ -59,7 +54,7 @@ export function settleConflicts(ctx: Ctx) {
   for (const t of trees) if (off(t.p, 1)) never(t)
 
   const boxes = new Map<Building, BBox>()
-  const grid = new Grid<Building>(32)
+  const grid = new BoxGrid<Building>(32)
   for (const b of buildings) {
     const bb = bboxOf(b.poly)
     boxes.set(b, bb)
@@ -154,7 +149,7 @@ export function settleConflicts(ctx: Ctx) {
   }
 
   // —— 院墙 × 路：院墙的边压到街面的，路修到时拆掉；路先有的，这道院墙不围 ——
-  const egrid = new Grid<Poly>(48)
+  const egrid = new BoxGrid<Poly>(48)
   for (const e of enclosures) if (alive(e)) egrid.add(bboxOf(e), e)
   for (const r of roads) {
     if (r.kind === 'path' || r.kind === 'stair' || !alive(r)) continue
@@ -172,8 +167,8 @@ export function settleConflicts(ctx: Ctx) {
   }
 
   // —— 铺装（广场、前庭）：先有的房子、树在铺成时拆掉、砍掉；与铺装同时或之后放上的（摊位、院心的树）是有意的 ——
-  const paved = new Grid<Poly>(48)
-  for (const q of [...ctx.out.plazas, ...past<Poly>('plazas')]) if (q.length >= 3 && alive(q)) paved.add(bboxOf(q), q)
+  const paved = new BoxGrid<Poly>(48)
+  for (const q of everOf(ctx, 'plazas')) if (q.length >= 3 && alive(q)) paved.add(bboxOf(q), q)
   for (const b of buildings) {
     if (b.kind === 'torii' || !alive(b)) continue
     const c = centroid(b.poly)
@@ -181,7 +176,7 @@ export function settleConflicts(ctx: Ctx) {
   }
 
   // —— 树 ——
-  const segs = new Grid<{ w: Wall; a: P; b: P }>(48)
+  const segs = new BoxGrid<{ w: Wall; a: P; b: P }>(48)
   for (const w of walls) {
     if (!alive(w)) continue
     const n = w.loop.length
@@ -192,7 +187,7 @@ export function settleConflicts(ctx: Ctx) {
       segs.add([Math.min(a[0], b[0]) - 4, Math.min(a[1], b[1]) - 4, Math.max(a[0], b[0]) + 4, Math.max(a[1], b[1]) + 4], { w, a, b })
     }
   }
-  const gates = new Grid<{ w: Wall; p: P; u: P }>(48)
+  const gates = new BoxGrid<{ w: Wall; p: P; u: P }>(48)
   for (const w of walls) if (alive(w)) for (const g of w.gates) gates.add([g.p[0] - GATE_ALONG, g.p[1] - GATE_ALONG, g.p[0] + GATE_ALONG, g.p[1] + GATE_ALONG], { w, p: g.p, u: [dmath.cos(g.angle), dmath.sin(g.angle)] })
   /** 树被 x 挡住：x 后来才有的，树到那时砍掉；x 先有的，这棵树不种 */
   const blocked = (t: Tree, x: object) => {
@@ -225,7 +220,6 @@ export function settleConflicts(ctx: Ctx) {
   }
 }
 
-const ALWAYS: Life = { born: 0, died: Infinity }
 /** 民居与棚屋：与别的建筑叠在一起就是冲突（组合地标的部件之间不算） */
 const MINOR = new Set<Building['kind']>(['house', 'large', 'shed'])
 const RANK: Partial<Record<Building['kind'], number>> = { shed: 0, house: 1, large: 2 }
@@ -233,27 +227,3 @@ const rank = (b: Building) => RANK[b.kind] ?? 3
 /** 城门的门道：沿穿门的路前后各这么远、左右各这么宽以内不长树（门楼、瓮城与门前的空场） */
 const GATE_ALONG = 16
 const GATE_ACROSS = 5
-
-/** 按格子登记包围盒的索引 */
-class Grid<T> {
-  private m = new Map<number, T[]>()
-  constructor(private cell: number) {}
-  private keys(b: BBox, f: (k: number) => void) {
-    for (let y = Math.floor(b[1] / this.cell); y <= Math.floor(b[3] / this.cell); y++) for (let x = Math.floor(b[0] / this.cell); x <= Math.floor(b[2] / this.cell); x++) f(y * 65536 + x)
-  }
-  add(b: BBox, item: T) {
-    this.keys(b, (k) => {
-      const l = this.m.get(k)
-      if (l) l.push(item)
-      else this.m.set(k, [item])
-    })
-  }
-  near(b: BBox): T[] {
-    const out = new Set<T>()
-    this.keys(b, (k) => {
-      const l = this.m.get(k)
-      if (l) for (const x of l) out.add(x)
-    })
-    return [...out]
-  }
-}

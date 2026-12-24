@@ -15,6 +15,29 @@ export function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t
 }
 
+/** 分组：往 m 里 k 那一组添一个 */
+export function addTo<K, V>(m: Map<K, V[]>, k: K, v: V) {
+  const l = m.get(k)
+  if (l) l.push(v)
+  else m.set(k, [v])
+}
+
+/**
+ * 同样的键总给同一个对象：贴图的分块缓存按对象认哪些没变，逐帧重算出来的东西（圆角、路缘……）要经它。
+ * 记满 max 个就清空重来
+ */
+export function interner<T>(max: number) {
+  const m = new Map<string, T>()
+  return (key: string, make: () => T): T => {
+    let v = m.get(key)
+    if (v === undefined) {
+      if (m.size > max) m.clear()
+      m.set(key, (v = make()))
+    }
+    return v
+  }
+}
+
 /** 把方向角归到 (−90°, 90°]：标注沿轴线摆放，不分正反 */
 export function clampAngle(a: number): number {
   while (a > Math.PI / 2) a -= Math.PI

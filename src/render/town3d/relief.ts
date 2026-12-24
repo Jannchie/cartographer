@@ -475,7 +475,24 @@ export function terrainMesh(st: Settlement, life: Map<object, Life>): TerrainMes
   const dig = (v: number, c: number, floor: number, level: number, lf: [number, number]) => {
     const y = pos[v * 3 + 1]
     const delta = Math.min(0, floor - y) * c
-    if (delta < carve[v * 4] - 1e-4) {
+    let replace = false
+    // 重修过的城墙：旧护城河废了，新的又挖在差不多的地方。一个顶点只记得下一条的来去，首尾相接的并成一条
+    //（不然旧河占着的顶点到时填平，新河就缺一块）；水面跟后来的那条
+    if (delta < -1e-4 && carve[v * 4] < 0 && (carve[v * 4 + 1] !== lf[0] || carve[v * 4 + 2] !== lf[1])) {
+      const o = v * 4
+      const later = lf[1] > carve[o + 2]
+      if (lf[0] <= carve[o + 2] && carve[o + 1] <= lf[1]) {
+        carve[o] = Math.min(carve[o], delta)
+        carve[o + 1] = Math.min(carve[o + 1], lf[0])
+        carve[o + 2] = Math.max(carve[o + 2], lf[1])
+        if (later) carve[o + 3] = level
+        return
+      }
+      // 中间隔着一段的：留后来的
+      if (!later) return
+      replace = true
+    }
+    if (replace || delta < carve[v * 4] - 1e-4) {
       if (carve[v * 4] === 0) carved.push(v)
       carve[v * 4] = delta
       carve[v * 4 + 1] = lf[0]

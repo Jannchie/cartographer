@@ -22,6 +22,7 @@ import {
   polylineLength,
   obb,
   rect,
+  segCross,
   segDist,
   segIntersect,
   signedArea,
@@ -31,8 +32,8 @@ import {
   type P,
   type Poly,
 } from './geom'
-import { addWall, bastioned, cleanLoop, fromF32, gateStreets, insetLoop, simplifyLoop, smoothRoute, toF32, wallFromLoop } from './walls'
-import { fixWet, nearestRoad, roadCorridor, through, tidyRoads, trimDangling, wetRuns } from './roads'
+import { addWall, bastioned, cleanLoop, fromF32, gateStreets, insetLoop, openRemnants, remnantTowers, simplifyLoop, smoothRoute, toF32, wallFromLoop } from './walls'
+import { fixWet, nearestRoad, roadCorridor, SegGrid, through, tidyRoads, trimDangling, wetRuns } from './roads'
 import { cultures, planOf } from './culture'
 import { ruralExtras } from './rural'
 import { tierReserve, wardExtras } from './tiers'
@@ -45,11 +46,12 @@ import { SettleNamer } from './names'
 import { buildTerrain, landPieces, levelTerrain, routeOnTerrain, terrainKey } from './terrain'
 import { reliefTerrain } from './grow/relief'
 import { blindAlleys, buildField, fieldTraits, joinEnds, traceStreamlines, type CityField } from './tensor'
-import { DEFAULT_SETTLEMENT, LAYOUT_DEFAULT, type Building, type Wall, type Crossing, type Density, type Landmark, type Road, type MapLabel, type Tri, type Tree, type Field, same, type Settlement, type SettlementParams, type Ward, type WardType } from './types'
+import { DEFAULT_SETTLEMENT, LAYOUT_DEFAULT, type Building, type Crossing, type Density, type Landmark, type Road, type MapLabel, type Tri, type Tree, same, type Settlement, type SettlementParams, type Ward, type WardType } from './types'
 import { eastCompound } from './compose/chinese'
 import { addBoat, addPier, fit, plaza, scatterTrees, urban } from './wards'
+import { weldRoads } from './weld'
 import { calibrateTrades, perHome, residentsOf } from './people'
-import { groupForm, outMark, overlaps, piece, schedule, snapshot, stamp, statsOf, type Form, type HistoryState, type Piece, type SettlementHistory } from './history'
+import { everOf, groupForm, outMark, overlaps, piece, schedule, snapshot, stamp, statsOf, type Form, type HistoryState, type Piece, type SettlementHistory } from './history'
 import * as dmath from '../gen/dmath'
 
 /**
@@ -106,7 +108,8 @@ export const settlementExtent = (input: SettlementParams) => scaled(input).exten
 
 /**
  * 一座人口为 input.population 的聚落：就是它成长史的最后一刻（与成长动画的最后一帧是同一座城）。
- * 只要最后一刻，城外早已开垦、并进城区的田野不必盖出来（见 HistoryState.lazy）
+ * 只要最后一刻，城外早已开垦、并进城区的田野不必盖出来（见 HistoryState.lazy）。与成长史最后一帧的出入只在这些没盖的田野上：
+ * 街坊里从田野时留下来的零星老树不在；田野里的农舍在成长史里住着人、这里不算，个别民居入住的先后因此差一点（最后多几栋或少几栋）
  */
 export function generateSettlement(input: SettlementParams): Settlement {
   const t0 = performance.now()
@@ -171,6 +174,7 @@ function build(input: SettlementParams, lazy = false): { st: Settlement; history
     cores: [],
     cityWalls: [],
     razedWalls: [],
+    remnants: [],
     // 民居预算：目标人口折成户数，盖满就不再盖（见 addBuilding）
     houseBudget: households,
     wardFill: 1,
@@ -258,6 +262,12 @@ function build(input: SettlementParams, lazy = false): { st: Settlement; history
   clearRoadTrees(ctx)
   // 仍然同时存在又压在一起的东西按先后理顺（见 settle.ts）
   settleConflicts(ctx)
+  // 房子、路都定了：路的端头接好、剪齐（见 weld.ts）
+  weldRoads(ctx)
+  // 路网定了：残墙给同时在的路让出口子（见 walls.ts）
+  openRemnants(ctx)
+  // 新接上的那几截路上的树
+  clearRoadTrees(ctx)
   // 各户的营生按全城的职业构成校准（只改混住片区里的户，见 people.ts）
   calibrateTrades(ctx.out.buildings, p)
 
@@ -284,7 +294,7 @@ function build(input: SettlementParams, lazy = false): { st: Settlement; history
 function clearFieldsUnder(ctx: Ctx, buildings: Building[]) {
   const h = ctx.history
   const solid = buildings.map((b) => piece('buildings', b))
-  for (const f of [...ctx.out.fields, ...h.past.filter((x) => x.key === 'fields').map((x) => x.item as Field)]) {
+  for (const f of everOf(ctx, 'fields')) {
     const fp = piece('fields', f)
     if (!solid.some((b) => overlaps(b, fp))) continue
     const l = h.life.get(f)
@@ -300,7 +310,7 @@ function clearFieldsUnder(ctx: Ctx, buildings: Building[]) {
 function clearRoadTrees(ctx: Ctx) {
   const h = ctx.history
   const G = 16
-  const trees = [...ctx.out.trees, ...h.past.filter((x) => x.key === 'trees').map((x) => x.item as Tree)]
+  const trees = everOf(ctx, 'trees')
   const grid = new Map<string, Tree[]>()
   for (const t of trees) {
     const k = `${Math.floor(t.p[0] / G)},${Math.floor(t.p[1] / G)}`
@@ -308,7 +318,7 @@ function clearRoadTrees(ctx: Ctx) {
     if (!g) grid.set(k, (g = []))
     g.push(t)
   }
-  const roads = [...ctx.out.roads, ...h.past.filter((x) => x.key === 'roads').map((x) => x.item as Road)]
+  const roads = everOf(ctx, 'roads')
   for (const r of roads) {
     const rl = h.life.get(r) ?? { born: 0, died: Infinity }
     const reach = r.width / 2 + 0.5
@@ -1319,13 +1329,7 @@ function wallRemnant(ctx: Ctx, loop: P[], keep: number, stage: number, within: (
     return hashAt(ctx, mid, 'wall.remnant', stage) < keep && ctx.T.waterAt(q) > 2 && inside[i] && inside[(i + 1) % n]
   })
   if (!solid.some(Boolean)) return
-  const towers: P[] = []
-  for (let i = 0; i < n; i++) {
-    const a = solid[(i - 1 + n) % n]
-    const b = solid[i]
-    if ((a !== b && (a || b)) || (b && i % 5 === 0)) towers.push(pts[i])
-  }
-  addWall(ctx, { loop: pts, solid, towers, gates: [], kind: 'stone', thickness: 4 }, 'remnant')
+  ctx.remnants.push(addWall(ctx, { loop: pts, solid, towers: remnantTowers(pts, solid), gates: [], kind: 'stone', thickness: 4 }, 'remnant'))
 }
 
 /** 把一组片区栅格化、减去海面，追踪外轮廓，简化后向规整形状变形；只要里面有核心的轮廓（每片城区一道） */
@@ -2024,9 +2028,10 @@ function townStreets(ctx: Ctx, t: CityField, patches: Patch[], reserved: (q: P) 
   const through: P[][] = []
   for (const { pts } of minors) (hashAt(ctx, pts[pts.length >> 1], 'tensor.blind') < t.traits.blind ? blind : through).push(pts)
   const lines = [...majors.map((l) => l.pts), ...through]
+  // 线头往前接到别的路上：和描流线时一样不穿城墙、壕沟（流线停在墙根，接过去就成了没有城门的穿墙路）
   joinEnds(lines, fixed, base * 0.9, (q) => {
     const i = patchAt(q)
-    return i >= 0 && patches[i].inner && T.waterAt(q) > 1
+    return i >= 0 && patches[i].inner && T.waterAt(q) > 1 && !ctx.corridors.hits(q, 0, WALL_TAG)
   })
   const smooth = (pts: P[]) => resample(chaikin(fromF32(simplify(toF32(pts), 1.2)), 1), 4)
   ctx.streetCuts ??= new StreetCuts()
@@ -2311,9 +2316,22 @@ function stampRoads(ctx: Ctx, patches: Patch[], openAt: (i: number) => number) {
       at[0] = at[1]
       at[at.length - 1] = at[at.length - 2]
     }
+    const born = Array.from({ length: line.length - 1 }, (_, k) => Math.max(at[k], at[k + 1]))
+    // 过水的一截（桥面）整座一起修：两岸的地都并进城区了才修，分界不落在水里（不然路先修到河心）
+    for (let k = 0; k < line.length; k++) {
+      if (ctx.T.waterAt(line[k]) >= 0.5) continue
+      let e = k
+      while (e + 1 < line.length && ctx.T.waterAt(line[e + 1]) < 0.5) e++
+      const s0 = Math.max(0, k - 1)
+      const s1 = Math.min(born.length - 1, e)
+      let late = born[s0]
+      for (let j = s0; j <= s1; j++) late = Math.max(late, born[j])
+      for (let j = s0; j <= s1; j++) born[j] = late
+      k = e
+    }
     const out: { line: P[]; born: number }[] = []
     for (let k = 0; k + 1 < line.length; k++) {
-      const b = Math.max(at[k], at[k + 1])
+      const b = born[k]
       const last = out.at(-1)
       // 相近的时刻（差不到一成）并成一段
       if (last && (last.born === b || (Number.isFinite(b) && Number.isFinite(last.born) && Math.max(b, last.born) / Math.min(b, last.born) < 1.1))) {
@@ -2341,8 +2359,11 @@ function stampRoads(ctx: Ctx, patches: Patch[], openAt: (i: number) => number) {
     }
     pieces(r).forEach((pc, k) => {
       const born = r.kind === 'main' && Number.isFinite(src) ? Math.max(src, pc.born) : pc.born
-      // 还没修的段（沿线的地到现在也没并进城区）不要
-      if (!Number.isFinite(born)) return
+      if (!Number.isFinite(born)) {
+        // 沿线的地到现在也没并进城区：街巷还没修；干道是一直就有的大路，照旧通着（不然官道在田里断头）
+        if (r.kind === 'main' && Number.isFinite(src)) emit({ line: pc.line, width: ctx.cfg.highway, kind: 'highway' }, src)
+        return
+      }
       emit({ ...r, line: pc.line, name: k === 0 ? r.name : undefined }, born)
       // 成主街之前是干道开通时就有的大路
       if (r.kind === 'main' && Number.isFinite(src) && src < born) emit({ line: pc.line, width: ctx.cfg.highway, kind: 'highway' }, src, born)
@@ -2350,20 +2371,18 @@ function stampRoads(ctx: Ctx, patches: Patch[], openAt: (i: number) => number) {
   }
   ctx.out.roads = keep
   for (const r of add) h.past.push({ key: 'roads', item: r })
-  // 桥、渡口：随它压着的路
+  // 桥、渡口：随它压着的路。同一条路前后几档（拓宽前的窄路、改成主街前的大路）走的是同一座桥：从最早那一档修的时候就有
+  const ever = [...keep, ...add]
   for (const c of ctx.out.crossings) {
     if (h.life.has(c)) continue
     const m: P = [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2]
-    let born = 0
-    let bd = Infinity
-    for (const r of ctx.out.roads) {
-      const d = polylineDist(m, r.line)
-      if (d < bd) {
-        bd = d
-        born = h.life.get(r)?.born ?? 0
-      }
-    }
-    h.life.set(c, { born, died: Infinity })
+    const ds = ever.map((r) => polylineDist(m, r.line))
+    const bd = ds.reduce((a, d) => Math.min(a, d), Infinity)
+    let born = Infinity
+    ever.forEach((r, i) => {
+      if (ds[i] <= bd + 1) born = Math.min(born, h.life.get(r)?.born ?? 0)
+    })
+    h.life.set(c, { born: Number.isFinite(born) ? born : 0, died: Infinity })
   }
 }
 
@@ -2564,7 +2583,11 @@ function historyWards(ctx: Ctx, S: WardStage, walk: number[], arterials: P[][]):
     return f
   }
   for (const i of walk) {
-    const fs = specsOf(i).map((sp) => (sp.whole && !sp.inner ? placeholder(i, sp) : buildForm(i, sp)))
+    const specs = specsOf(i)
+    // 零散农家是在原来的田野里一户户添的，没被压到的田、树一直留着（见 schedule 的 open）：紧挨在它前面的田野到最后还看得见，
+    // 单次生成也要真的盖出来，不能只放占位（不然静态地图上农家周围是一片空地，和成长史的最后一帧对不上）
+    const stays = (k: number) => !!h.lazy && !!specs[k + 1] && specs[k + 1].inner && !specs[k + 1].whole && !specs[k + 1].town
+    const fs = specs.map((sp, k) => (sp.whole && !sp.inner && !stays(k) ? placeholder(i, sp) : buildForm(i, sp)))
     forms.push(...fs)
     formsOf.set(i, fs)
   }
@@ -2597,7 +2620,7 @@ function historyWards(ctx: Ctx, S: WardStage, walk: number[], arterials: P[][]):
     }
   }
   // 城墙修起来时（见 buildWalls 给墙定的生卒），压在墙线、护城河上的田与树那时拆掉
-  const walls = [...ctx.out.walls, ...h.past.filter((x) => x.key === 'walls').map((x) => x.item as Wall)]
+  const walls = everOf(ctx, 'walls')
   for (const w of walls) {
     const wl = h.life.get(w)
     if (!wl) continue
@@ -3046,12 +3069,16 @@ function villageLanes(ctx: Ctx, patches: Patch[], arterials: P[][], wanted: (i: 
     ;(adj.get(ka) ?? adj.set(ka, []).get(ka)!).push({ to: kb, L })
     ;(adj.get(kb) ?? adj.set(kb, []).get(kb)!).push({ to: ka, L })
   }
+  // 横穿城墙的边不走（那里没有城门）；贴着墙根走的不算
+  const ramparts = new SegGrid()
+  for (const w of everOf(ctx, 'walls')) w.loop.forEach((a, k) => w.solid[k] && ramparts.add([a, w.loop[(k + 1) % w.loop.length]], 0))
+  const walled = (a: P, b: P) => ramparts.around(lerpP(a, b, 0.5), dist(a, b) / 2).some((s) => segCross(a, b, s.a, s.b))
   for (let i = 0; i < patches.length; i++) {
     if (!patches[i].inner) continue
     for (const j of patches[i].nb) {
       if (patches[j].inner && j < i) continue
       const e = sharedEdge(patches[i], patches[j])
-      if (!e || T.waterAt(e[0]) < 3 || T.waterAt(e[1]) < 3) continue
+      if (!e || T.waterAt(e[0]) < 3 || T.waterAt(e[1]) < 3 || walled(e[0], e[1])) continue
       link(e[0], e[1])
     }
   }
@@ -3151,7 +3178,7 @@ function villageLanes(ctx: Ctx, patches: Patch[], arterials: P[][], wanted: (i: 
   }
   for (const k of roots) {
     const to = spur.get(k)
-    if (to) for (const piece of landPieces(T, [pos.get(k)!, to])) ctx.out.roads.push({ line: piece, width: cfg.lane, kind: 'lane' })
+    if (to && !walled(pos.get(k)!, to)) for (const piece of landPieces(T, [pos.get(k)!, to])) ctx.out.roads.push({ line: piece, width: cfg.lane, kind: 'lane' })
   }
 }
 
@@ -3163,7 +3190,7 @@ function avenueTrees(ctx: Ctx) {
   if (!ctx.env.big) return
   const mains = ctx.out.roads.filter((r) => r.kind === 'main' && r.width >= 6)
   // 广场、前庭是铺装的空场：穿过它的主街在场上不种行道树（含成长史里先有、后来拆掉的铺装）
-  const paved = [...ctx.out.plazas, ...ctx.history.past.filter((x) => x.key === 'plazas').map((x) => x.item as Poly)].filter((q) => q.length >= 3).map((q) => ({ q, b: bboxOf(q) }))
+  const paved = everOf(ctx, 'plazas').filter((q) => q.length >= 3).map((q) => ({ q, b: bboxOf(q) }))
   const onPlaza = (q: P) => paved.some(({ q: poly, b }) => q[0] > b[0] - 2 && q[0] < b[2] + 2 && q[1] > b[1] - 2 && q[1] < b[3] + 2 && (pointInPoly(q, poly) || polylineDist(q, [...poly, poly[0]]) < 2))
   for (const r of mains) {
     // 成长史：随路出生
