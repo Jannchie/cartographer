@@ -31,7 +31,7 @@ import { defaultRegions, type SettleRegion } from '../../settlement/regions'
 import { TownScene, type Town3DOptions } from '../../render/town3d/townScene'
 import { buildTown } from '../../render/town3d/massing'
 import { LOOKS, type Look } from '../../render/aerial/looks'
-import { lowerQuality, startQuality } from '../quality'
+import { lowerQuality, softwareQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
 
 /**
@@ -910,6 +910,11 @@ async function showTown() {
   if (!town && !ss.no3d) {
     try {
       town = markRaw(new TownScene(townHost, townOpts()))
+      const slow = softwareQuality('town', qualityPicked, town.renderer)
+      if (slow) {
+        ss.town.quality = slow
+        town.setOptions({ quality: slow })
+      }
       town.onTourChange = (on) => (ss.touring = on)
       town.onSlow = () => {
         const q = qualityPicked ? null : lowerQuality('town', ss.town.quality)
