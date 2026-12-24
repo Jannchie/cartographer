@@ -15,7 +15,7 @@ import { app, download, initialQuery, paramSig, registerRoute, resolveRefs, stor
 import { UndoStack } from '../undo'
 import { ensureWorld, getWorld, sameProbe } from '../world/world'
 import { mapFontsReady } from '../fonts'
-import { bindPanZoom, fitInto } from '../panZoom'
+import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
 import { t } from '../i18n'
 import { lang, onLang, settlementTitle } from '../../i18n'
@@ -26,6 +26,7 @@ import { terrainKey } from '../../settlement/terrain'
 import { cultures, planFits, plans } from '../../settlement/culture'
 import { LAND_USES, landUseOf, landUseStats, type LandUse, type LandUseStat } from '../../settlement/landuse'
 import { peopleStats, type PeopleStat } from '../../settlement/people'
+import { narrow } from '../sheet'
 import { defaultRegions, type SettleRegion } from '../../settlement/regions'
 import { TownScene, type Town3DOptions } from '../../render/town3d/townScene'
 import { buildTown } from '../../render/town3d/massing'
@@ -127,6 +128,9 @@ export const ss = reactive({
   mode: 'map' as SettleMode,
   /** 浏览器创建不了 WebGL：沙盘里只显示说明 */
   no3d: false,
+  touring: false,
+  /** 沙盘镜头的朝向（指北针） */
+  compass: { deg: 0, top: false },
   /** 沙盘选项；ground 为地面贴图所用的二维风格 */
   town: {
     timeOfDay: town3dSaved.timeOfDay ?? DEFAULT_TIME + 2.5,
@@ -216,6 +220,16 @@ export function inheritFrom(idx: number) {
   if (!w || idx < 0) detach()
   // 继承的地点有自己的地形（按它的种子），不沿用固定的地形
   else Object.assign(ss.params, fromWorld(w, w.labels[idx]), { terrainSeed: '' })
+}
+/** 从世界地图进入第 idx 个地点：继承它的环境并生成；sandbox 时直接进沙盘 */
+export function enterPlace(idx: number, sandbox: boolean) {
+  refreshPlaces(false)
+  inheritFrom(idx)
+  ss.mode = sandbox && !ss.no3d ? 'sandbox' : 'map'
+  if (ss.tab === 'areas') ss.tab = 'gen'
+  ss.probe = null
+  app.module = 'settlement'
+  void run()
 }
 /** 换文明：原来的形制不属于新文明时退回有机生长 */
 export function setCulture(c: Culture) {
@@ -522,13 +536,13 @@ export function toggleLandUse(u: LandUse) {
   refresh(false, true)
 }
 
-/** 悬停读数画进图廓（右上角、指北针下面），跟着地图的纸色与字体 */
+/** 悬停读数画进图廓（右上角、指北针下面），跟着地图的纸色与字体；窄屏的图太小，会盖掉半张，改由舞台上的浮层显示 */
 const probeCard = () => {
-  const p = ss.probe
+  const p = narrow.value ? null : ss.probe
   return p && { title: t(p.title), rows: p.rows.map(([k, v]): [string, string] => [t(k), v]) }
 }
 watch(
-  () => ss.probe,
+  () => (narrow.value ? null : ss.probe),
   () => ss.mode !== 'sandbox' && viewer?.refreshChrome(),
 )
 
@@ -548,7 +562,6 @@ function showInfo(s: Settlement) {
     sub: `${lang === 'en' ? '' : `${s.name} · `}${(s.stats.ms / 1000).toFixed(2)} s`,
     tiles: [
       ['人口', `≈ ${s.stats.population.toLocaleString()}`],
-      ['目标人口', s.params.population.toLocaleString()],
       ['民居', `${s.stats.houses.toLocaleString()} ${t('栋')}`],
       ['住户', `${s.stats.households.toLocaleString()} ${t('户')}`],
       ['建筑', s.stats.buildings.toLocaleString()],
@@ -565,29 +578,58 @@ function showInfo(s: Settlement) {
 export function mountSettlement(el: HTMLElement, townEl: HTMLElement) {
   host = el
   townHost = townEl
-  // 沙盘的悬停探针：指针下的建筑或地面
-  townEl.addEventListener('pointermove', (e) => {
-    if (e.buttons) return
+  // 沙盘的探针：指针下的建筑或地面
+  bindProbe(townEl, (x, y) => {
     cancelAnimationFrame(raf)
     raf = requestAnimationFrame(() => {
-      const hit = town?.pick(e.clientX, e.clientY)
+      const hit = town?.pick(x, y)
       if (hit) probeQ(hit.q)
       else ss.probe = null
     })
   })
-  townEl.addEventListener('pointerleave', () => {
-    cancelAnimationFrame(raf)
-    ss.probe = null
-  })
-  bindPanZoom(el, view, applyView, { min: 0.1, max: 40, fit: fitView })
-  el.addEventListener('pointermove', (e) => probeAt(e.clientX, e.clientY))
-  el.addEventListener('pointerleave', () => (ss.probe = null))
+  paperZoom = bindPanZoom(el, view, applyView, { min: 0.1, max: 40, fit: fitView })
+  bindProbe(el, probeAt)
   window.addEventListener('resize', () => app.module === 'settlement' && fitView())
   start()
 }
 
 // —— 探针：悬停显示片区与海拔 ——
 let raf = 0
+/** 鼠标悬停就读；手指没有悬停，点一下读，读数留着，拖动或缩放时收起 */
+function bindProbe(el: HTMLElement, at: (x: number, y: number) => void) {
+  const clear = () => {
+    cancelAnimationFrame(raf)
+    ss.probe = null
+  }
+  const fingers = new Set<number>()
+  let tap: { x: number; y: number } | null = null
+  el.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return
+    fingers.add(e.pointerId)
+    tap = fingers.size === 1 ? { x: e.clientX, y: e.clientY } : null
+    if (!tap) clear()
+  })
+  el.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'touch') {
+      if (!e.buttons) at(e.clientX, e.clientY)
+    } else if (tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) {
+      tap = null
+      clear()
+    }
+  })
+  el.addEventListener('pointerup', (e) => {
+    fingers.delete(e.pointerId)
+    if (e.pointerType === 'touch' && tap) at(e.clientX, e.clientY)
+    tap = null
+  })
+  el.addEventListener('pointercancel', (e) => {
+    fingers.delete(e.pointerId)
+    tap = null
+  })
+  el.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'touch') clear()
+  })
+}
 /** 上次命中的片区（片区互不重叠，指针多半还在它里面，先查它省掉逐片区扫描） */
 let lastWard: { st: Settlement; ward: Ward } | null = null
 /** 上次算 describeAt 的位置与结果：同一聚落、同一片区里移动不到 1 m 就沿用 */
@@ -780,6 +822,20 @@ function redraw2d() {
   void refresh(fit)
 }
 
+// —— 视图控件：作用在看得见的那张图上 ——
+let paperZoom: PanZoomHandle | null = null
+export function zoomView(k: number) {
+  if (ss.mode === 'sandbox') town?.rig.zoomBy(k)
+  else paperZoom?.zoomBy(k)
+}
+export function homeView() {
+  if (ss.mode === 'sandbox') town?.rig.home()
+  else fitView()
+}
+export const northView = () => town?.rig.north()
+export const tiltView = () => town?.rig.toggleTop()
+export const toggleTour = () => town?.toggleTour()
+
 // —— 沙盘（见 render/town3d） ——
 let town: TownScene | null = null
 let townHost: HTMLElement | null = null
@@ -811,6 +867,8 @@ async function showTown() {
   if (!town && !ss.no3d) {
     try {
       town = markRaw(new TownScene(townHost, townOpts()))
+      town.onTourChange = (on) => (ss.touring = on)
+      town.rig.onView = (deg, top) => (ss.compass = { deg, top })
       town.onSnapshot = (s) => {
         st = markRaw(s)
         showInfo(st)

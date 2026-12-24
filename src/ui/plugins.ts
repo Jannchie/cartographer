@@ -130,7 +130,7 @@ defineStrings([
   ['依赖的「{names}」没有启用，应用后它也不会启用', 'It depends on "{names}", which is not enabled, so it will stay off after applying', '依存する「{names}」が無効のため、適用しても有効になりません'],
   ['应用并重新载入', 'Apply and reload', '適用して再読み込み'],
   ['没有待应用的改动', 'No changes to apply', '適用する変更はありません'],
-  ['应用后页面会重新载入，没有保存到世界库的世界与编辑会丢失。继续吗？', 'The page will reload after applying; worlds and edits not saved to the library will be lost. Continue?', '適用するとページを再読み込みします。ライブラリに保存していない世界と編集は失われます。続けますか？'],
+  ['应用后页面会重新载入，没有保存到世界库的世界与编辑会丢失。继续吗？', 'The page will reload after applying; worlds and edits not saved to the library will be lost. Continue?', '適用するとページを再読み込みします。書庫に保存していない世界と編集は失われます。続けますか？'],
   ['无法打开：这个世界用到的插件「{names}」不在这个版本里。', 'Cannot open: this world uses the plugin "{names}", which is not part of this version.', '開けません：この世界が使うプラグイン「{names}」はこのバージョンに含まれていません。'],
   ['这个世界用到了没有启用的插件「{names}」。启用并重新载入页面吗？重新载入后再打开它。', 'This world uses the plugin "{names}", which is not enabled. Enable it and reload the page? Open the world again after the reload.', 'この世界は無効になっているプラグイン「{names}」を使います。有効にしてページを再読み込みしますか？再読み込みのあと、もう一度開いてください。'],
 ])

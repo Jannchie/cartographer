@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { IconDiorama, IconMap, IconRegion, type Icon as IconDef } from '@jannchie/icons'
+import { IconArrowLeft, IconDiorama, IconMap, IconRegion, type Icon as IconDef } from '@jannchie/icons'
 import { computed, onMounted, ref } from 'vue'
 import { lang } from '../../i18n'
 import type { SettleRegion } from '../../settlement/regions'
@@ -10,7 +10,10 @@ import Notices from '../kit/Notices.vue'
 import Probe from '../kit/Probe.vue'
 import RegionOverlay from '../kit/RegionOverlay.vue'
 import SettlementTimeline from './SettlementTimeline.vue'
-import { commitRegions, mountSettlement, regionCheckpoint, selectRegion, setMode, ss, type SettleMode } from './settlement'
+import { app } from '../app'
+import { narrow } from '../sheet'
+import ViewControls, { orbitShortcuts, paperShortcuts } from '../kit/ViewControls.vue'
+import { commitRegions, homeView, mountSettlement, northView, regionCheckpoint, selectRegion, setMode, ss, tiltView, toggleTour, zoomView, type SettleMode } from './settlement'
 
 const host = ref<HTMLElement>()
 const town = ref<HTMLElement>()
@@ -29,10 +32,11 @@ const regionInfo = (r: SettleRegion) => {
 const hint = computed(() =>
   ss.mode === 'areas'
     ? '点选区域 · 拖顶点改边界 · 拖边中点加顶点 · 双击顶点删除 · 拖名字挪注记 · Ctrl+Z 撤销'
-    : ss.mode === 'sandbox'
-      ? '拖动旋转 · 右键平移 · 滚轮缩放 · WASD / 方向键移动 · Q E 转向 · PgUp PgDn 俯仰 · +/− 远近 · R 随机 · P 性能'
-      : '拖动平移 · 滚轮缩放 · 方向键平移 · +/− 缩放 · 双击或 0 复位 · R 随机',
+    : ss.mode === 'sandbox' && ss.touring
+      ? '自动运镜中 · → 下一个镜头 · 拖动或 Esc 交还手动'
+      : '',
 )
+const shortcuts = computed(() => (ss.mode === 'sandbox' ? orbitShortcuts(false) : paperShortcuts(false)))
 </script>
 
 <template>
@@ -63,10 +67,25 @@ const hint = computed(() =>
       </button>
     </nav>
     <SettlementTimeline />
-    <!-- 地图的悬停读数画在图廓里（见 settlement.ts 的 probeCard），沙盘用浮层 -->
-    <Probe :data="ss.mode === 'sandbox' ? ss.probe : null" />
+    <!-- 地图的悬停读数画在图廓里（见 settlement.ts 的 probeCard），沙盘与窄屏用浮层 -->
+    <Probe :data="ss.mode === 'sandbox' || narrow ? ss.probe : null" />
     <Notices v-model="ss.notices" />
-    <div class="hint">{{ t(hint) }}</div>
+    <div v-if="hint" class="hint">{{ t(hint) }}</div>
+    <!-- 从世界地图进来的城：一步回到世界 -->
+    <button v-if="ss.from >= 0" type="button" class="back" :title="t('世界地图')" @click="app.module = 'world'"><Icon :icon="IconArrowLeft" :size="14" />{{ t('世界地图') }}</button>
+    <button v-if="ss.mode === 'sandbox' && !ss.no3d && !ss.loading.show" type="button" class="tour" :class="{ on: ss.touring }" :title="t('自动运镜俯瞰浏览（T）')" @click="toggleTour">
+      <i aria-hidden="true"></i>{{ t(ss.touring ? '停止巡览' : '巡览') }}
+    </button>
+    <ViewControls
+      v-if="!(ss.no3d && ss.mode === 'sandbox')"
+      :active="app.module === 'settlement'"
+      :shortcuts="shortcuts"
+      :compass="ss.mode === 'sandbox' ? ss.compass : null"
+      @zoom="zoomView"
+      @home="homeView"
+      @north="northView"
+      @tilt="tiltView"
+    />
     <Loading :show="ss.loading.show" title="正在营建" :stage="ss.loading.stage" />
   </main>
 </template>

@@ -23,8 +23,13 @@ export interface PanZoomOpts {
   tool?: () => boolean
 }
 
+export interface PanZoomHandle {
+  /** 以视口中心缩放 k 倍，短促地滑到位 */
+  zoomBy(k: number): void
+}
+
 /** 在 el 上接好拖动与滚轮；view 原地修改，改完调用 apply。fit 给出时双击适配 */
-export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o: PanZoomOpts) {
+export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o: PanZoomOpts): PanZoomHandle {
   let drag: { x: number; y: number; vx: number; vy: number } | null = null
   // 触屏双指：按下的手指位置；两指时以两指中点为中心缩放，同时跟着中点平移
   const touches = new Map<number, { x: number; y: number }>()
@@ -103,6 +108,35 @@ export function bindPanZoom(el: HTMLElement, view: PanView, apply: () => void, o
   )
   if (o.fit) el.addEventListener('dblclick', () => !o.tool?.() && o.fit!())
   bindKeys(el, view, apply, o)
+
+  // 按钮缩放：连点时在还没走完的目标上继续累加；用户自己动手就停
+  let left = 0
+  let raf = 0
+  const stop = () => {
+    left = 0
+    cancelAnimationFrame(raf)
+    raf = 0
+  }
+  el.addEventListener('pointerdown', stop)
+  el.addEventListener('wheel', stop, { passive: true })
+  const step = () => {
+    const d = Math.abs(left) < 0.004 ? left : left * 0.24
+    left -= d
+    const nk = Math.min(o.max, Math.max(o.min, view.k * Math.exp(d)))
+    const cx = el.clientWidth / 2
+    const cy = el.clientHeight / 2
+    view.x = cx - ((cx - view.x) * nk) / view.k
+    view.y = cy - ((cy - view.y) * nk) / view.k
+    view.k = nk
+    apply()
+    raf = left ? requestAnimationFrame(step) : 0
+  }
+  return {
+    zoomBy(k) {
+      left += Math.log(k)
+      raf ||= requestAnimationFrame(step)
+    },
+  }
 }
 
 /** 平移速度（像素 / 秒，按住 Shift 三倍）与缩放速度（每秒倍率的对数） */

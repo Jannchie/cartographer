@@ -14,6 +14,8 @@ import Loading from '../kit/Loading.vue'
 import Notices from '../kit/Notices.vue'
 import Scale from '../kit/Scale.vue'
 import Seg from '../kit/Seg.vue'
+import ViewControls, { growShortcuts } from '../kit/ViewControls.vue'
+import { app } from '../app'
 import * as G from './grow'
 import { ROAD_WIDTH } from '../../settlement/grow/core'
 import { BRUSH_COLOR, BRUSH_NAME, BRUSH_R, gs, picture, ROAD_NAME, TOOL_KEYS, USE_COLOR, USE_NAME, type GrowTool } from './grow'
@@ -111,14 +113,14 @@ const hint = computed(() => {
   if (gs.tool === 'build') return '点一下摆一块，按住沿路拖动摆一排 · 地块自动贴到路边'
   if (gs.tool === 'terrain') return '按住拖动刷地形 · [ ] 调笔刷大小 · 松手后已长出的自动建筑按新地形重新布局'
   if (gs.tool === 'erase') return '点一下拆掉房子、田、手动的路 · 按住拖动连着拆 · 拆掉的地方空着，不再长回来 · 自动长出的路不能拆'
-  return 'G 生成到目标人口 · 空格回放 · 点选地块、路 · 拖动平移 · 滚轮缩放 · Delete 拆掉选中的'
+  return ''
 })
 const pan = computed(() => (gs.tool === 'look' ? '' : '右键或中键拖动平移 · 右键点一下回到点选'))
 
 // —— 新建地图 ——
 const p = gs.setup
 const SIZE_OPTS = computed(() =>
-  G.SIZES.map(({ pop, name }) => ({ value: pop, label: `${t(name)} · ${t('约 {n} 人', { n: pop.toLocaleString() })}`, title: '地图越大，能长的人越多，规划也越久' })),
+  G.SIZES.map(({ pop }) => ({ value: pop, label: `${pop.toLocaleString()} ${t('人')}`, title: '地图越大，能长的人越多，规划也越久' })),
 )
 const CULTURE_OPTS = cultures.ids().map((c) => ({ value: c, label: cultures.get(c).name, title: cultures.get(c).desc }))
 const LAND_OPTS = [
@@ -183,9 +185,8 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
           <Legend :items="envToggles" @toggle="(i) => (p[envKeys[i]] = !p[envKeys[i]])" />
           <Scale label="地形起伏" :min="0" :max="1" :step="0.05" :fmt="(x) => x.toFixed(2)" :reset="0.3" v-model="p.relief" />
         </template>
-        <Field label="地图大小"><Seg :options="SIZE_OPTS" :model-value="p.horizon" @update:model-value="(v) => (p.horizon = v)" /></Field>
-        <Field label="文明"><Seg :options="CULTURE_OPTS" :model-value="p.culture" @update:model-value="(v) => (p.culture = v)" /></Field>
-        <p class="counter-note">{{ t('新建以后可以先画路、摆建筑、刷地形，再点「生成」让聚落从手画的路那儿长到目标人口；生成之后照样能手改，再接着生成。') }}</p>
+        <Field label="地图大小"><Seg :options="SIZE_OPTS" :cols="3" :model-value="p.horizon" @update:model-value="(v) => (p.horizon = v)" /></Field>
+        <Field label="文明"><Seg :options="CULTURE_OPTS" :cols="3" :model-value="p.culture" @update:model-value="(v) => (p.culture = v)" /></Field>
         <div class="pair">
           <button type="submit" class="primary">{{ t('新建') }}</button>
           <button v-if="canCancel" type="button" @click="G.closeNewMap()">{{ t('继续当前这张') }}</button>
@@ -195,6 +196,7 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
     <div v-if="gs.msg" class="grow-msg" role="status" @click="gs.msg = ''">{{ gs.msg }}</div>
     <div v-else-if="gs.planning && !gs.loading" class="grow-msg grow-planning" role="status">{{ t('正在规划这片地：树林、田野稍后出现，现在就可以动手') }}</div>
     <Notices v-model="gs.notices" />
+    <ViewControls class="grow-vc" :active="app.module === 'grow' && !gs.creating" :shortcuts="growShortcuts" @zoom="G.zoomView" @home="G.fitView" />
 
     <div class="grow-bar">
       <!-- 最上面一行：当前工具的选项（有的话） -->
@@ -207,6 +209,11 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
           <input type="range" :min="BRUSH_R.min" :max="BRUSH_R.max" :step="BRUSH_R.step" :value="gs.brushR" @input="G.setBrushR(Number(($event.target as HTMLInputElement).value))" />
           <output>{{ gs.brushR }} m</output>
         </label>
+      </div>
+      <!-- 点出来的折线还没铺：触屏上没有回车和右键，靠这两个按钮收尾 -->
+      <div v-if="gs.tool === 'road' && gs.draft.length" class="grow-opts" role="toolbar" :aria-label="t('道路')">
+        <button type="button" class="grow-done" :disabled="gs.draft.length < 2" @click="G.finishDraft()">{{ t('铺好') }}</button>
+        <button type="button" @click="G.cancelDraft()">{{ t('取消') }}</button>
       </div>
       <!-- 生成条：任何工具下都在 -->
       <div class="grow-opts grow-gen" role="toolbar" :aria-label="t('生成')">
@@ -241,7 +248,7 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
         <button type="button" :disabled="!gs.undoCount || gs.loading" :title="t('撤销（Ctrl+Z）')" @click="G.undo()"><Icon :icon="IconUndo" :size="18" /><span>{{ t('撤销') }}</span></button>
         <button type="button" :disabled="!gs.redoCount || gs.loading" :title="t('重做（Ctrl+Y）')" @click="G.redo()"><Icon :icon="IconRedo" :size="18" /><span>{{ t('重做') }}</span></button>
       </div>
-      <div class="grow-hint">{{ t(hint) }}<template v-if="pan"> · {{ t(pan) }}</template></div>
+      <div v-if="hint" class="grow-hint">{{ t(hint) }}<template v-if="pan"> · {{ t(pan) }}</template></div>
     </div>
     <Loading :show="gs.loading" title="正在规划" stage="沿着地形和手画的路推演聚落怎么长" />
   </main>
@@ -400,7 +407,7 @@ polyline.hot.erase {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  width: min(380px, 100%);
+  width: min(440px, 100%);
   max-height: 100%;
   overflow-y: auto;
   padding: 18px 20px 20px;
@@ -523,6 +530,13 @@ polyline.hot.erase {
   font-weight: 600;
 }
 .grow-gen > button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.grow-done {
+  font-weight: 600;
+}
+.grow-done:disabled {
   opacity: 0.35;
   cursor: default;
 }
@@ -651,10 +665,81 @@ polyline.hot.erase {
   line-height: 1.5;
   text-align: center;
 }
+/* 舞台放不下「工具栏 + 右下角控件」并排时，控件挪到右上角 */
+@media (max-width: 1080px) {
+  .grow-vc {
+    top: 30px;
+    bottom: auto;
+  }
+  .grow-vc :deep(.vc-help) {
+    top: 0;
+    bottom: auto;
+  }
+}
 @media (max-width: 720px) {
+  .grow-bar {
+    width: calc(100% - 24px);
+  }
+  .grow-tools {
+    width: 100%;
+  }
   .grow-tools button {
-    min-width: 50px;
-    padding: 8px 6px 6px;
+    flex: 1 0 auto;
+    min-width: 40px;
+    padding: 8px 3px 6px;
+    font-size: 11px;
+  }
+  .grow-opts {
+    flex-wrap: wrap;
+  }
+  .grow-opts > button {
+    flex: 1 0 auto;
+    justify-content: center;
+    gap: 4px;
+    padding: 7px 6px;
+    font-size: 12px;
+    min-height: 40px;
+  }
+  .grow-opts:not(.grow-gen) > .grow-size {
+    flex: 1 0 100%;
+    min-height: 40px;
+    border-left: none;
+    border-top: 1px solid var(--rule);
+  }
+  .grow-opts > .grow-size input {
+    flex: 1;
+    min-width: 0;
+  }
+  /* 生成条折成两行：目标独占一行，人口、生成、回放在下一行，不用横着划才找得到 */
+  .grow-gen {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .grow-gen .grow-target {
+    order: -1;
+    flex: 1 0 100%;
+    min-height: 40px;
+    border-left: none;
+    border-bottom: 1px solid var(--rule);
+  }
+  .grow-gen .grow-target input {
+    flex: 1;
+    min-width: 0;
+  }
+  .grow-gen .grow-pop {
+    flex: 1;
+    min-width: 110px;
+  }
+  .grow-gen > button {
+    flex: none;
+    padding: 7px 11px;
+  }
+  .grow-gen .grow-speed {
+    flex: 1 0 100%;
+    justify-content: center;
+    min-height: 40px;
+    border-left: none;
+    border-top: 1px solid var(--rule);
   }
   .grow-tools kbd,
   .grow-opts kbd {

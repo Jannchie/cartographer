@@ -69,6 +69,9 @@ const KIND_STYLE: Record<Label['kind'], { font: string; color: string; dot?: num
   river: { font: 'italic 10px', color: 'rgba(200,225,240,0.85)' },
 }
 
+/** 名字挤在一起时谁先占位：城镇、大片的海陆在前，小地物在后（放大后自然都排得下） */
+const NAME_ORDER: Label['kind'][] = ['capital', 'continent', 'ocean', 'city', 'sea', 'range', 'island', 'desert', 'basin', 'lake', 'forest', 'river']
+
 /** 图例：配色带与刻度 */
 const LEGENDS: Partial<Record<EditView, { title: string; ramp: Ramp; ticks: [number, string][]; min: number; max: number }>> = {
   elevation: { title: '海拔', ramp: ELEV_RAMP, min: -4, max: 5, ticks: [[-4, '-4 km'], [0, '0'], [2, '2'], [5, '5 km']] },
@@ -191,6 +194,25 @@ export class EditorView {
     const ch = this.container.clientHeight
     const k = Math.min((cw - 60) / this.world.W, (ch - 90) / this.world.H)
     this.view = { k, x: (cw - this.world.W * k) / 2, y: (ch - this.world.H * k) / 2 + 16 }
+    this.draw()
+  }
+
+  /** 以画面中央为中心缩放 */
+  zoomBy(f: number) {
+    this.zoomAt(this.container.clientWidth / 2, this.container.clientHeight / 2, f)
+  }
+
+  /** 以舞台上的一点为中心缩放 */
+  private zoomAt(px: number, py: number, f: number) {
+    const v = this.view
+    const k = Math.min(40, Math.max(0.2, v.k * f))
+    this.view = { k, x: px - ((px - v.x) * k) / v.k, y: py - ((py - v.y) * k) / v.k }
+    this.draw()
+  }
+
+  /** 平移（屏幕像素） */
+  panBy(dx: number, dy: number) {
+    this.view = { ...this.view, x: this.view.x + dx, y: this.view.y + dy }
     this.draw()
   }
 
@@ -499,6 +521,7 @@ export class EditorView {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     const regionMode = this.viewMode === 'regions'
+    const named = this.namesThatFit(w, regionMode)
     for (const l of w.labels) {
       // 大洲视图只显示大洲名；其余视图照常
       if (regionMode && l.kind !== 'continent') continue
@@ -508,14 +531,15 @@ export class EditorView {
       const sel = l === this.selected
       if (st.dot) {
         ctx.beginPath()
-        ctx.arc(sx, sy, st.dot, 0, Math.PI * 2)
+        // 名字挤不下的城镇圆点小一号
+        ctx.arc(sx, sy, named.has(l) || !this.showNames ? st.dot : st.dot * 0.65, 0, Math.PI * 2)
         ctx.fillStyle = l.kind === 'capital' ? '#1b1b1b' : '#f4f1ea'
         ctx.fill()
         ctx.lineWidth = l.kind === 'capital' ? 2 : 1.2
         ctx.strokeStyle = l.kind === 'capital' ? '#f4f1ea' : '#1b1b1b'
         ctx.stroke()
       }
-      if (this.showNames || sel || regionMode) {
+      if (named.has(l)) {
         ctx.font = `${st.font} ${cjkFont(lang)}`
         const text = placeName(l)
         const ty = st.dot ? sy - st.dot - 9 : sy
@@ -545,6 +569,34 @@ export class EditorView {
       ctx.strokeStyle = 'rgba(255,255,255,0.3)'
       ctx.stroke()
     }
+  }
+
+  /** 这一帧写得下的名字：按 NAME_ORDER 逐个占位，与已占的名字、城镇圆点相压的先不写；选中的总是写 */
+  private namesThatFit(w: World, regionMode: boolean): Set<Label> {
+    const out = new Set<Label>()
+    const { x, y, k } = this.view
+    const taken: [number, number, number, number][] = []
+    const place = (l: Label, force: boolean) => {
+      const st = KIND_STYLE[l.kind]
+      this.ctx.font = `${st.font} ${cjkFont(lang)}`
+      const hw = this.ctx.measureText(placeName(l)).width / 2 + 2
+      const cx = x + l.x * k
+      const cy = y + l.y * k - (st.dot ? st.dot + 9 : 0)
+      const b: [number, number, number, number] = [cx - hw, cy - 8, cx + hw, cy + 8]
+      if (!force && taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) return
+      taken.push(b)
+      out.add(l)
+    }
+    if (this.selected && w.labels.includes(this.selected)) place(this.selected, true)
+    if (!this.showNames && !regionMode) return out
+    const show = regionMode ? w.labels.filter((l) => l.kind === 'continent') : w.labels
+    // 圆点总是画，名字不盖住它们
+    for (const l of show) {
+      const r = KIND_STYLE[l.kind].dot
+      if (r) taken.push([x + l.x * k - r, y + l.y * k - r, x + l.x * k + r, y + l.y * k + r])
+    }
+    for (const kind of NAME_ORDER) for (const l of show) if (l.kind === kind && !out.has(l)) place(l, regionMode)
+    return out
   }
 
   /** 草图：山脉（半透明的山体带 + 脊线，选中的带顶点手柄）与正在画的套索、脊线 */
@@ -834,16 +886,49 @@ export class EditorView {
       return { x: e.clientX - r.left, y: e.clientY - r.top }
     }
     el.addEventListener('contextmenu', (e) => e.preventDefault())
+    // 触屏：一指用工具，两指平移、缩放。第一指落下先等一小会儿：第二指跟着落下就是两指手势，不会先画上一笔
+    const touches = new Map<number, { x: number; y: number }>()
+    let waiting: { p: { x: number; y: number }; alt: boolean; timer: number } | null = null
+    let pinch: { x: number; y: number; d: number } | null = null
+    const spread = () => {
+      const [a, b] = [...touches.values()]
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)) }
+    }
+    const begin = () => {
+      const w = waiting
+      if (!w) return
+      clearTimeout(w.timer)
+      waiting = null
+      press(w.p, false, w.alt)
+      this.draw()
+    }
     el.addEventListener('pointerdown', (e) => {
       const p = pos(e)
-      this.mouse = { x: p.x, y: p.y, inside: true }
       try {
         el.setPointerCapture(e.pointerId)
       } catch {
         // 合成事件没有活动指针，忽略
       }
+      if (e.pointerType === 'touch') {
+        touches.set(e.pointerId, p)
+        if (touches.size === 1) waiting = { p, alt: e.altKey, timer: window.setTimeout(begin, 110) }
+        else if (touches.size === 2) {
+          if (waiting) clearTimeout(waiting.timer)
+          waiting = null
+          // 已经画了一阵才落下第二指：这一笔到此为止
+          end()
+          this.mouse.inside = false
+          pinch = spread()
+        }
+        return
+      }
       // 右键、中键或按住 Shift：平移
-      if (e.button !== 0 || e.shiftKey) {
+      press(p, e.button !== 0 || e.shiftKey, e.altKey)
+    })
+    /** 按下：pan 为真时平移，否则用眼下的工具 */
+    const press = (p: { x: number; y: number }, pan: boolean, alt: boolean) => {
+      this.mouse = { x: p.x, y: p.y, inside: true }
+      if (pan) {
         this.drag = { mode: 'pan', x: p.x, y: p.y, vx: this.view.x, vy: this.view.y }
         return
       }
@@ -866,7 +951,7 @@ export class EditorView {
             return
           }
         }
-        this.drag = { mode: this.tool, x: p.x, y: p.y, vx: 0, vy: 0, path: [c.x, c.y], vertex: this.tool === 'lasso' && e.altKey ? 1 : 0 }
+        this.drag = { mode: this.tool, x: p.x, y: p.y, vx: 0, vy: 0, path: [c.x, c.y], vertex: this.tool === 'lasso' && alt ? 1 : 0 }
         return
       }
       if (this.isBrush()) {
@@ -908,9 +993,23 @@ export class EditorView {
         this.select(null)
         this.drag = { mode: 'pan', x: p.x, y: p.y, vx: this.view.x, vy: this.view.y }
       }
-    })
+    }
     el.addEventListener('pointermove', (e) => {
       const p = pos(e)
+      if (touches.has(e.pointerId)) {
+        touches.set(e.pointerId, p)
+        if (pinch && touches.size >= 2) {
+          const now = spread()
+          this.view = { ...this.view, x: this.view.x + now.x - pinch.x, y: this.view.y + now.y - pinch.y }
+          this.zoomAt(now.x, now.y, now.d / pinch.d)
+          pinch = now
+          return
+        }
+        if (waiting) {
+          if (Math.hypot(p.x - waiting.p.x, p.y - waiting.p.y) < 6) return
+          begin()
+        } else if (!this.drag) return
+      }
       this.mouse = { x: p.x, y: p.y, inside: true }
       const d = this.drag
       if (d?.mode === 'paint') {
@@ -974,8 +1073,22 @@ export class EditorView {
         this.draw()
       } else if (d.mode === 'move' && d.label && (d.label.x !== d.vx || d.label.y !== d.vy)) this.cb.onCommit('labels')
     }
-    el.addEventListener('pointerup', end)
-    el.addEventListener('pointercancel', end)
+    el.addEventListener('pointerup', (e) => {
+      if (touches.delete(e.pointerId)) {
+        // 点一下就抬起：补上这一按
+        begin()
+        if (touches.size < 2) pinch = null
+      }
+      end()
+    })
+    el.addEventListener('pointercancel', (e) => {
+      if (touches.delete(e.pointerId)) {
+        if (waiting) clearTimeout(waiting.timer)
+        waiting = null
+        if (touches.size < 2) pinch = null
+      }
+      end()
+    })
     el.addEventListener('pointerleave', () => {
       this.mouse.inside = false
       this.draw()
@@ -991,12 +1104,7 @@ export class EditorView {
           this.draw()
           return
         }
-        const f = Math.exp(-e.deltaY * 0.0015)
-        const nk = Math.min(40, Math.max(0.2, this.view.k * f))
-        this.view.x = p.x - ((p.x - this.view.x) * nk) / this.view.k
-        this.view.y = p.y - ((p.y - this.view.y) * nk) / this.view.k
-        this.view.k = nk
-        this.draw()
+        this.zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015))
       },
       { passive: false },
     )
