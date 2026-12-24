@@ -1325,6 +1325,7 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
   })
   wonderGlow(R, st, R.th)
 
+  // 端头用圆的：半径正好半个路宽，接到别的路上不露缝，拐角处也不会戳出尖角
   // 路：官道有路肩、车辙与路中的一条；街道有路缘；巷子、小径是土路。巷子在下，街道压在路口上
   G.tiled(`${tag}|road`, st.roads, (r) => r.line, (rs, out) => {
     const byWidth = (kinds: Road['kind'][]) => {
@@ -1338,22 +1339,22 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
       return [...g].sort((a, b) => b[0] - a[0]).map(([wd, ds]) => [wd, ds.join('')] as const)
     }
     for (const [wd, d] of byWidth(['highway'])) {
-      out(0, d, { stroke: line(pal.verge, (wd + 1.4) * S, 'square') }, matLine(MAT.wild, (wd + 1.4) * S, 'square'))
-      out(1, d, { stroke: line(pal.road, wd * S, 'square') }, matLine(MAT.road, wd * S, 'square'))
+      out(0, d, { stroke: line(pal.verge, (wd + 1.4) * S, 'round') }, matLine(MAT.wild, (wd + 1.4) * S, 'round'))
+      out(1, d, { stroke: line(pal.road, wd * S, 'round') }, matLine(MAT.road, wd * S, 'round'))
       if (wd >= 3) {
-        out(2, d, { stroke: line(pal.rut, wd * 0.64 * S, 'square') }, null)
-        out(3, d, { stroke: line(pal.crown, wd * 0.26 * S, 'square') }, null)
+        out(2, d, { stroke: line(pal.rut, wd * 0.64 * S, 'round') }, null)
+        out(3, d, { stroke: line(pal.crown, wd * 0.26 * S, 'round') }, null)
       }
     }
     for (const [wd, d] of byWidth(['lane'])) {
-      out(4, d, { stroke: line(pal.lane, wd * S, 'square') }, matLine(MAT.lane, wd * S, 'square'))
-      if (wd >= 3) out(5, d, { stroke: line(pal.rut, wd * 0.45 * S, 'square', 0.5) }, null)
+      out(4, d, { stroke: line(pal.lane, wd * S, 'round') }, matLine(MAT.lane, wd * S, 'round'))
+      if (wd >= 3) out(5, d, { stroke: line(pal.rut, wd * 0.45 * S, 'round', 0.5) }, null)
     }
     for (const [wd, d] of byWidth(['main', 'street'])) {
-      out(6, d, { stroke: line(pal.gutter, (wd + 0.8) * S, 'square') }, matLine(MAT.street, (wd + 0.8) * S, 'square'))
-      out(7, d, { stroke: line(pal.street, wd * S, 'square') }, null)
+      out(6, d, { stroke: line(pal.gutter, (wd + 0.8) * S, 'round') }, matLine(MAT.street, (wd + 0.8) * S, 'round'))
+      out(7, d, { stroke: line(pal.street, wd * S, 'round') }, null)
     }
-    for (const [wd, d] of byWidth(['path'])) out(8, d, { stroke: line(pal.path, Math.max(1, wd * S), 'square') }, matLine(MAT.path, Math.max(1, wd * S), 'square'))
+    for (const [wd, d] of byWidth(['path'])) out(8, d, { stroke: line(pal.path, Math.max(1, wd * S), 'round') }, matLine(MAT.path, Math.max(1, wd * S), 'round'))
     for (const r of rs) {
       if (r.kind !== 'stair') continue
       const d = R.lineD(r.line)

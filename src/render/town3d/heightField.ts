@@ -132,7 +132,11 @@ export class HeightField {
           return
         }
         swapped.push({ m, mat: m.material })
-        m.material = m.customDepthMaterial ?? this.depthMat
+        const mat = m.customDepthMaterial ?? this.depthMat
+        // three 画阴影时把深度材质的 side 改成背面，留在材质上；从正上方看建筑全是正面，不改回来一栋也画不出
+        // （不必还原：下一次画阴影会重新设）
+        mat.side = THREE.DoubleSide
+        m.material = mat
       })
     }
     const prevTarget = renderer.getRenderTarget()

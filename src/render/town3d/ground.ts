@@ -73,6 +73,42 @@ const SURFACE_GLSL = /* glsl */ `
     }
     return vec2(sqrt(d), h);
   }
+  /**
+   * 随机散布的圆点（草丛、石子）：只取随机数过 thr 的特征点，半径 r0 ~ r1 间淡出。
+   * 逐点取最大值；拿"最近的特征点"来画，圆点伸进旁边没中选的格子时会被一刀切断，凹凸在切口上突跳成一串黑点
+   */
+  float gDots(vec2 p, float thr, float r0, float r1) {
+    vec2 i = floor(p), f = fract(p);
+    float m = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 r = hash22(i + g);
+      m = max(m, step(thr, r.x) * (1.0 - smoothstep(r0, r1, length(g + r - f))));
+    }
+    return m;
+  }
+  /**
+   * 成行的秧苗：每格一丛，从中心向外岔开几片叶，朝向、大小逐丛不同。返回 (盖住的程度, 该丛的随机数)
+   */
+  vec2 gSprig(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    vec2 best = vec2(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 r = hash22(i + g);
+      vec2 o = g + 0.5 + (r - 0.5) * 0.45 - f;
+      float l = length(o);
+      if (l > 0.75) continue;
+      // 七片细叶：根部挤在一起，向外渐尖，长短不一
+      float a = atan(o.y, o.x + 1e-5) / 6.2832 * 7.0 + r.x * 7.0;
+      float len = (0.42 + 0.26 * r.y) * (0.55 + 0.45 * fract(sin(mod(floor(a), 7.0) * 12.9898 + r.x * 78.233) * 43758.5453));
+      float side = l * abs(sin((fract(a) - 0.5) * 0.8976));
+      float w = 0.085 * (1.0 - l / len);
+      float c = l < len ? 1.0 - smoothstep(w * 0.4, w + 0.012, side) : 0.0;
+      if (c > best.x) best = vec2(c, r.x);
+    }
+    return best;
+  }
   /** 高度场 h（场景单位）扰动法线：视空间的位置 pos 与法线 n，梯度由屏幕导数求出 */
   vec3 gBumpNormal(vec3 pos, vec3 n, float h) {
     vec3 dpx = dFdx(pos), dpy = dFdy(pos);
@@ -80,6 +116,9 @@ const SURFACE_GLSL = /* glsl */ `
     vec3 r1 = cross(dpy, n), r2 = cross(n, dpx);
     float det = dot(dpx, r1);
     vec3 g = sign(det) * (hx * r1 + hy * r2);
+    // 地类交界处高度突跳，梯度大得不像话：当作没有凹凸，否则沿着边是一串黑点
+    float sl = length(g) / max(abs(det), 1e-12);
+    g /= 1.0 + pow(min(sl / 1.3, 100.0), 4.0);
     return normalize(abs(det) * n - g);
   }
 `
@@ -126,13 +165,36 @@ const GROUND_FRAG_HEAD = /* glsl */ `
   }
   /** 条纹（相位 t，以周期计）在一个像素跨过 w 个周期时还剩多少 */
   float gStripe(float w) { return 1.0 - smoothstep(0.3, 0.7, w); }
-  /** 卵石 / 小方石铺地：石面亮、石缝暗，每块石头深浅不一 */
+  /**
+   * 卵石 / 小方石铺地：石面亮、石缝暗，每块石头深浅不一。
+   * 石缝取到相邻两块分界线的距离，石块彼此挤紧；只按到石心的距离画，近看是一个个散开的圆点。
+   * 石心收向格心（抖动 0.7），石块大小相近
+   */
   void gCobble(vec2 p, float px, float size, inout vec3 col, inout float bump) {
-    vec2 c = gCell(p / size);
     float f = gFade(size, px);
-    float stone = 1.0 - smoothstep(0.32, 0.5, c.x);
-    col *= mix(0.95, mix(0.68, 0.9 + 0.28 * c.y, stone), f);
-    bump += stone * (1.0 - c.x * c.x * 2.5) * 0.04 * f;
+    if (f <= 0.0) { col *= 0.95; return; }
+    vec2 q = p / size;
+    vec2 i = floor(q), u = fract(q);
+    vec2 mine = vec2(0.0), at = vec2(0.0);
+    float d = 8.0, tone = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 g = vec2(float(x), float(y));
+      vec2 r = hash22(i + g);
+      vec2 o = g + 0.15 + 0.7 * r - u;
+      float l = dot(o, o);
+      if (l < d) { d = l; mine = o; at = g; tone = fract(r.x * 7.3 + r.y * 3.1); }
+    }
+    float e = 8.0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+      vec2 g = at + vec2(float(x), float(y));
+      vec2 o = g + 0.15 + 0.7 * hash22(i + g) - u;
+      vec2 k = o - mine;
+      if (dot(k, k) > 1e-5) e = min(e, dot(0.5 * (mine + o), normalize(k)));
+    }
+    float stone = smoothstep(0.02, 0.09 + px / size, e);
+    float dome = smoothstep(0.0, 0.32, e);
+    col *= mix(0.95, mix(0.55, 0.84 + 0.26 * tone, stone) * (0.92 + 0.1 * dome), f);
+    bump += dome * 0.035 * f;
   }
   /** 石板铺地：错缝的长方石板（q 为顺着铺向的局部坐标） */
   void gFlags(vec2 q, float px, vec2 size, inout vec3 col, inout float bump) {
@@ -212,11 +274,17 @@ const GROUND_FRAG_BODY = /* glsl */ `
         col = mix(col, col * vec3(1.2, 1.07, 0.8), dry * 0.8);
         col = mix(col, col * vec3(0.74, 0.9, 0.68), lush * 0.7);
         col = mix(col, vec3(0.3, 0.24, 0.16), smoothstep(0.68, 0.78, m2) * 0.4);
-        vec2 tc = gCell(gp / 2.3 + 40.0);
-        float tuft = step(0.62, tc.y) * (1.0 - smoothstep(0.12, 0.34, tc.x)) * gFade(1.6, px);
-        col = mix(col, col * vec3(0.52, 0.66, 0.46), tuft);
+        // 草丛：大小两档，成片地疏密不匀；取样点按噪声错动，边缘是蓬乱的而不是正圆（错动的幅度要小于噪声的波长，否则纹理打褶，草地上一道道细痕）
+        float tuft = 0.0;
+        float tuftK = gFade(1.6, px);
+        if (tuftK > 0.0) {
+          vec2 tw = gp + (vec2(vnoise(gp * 1.5), vnoise(gp * 1.5 + 23.7)) - 0.5) * 0.6 + (vec2(vnoise(gp * 5.0 + 5.1), vnoise(gp * 5.0 + 61.3)) - 0.5) * 0.13;
+          float patchy = smoothstep(0.34, 0.68, vnoise(gp * 0.085 + 3.7));
+          tuft = max(gDots(tw / 2.3 + 40.0, 0.66, 0.02, 0.4) * patchy, 0.75 * gDots(tw / 1.05 + 11.0, 0.74, 0.02, 0.42) * (0.25 + 0.75 * patchy)) * tuftK;
+        }
+        col = mix(col, col * vec3(0.6, 0.73, 0.52), tuft);
         // 草丛只略高出一点：凸得多了，斜阳下一个个成了带影子的小坑
-        bump += tuft * 0.07;
+        bump += tuft * 0.05;
       } else if (cls == 2) {
         // 庄稼：顺垄向的一行行，行间露土；行略有弯，疏密不匀，几垄一带深浅不同
         natural = 1.0;
@@ -264,12 +332,13 @@ const GROUND_FRAG_BODY = /* glsl */ `
         grass = 0.9; natural = 1.0;
       } else if (cls == 7) {
         // 水田：泥水映着天，秧苗成行
-        float P = 0.9;
-        float t = tn / P;
-        float f = gStripe(wn / P);
-        vec2 cc = gCell(vec2(ta / 0.55, t));
-        float cover = mix(0.3, 1.0 - smoothstep(0.16, 0.34, cc.x), f);
-        col = mix(col * 0.55, vec3(0.13, 0.27, 0.07), cover * 0.8);
+        float P = 0.5;
+        float f = gStripe(wn / P) * gFade(0.42, px);
+        vec2 sp = gSprig(vec2(ta / 0.42, tn / P));
+        // 秧有疏有密：几米一片长得旺些，远看时的平均色跟着变
+        float lush = 0.75 + 0.5 * vnoise(gp * 0.16 + 23.0);
+        float cover = mix(0.32 * lush, sp.x, f);
+        col = mix(col * 0.55, mix(vec3(0.1, 0.23, 0.055), vec3(0.18, 0.32, 0.085), mix(0.5, sp.y, f)) * lush, cover * 0.85);
         rough = mix(0.16, 0.7, cover);
         gloss = 1.0 - cover;
       } else if (cls == 9) {
@@ -339,12 +408,11 @@ const GROUND_FRAG_BODY = /* glsl */ `
         bump += (n1 * 0.12 + n2 * 0.05) * grass;
       }
       if (dirt > 0.0) {
-        // 土：深浅不匀、颗粒与零星的石子
-        vec2 pc = gCell(gp / 0.4 + 7.0);
-        float peb = step(0.72, pc.y) * (1.0 - smoothstep(0.1, 0.2, pc.x)) * gFade(0.4, px);
+        // 土：深浅不匀、颗粒与零星的石子（圆拱形：平顶直边的一圈亮暗看着像弹坑）
+        float peb = gDots(gp / 0.4 + 7.0, 0.8, 0.0, 0.2) * gFade(0.4, px);
         col *= mix(1.0, 1.0 + (m2 - 0.5) * 0.22 + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.2, dirt);
         col = mix(col, col * 1.22 + 0.02, peb * dirt);
-        bump += (n2 * 0.03 + peb * 0.04) * dirt;
+        bump += (n2 * 0.03 + peb * 0.028) * dirt;
       }
       // 百米级的明暗：整片地面不是一个色
       col *= 0.88 + 0.24 * big.x;
@@ -354,10 +422,24 @@ const GROUND_FRAG_BODY = /* glsl */ `
       // 依山的样例里 25° 上下的坡很多，从那里起露岩会让整片山坡发灰：到 30° 左右才开始，草与岩石的边界按噪声犬牙交错
       float rock = smoothstep(0.15, 0.3, slope + (m2 - 0.5) * 0.1 + (n1 - 0.5) * 0.04) * natural;
       if (rock > 0.0) {
+        // 纹理按"水平 × 高度"两个竖直面取样再按坡向混合：按平面坐标取，陡面上会被拉成长条
+        vec2 rn = normalize(vUp).xz;
+        float rw = smoothstep(0.25, 0.75, rn.y * rn.y / max(dot(rn, rn), 1e-4));
+        #define ROCK_N(f, s) mix(vnoise(vec2(gp.y * f, vY * s)), vnoise(vec2(gp.x * f + 17.0, vY * s)), rw)
         float strata = vnoise(vec2(gp.x * 0.21 + gp.y * 0.16, vY * 0.8)) * 0.6 + n1 * 0.4;
-        col = mix(col, vec3(0.2, 0.19, 0.175) * (0.7 + 0.6 * strata), rock);
+        float r1 = ROCK_N(0.45, 1.1);
+        float r2 = mix(0.5, ROCK_N(1.7, 4.2), gFade(0.6, px));
+        float r3 = mix(0.5, ROCK_N(6.5, 11.0), gFade(0.15, px));
+        // 层理：近水平的岩层，每层自下而上渐暗、到檐口一收，深浅随噪声变
+        float lay = fract(vY * 0.8 + r1 * 0.55 + (r2 - 0.5) * 0.25);
+        float seam = smoothstep(0.0, 0.7, lay) * (1.0 - smoothstep(0.86, 1.0, lay)) * smoothstep(0.2, 0.7, r1) * gFade(0.5, px);
+        vec3 rc = mix(vec3(0.19, 0.18, 0.165), vec3(0.27, 0.245, 0.205), smoothstep(0.35, 0.75, r1));
+        rc *= (0.7 + 0.6 * strata) * (1.0 + (r2 - 0.5) * 0.5 + (r3 - 0.5) * 0.45) * (1.0 - 0.38 * seam);
+        // 平缓的台面上生一点苔
+        rc = mix(rc, vec3(0.13, 0.15, 0.07), smoothstep(0.55, 0.8, r2 * 0.6 + m2 * 0.4) * (1.0 - smoothstep(0.25, 0.5, slope)) * 0.6);
+        col = mix(col, rc, rock);
         rough = mix(rough, 0.9, rock);
-        bump = mix(bump, strata * 0.12, rock);
+        bump = mix(bump, strata * 0.1 + r2 * 0.16 + r3 * 0.05 - seam * 0.12, rock);
       }
 
       // —— 水边：与水面的高差决定河床、湿岸；开阔水面的岸边一条沙滩 ——
@@ -421,7 +503,7 @@ function createGroundMaterial(u: Uniforms) {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (gBump != 0.0) normal = gBumpNormal(-vViewPosition, normal, gBump * uMeter);')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${GLOSS_GLSL}`)
   }
-  mat.customProgramCacheKey = () => 'town-ground-3'
+  mat.customProgramCacheKey = () => 'town-ground-4'
   return mat
 }
 
@@ -498,7 +580,16 @@ function createWaterMaterial(u: Uniforms) {
             // 浪头上的白沫只在快到岸、浪要碎的一带，再往外只有浪的起伏（整片海上都带白沫像天上的云）
             foam = open * (1.0 - smoothstep(0.02, 0.3, vDepth)) * mix(0.35, 1.0, lace) + swell * lace * 0.3 * (1.0 - smoothstep(6.0, 16.0, off));
           }
-          gBump = ((rip - 0.5) * 0.07 * fr + (st - 0.5) * 0.05 * fs + swell * 0.14) * uMeter;
+          // 离岸的开阔水面：风推着的碎浪，三四米一道、长短不齐，再叠一层一两米的小浪。正俯视时全靠它看出是水
+          float chop = 0.0;
+          float co = open * smoothstep(2.0, 30.0, off);
+          if (co > 0.01) {
+            vec2 wq = gp + (vec2(vnoise(gp * 0.05), vnoise(gp * 0.05 + 40.0)) - 0.5) * 5.0;
+            vec2 w1 = vec2(wq.x * 0.8 + wq.y * 0.6, wq.y * 0.8 - wq.x * 0.6);
+            chop = (fbm3(w1 * vec2(0.12, 0.3)) - 0.5) * gFade(3.4, pxL) + (fbm3(w1.yx * vec2(0.8, 0.4) + 9.0) - 0.5) * 0.5 * gFade(1.3, pxL);
+            chop *= co * (0.5 + smoothstep(0.3, 0.7, vnoise(gp * 0.011 + 5.0)));
+          }
+          gBump = ((rip - 0.5) * 0.07 * fr + (st - 0.5) * 0.05 * fs + swell * 0.14 + chop * 0.12) * uMeter;
           vec3 nv = normalize(vNormal);
           gFres = 0.02 + 0.98 * pow(1.0 - saturate(dot(nv, normalize(vViewPosition))), 5.0);
           if (uReal > 0.5) {
@@ -506,6 +597,14 @@ function createWaterMaterial(u: Uniforms) {
             vec3 deep = mix(vec3(0.016, 0.04, 0.032), vec3(0.006, 0.035, 0.06), open);
             vec3 c = mix(shallow, deep, 1.0 - exp(-vDepth * 0.9));
             c *= 1.0 + (st - 0.5) * 0.5 * fs;
+            // 开阔水面：近岸的浅滩透出青绿，向外化成深色，边界按噪声进退；远海有大片的深浅，不是一个色
+            if (open > 0.01) {
+              float drift = fbm3(gp * 0.006 + 4.0);
+              float shoal = 1.0 - smoothstep(6.0, 118.0, off + (drift - 0.5) * 90.0);
+              c = mix(c, vec3(0.022, 0.15, 0.165), shoal * shoal * 0.8 * open * (1.0 - exp(-vDepth * 1.5)));
+              c *= mix(1.0, 0.78 + 0.44 * drift, open);
+              c *= max(0.4, 1.0 + chop * 0.95);
+            }
             float a = (1.0 - exp(-vDepth * 2.4)) * 0.95;
             c = mix(c, vec3(0.62, 0.64, 0.62), foam * 0.7);
             a = max(a, foam * 0.75);
@@ -524,6 +623,13 @@ function createWaterMaterial(u: Uniforms) {
         '#include <lights_fragment_end>',
         /* glsl */ `
         #include <lights_fragment_end>
+        {
+          // 迎光的日光带：真水面被波纹打碎成一片闪动的亮纹。封顶到不过曝，再按两层噪声疏密相间
+          vec3 glint = reflectedLight.directSpecular;
+          float gl = max(glint.r, max(glint.g, glint.b));
+          float broken = 0.3 + 0.7 * smoothstep(0.34, 0.66, fbm3(vGround * 0.055 + 17.0) * 0.6 + vnoise(vGround * 0.016 + 3.0) * 0.4);
+          reflectedLight.directSpecular = glint * broken / (1.0 + gl * 1.6);
+        }
         #if NUM_HEMI_LIGHTS > 0
         {
           float gnv = saturate(dot(normal, geometryViewDir));
@@ -532,7 +638,7 @@ function createWaterMaterial(u: Uniforms) {
         #endif`,
       )
   }
-  mat.customProgramCacheKey = () => 'town-water-3'
+  mat.customProgramCacheKey = () => 'town-water-8'
   return mat
 }
 
