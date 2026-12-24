@@ -120,15 +120,15 @@ const FADE_FRAG = /* glsl */ `
   if (tDn >= vFade.x || tDn < vFade.y) discard;
 `
 
-/** 片元：遮蔽与透光（接在光照之后）。用到 tAo、tLeafM（叶为 1）、tTip（梢度）与 vTree（郁闭度, 高度比） */
+/** 片元：遮蔽与透光（接在光照之后）。用到 tAo、tLeafM（叶为 1）、tInner（团块的里侧为 1）、tTip（梢度）与 tTree（郁闭度, 高度比） */
 const LIGHT_FRAG = /* glsl */ `
   {
     // 密林里树冠的下半截照不到天光
-    float ao = tAo * mix(1.0, 0.3 + 0.7 * smoothstep(0.0, 0.8, vTree.y), vTree.x);
+    float ao = tAo * mix(1.0, 0.3 + 0.7 * smoothstep(0.0, 0.8, tTree.y), tTree.x);
     // 天光不压到全黑：叶层之间总有漫射进来的光。叶是半透的，背阴处靠层层透射与散射比不透明的表面亮
     reflectedLight.indirectDiffuse *= (0.3 + 0.7 * ao) * mix(1.25, 1.8, tLeafM);
     // 夜里：月光下的树冠主要靠整片夜空透过叶层照亮，半球天光低估了它；不补的话深色的叶在浅色的地面上只剩纯黑的剪影
-    reflectedLight.indirectDiffuse *= 1.0 + 2.0 * uNight * tLeafM;
+    reflectedLight.indirectDiffuse *= 1.0 + 0.5 * uNight * tLeafM;
     reflectedLight.indirectSpecular *= ao;
     reflectedLight.directDiffuse *= mix(1.0, ao, 0.5);
     // 叶面的高光压低：法线错动后掠射角上的高光会成片发白
@@ -152,9 +152,11 @@ const LIGHT_FRAG = /* glsl */ `
       // 叶层里的多次透射与散射：整棵树晒得到太阳时，背阴、落在别的团块影子里的叶也被透过来的光照着，
       // 不是死黑（深色的叶在浅色的地面旁，只靠天光会被后期压成纯黑）
       reflectedLight.indirectDiffuse += directionalLights[ 0 ].color * lit * diffuseColor.rgb * (0.12 * (0.2 + 0.8 * saturate(-nl * 1.5 + 0.3)) * (0.4 + 0.6 * ao) * tLeafM);
+      // 从透空处看见的里侧：法线朝里或四面被挡、又在自己的影子里，直射与天光都算不到；四周的叶把光漫射进来，是暗绿而不是黑洞
+      reflectedLight.indirectDiffuse += directionalLights[ 0 ].color * mix(0.35, 1.0, lit) * diffuseColor.rgb * (0.3 * tInner);
       // 地面的反光：晒着的地面把光反上来，照亮树干与冠底（场景里没有全局光照，树下不该是死黑）
       vec3 up = normalize(viewMatrix[1].xyz);
-      float bounce = saturate(dot(sl, up)) * 0.3 * (0.5 - 0.5 * dot(geometryNormal, up)) * (1.0 - 0.6 * vTree.x);
+      float bounce = saturate(dot(sl, up)) * 0.3 * (0.5 - 0.5 * dot(geometryNormal, up)) * (1.0 - 0.6 * tTree.x);
       reflectedLight.indirectDiffuse += directionalLights[ 0 ].color * diffuseColor.rgb * (bounce * (0.5 + 0.5 * tAo) * RECIPROCAL_PI);
     }
     #endif
@@ -219,10 +221,15 @@ const NEAR_FRAG_PARS = /* glsl */ `
 /** 片元：部位的固有色、叶簇与镂空。写 tAo、tLeafM、tTip、tRough、tBump（世界空间的法线错动） */
 const NEAR_FRAG_COLOR = /* glsl */ `
   ${FADE_FRAG}
-  float tKind = vVtx.z;
-  float tAo = vVtx.x;
+  // 多重采样在团块边缘的细长三角形上会把插值外推到顶点的取值之外，算出极亮或负的颜色（景深再把它散成一簇亮点）：先夹回来
+  vec4 tVtx = clamp(vVtx, 0.0, 1.0);
+  vec4 tCol = clamp(vCol, 0.0, 1.0);
+  vec3 tTree = clamp(vTree, vec3(0.0), vec3(1.0, 1.0, 15.0));
+  float tKind = tVtx.z;
+  float tAo = tVtx.x;
   float tLeafM = step(0.12, tKind);
   float tTip = 0.0;
+  float tInner = 0.0;
   float tRough = 0.95;
   vec3 tBump = vec3(0.0);
   {
@@ -240,49 +247,61 @@ const NEAR_FRAG_COLOR = /* glsl */ `
       q += 0.2 * sin(q.yzx * 3.1 + q.zxy * 1.7);
       vec3 to = tLeafCells(q, id);
       float dist = length(to);
+      // 贴近看：簇里再分出一片片小叶（几厘米一片），叶缝暗、叶面各有深浅；冠缘也跟着小叶参差
+      float sub = 1.0 - smoothstep(uLeaf.x * 0.05, uLeaf.x * 0.13, aa);
+      vec3 id2 = vec3(0.5), to2 = vec3(0.0);
+      float d2 = 0.4;
+      if (sub > 0.01) {
+        to2 = tLeafCells(q * vec3(2.6, 3.6, 2.6) + 11.0, id2);
+        d2 = length(to2);
+        dist = max(0.0, dist + (d2 - 0.42) * 0.42 * sub);
+      }
       // 每簇是一个小圆团（半径各不相同）：贴近轮廓处只留簇心的一团，簇与簇之间透空；
       // 正面簇间的缝隙也零星透空，露出团块的里侧
       float rad = 0.36 + 0.3 * id.x;
       float ndv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
       float edge = 1.0 - smoothstep(0.0, 0.55, ndv);
-      float own = step(0.5, vCol.a);
+      float own = step(0.5, tCol.a);
       #ifdef TREE_HOLES
       float open = gl_FrontFacing ? mix(1.0, 0.52, min(1.0, uHole * 2.0)) * (0.82 + 0.4 * id.y) : 9.0;
       #else
       float open = 9.0;
       #endif
       if (dist > mix(open, rad * (1.2 - 0.62 * uLeaf.z), edge) + own * 9.0) discard;
-      vec3 leaf = mix(vLeaf, vCol.rgb, vCol.a);
-      // 团块的里侧（从透空处看进去）：暗
-      if (!gl_FrontFacing) { leaf *= 0.62; tAo *= 0.7; }
+      if (own < 0.5 && uLeaf.z > 0.0 && d2 > mix(1.4, 0.36 + 0.16 * id2.z, smoothstep(0.25, 0.85, edge) * sub)) discard;
+      vec3 leaf = mix(vLeaf, tCol.rgb, tCol.a);
+      // 团块的里侧：从透空处看见的背面，或别的团块埋得深的面（烘焙的遮蔽近于 0）。略暗，光照另补（见 LIGHT_FRAG）
+      tInner = 0.9 * (1.0 - smoothstep(0.05, 0.4, tVtx.x));
+      if (!gl_FrontFacing) { leaf *= 0.8; tAo *= 0.85; tInner = 1.0; }
       // 团与团的色差；簇与簇的明暗，簇心亮、簇缘暗
       float tone = (0.86 + 0.3 * id.z) * (1.0 - 0.42 * smoothstep(rad * 0.35, rad * 1.25, dist));
-      leaf *= (0.84 + 0.32 * vVtx.y) * mix(1.0, tone * 1.16, detail);
+      leaf *= (0.84 + 0.32 * tVtx.y) * mix(1.0, tone * 1.16, detail);
+      leaf *= mix(vec3(1.0), (0.72 + 0.56 * id2.x) * (1.14 - 0.6 * smoothstep(0.32, 0.6, d2)) * mix(vec3(0.94, 1.0, 0.94), vec3(1.12, 1.03, 0.86), id2.y), sub);
       // 外层的叶偏黄、偏亮
-      leaf = mix(leaf, leaf * vec3(1.1, 1.06, 0.84), vVtx.w * 0.5);
-      if (vTree.z > 0.5 && own < 0.5) {
+      leaf = mix(leaf, leaf * vec3(1.1, 1.06, 0.84), tVtx.w * 0.5);
+      if (tTree.z > 0.5 && own < 0.5) {
         // 花果：零星的簇换成异色；远看只给整棵树带一点色
-        vec3 ac = vTree.z < 1.5 ? vec3(0.5, 0.05, 0.035) : vTree.z < 2.5 ? vec3(0.72, 0.27, 0.02) : vec3(0.85, 0.76, 0.78);
+        vec3 ac = tTree.z < 1.5 ? vec3(0.5, 0.05, 0.035) : tTree.z < 2.5 ? vec3(0.72, 0.27, 0.02) : vec3(0.85, 0.76, 0.78);
         leaf = mix(leaf, ac, oc < 0.5 ? step(0.86, id.y) * smoothstep(rad * 0.7, rad * 0.4, dist) : 0.05);
       }
       diffuseColor.rgb = leaf;
       // 每簇鼓成一个小圆包，各自再歪一点
-      tBump = (to / max(dist, 1e-3) * smoothstep(0.0, rad, dist) * 0.85 + (id - 0.5) * 0.45) * detail;
+      tBump = (to / max(dist, 1e-3) * smoothstep(0.0, rad, dist) * 0.85 + (id - 0.5) * 0.45) * detail * (1.0 - 0.45 * sub) + (id2 - 0.5) * 1.1 * sub;
       tRough = uLeaf.w;
-      tTip = vVtx.w;
+      tTip = tVtx.w;
     } else if (tKind > 0.375) {
       // 羽状叶：沿程 u、横向 v（中肋为 0），镂出两排斜伸的小叶
-      float u = vVtx.y, v = vVtx.w;
+      float u = tVtx.y, v = tVtx.w;
       float fine = 1.0 - smoothstep(0.02, 0.07, aa);
       float comb = abs(fract(u * 34.0 - v * 1.3) - 0.5) * 2.0;
       if (v > 0.14 && comb > mix(1.01, 0.56, fine)) discard;
-      vec3 leaf = vLeaf * (0.78 + 0.34 * u) * (0.9 + 0.2 * tHash33(vec3(floor(u * 34.0 - v * 1.3), vTree.x, 1.0)).x * fine);
+      vec3 leaf = vLeaf * (0.78 + 0.34 * u) * (0.9 + 0.2 * tHash33(vec3(floor(u * 34.0 - v * 1.3), tTree.x, 1.0)).x * fine);
       diffuseColor.rgb = mix(leaf, vec3(0.42, 0.4, 0.2), (1.0 - smoothstep(0.05, 0.16, v)) * 0.6);
       tRough = uLeaf.w;
       tTip = 0.8;
     } else if (tKind > 0.12) {
       // 条形叶：根部深、梢部枯黄
-      float u = vVtx.y;
+      float u = tVtx.y;
       diffuseColor.rgb = mix(vLeaf * vec3(0.55, 0.7, 0.5), vLeaf * 1.1, smoothstep(0.0, 0.8, u));
       tRough = uLeaf.w;
       tTip = 0.8;
@@ -290,7 +309,7 @@ const NEAR_FRAG_COLOR = /* glsl */ `
       // 树皮：竖向的裂纹
       float n = tNoise3(vObj * vec3(8.0, 1.2, 8.0));
       float n2 = tNoise3(vObj * vec3(26.0, 4.0, 26.0)) * (1.0 - smoothstep(0.01, 0.04, aa));
-      diffuseColor.rgb = vCol.rgb * (0.68 + 0.5 * n + 0.3 * (n2 - 0.5));
+      diffuseColor.rgb = tCol.rgb * (0.68 + 0.5 * n + 0.3 * (n2 - 0.5));
       tBump = vec3(n - 0.5, 0.0, n2 - 0.5) * 0.5;
     }
   }
@@ -333,17 +352,26 @@ const FAR_PLACE = /* glsl */ `
       tn = vec3(position.x, 0.0, position.z);
       tAoV = mix(0.62, 0.36, position.y);
     } else {
-      int ring = int(position.y + 0.5);
-      vec4 pr = uProf[tSi * 5 + ring];
+      // 环的下标可以是小数：相邻两环之间按 Catmull-Rom 取圆滑的轮廓
+      float ring = position.y;
+      int r1 = int(min(floor(ring), 3.0));
+      float rf = ring - float(r1);
+      vec4 p1 = uProf[tSi * 5 + r1];
+      vec4 p2 = uProf[tSi * 5 + r1 + 1];
+      vec4 p0 = r1 > 0 ? uProf[tSi * 5 + r1 - 1] : p1;
+      vec4 p3 = r1 < 3 ? uProf[tSi * 5 + r1 + 2] : p2;
+      vec4 pr = 0.5 * (2.0 * p1 + (p2 - p0) * rf + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * rf * rf + (3.0 * p1 - p0 - 3.0 * p2 + p3) * rf * rf * rf);
+      pr.x = max(pr.x, 0.0);
+      pr.z = clamp(pr.z, -1.0, 1.0);
       // 轮廓的参差：每个顶点的半径各不相同（团状的树冠不是正多边形）
       float h = hash12(vec2(aLathe.y * 57.0 + aTreeC.w * 7.0, aTreeA.w * 113.0));
       float jit = 1.0 + tSpec.y * (h - 0.5);
-      tp = vec3(position.x * pr.x * jit, pr.y + tSpec.y * 0.3 * (h - 0.5) * step(0.5, float(ring)), position.z * pr.x * jit);
+      tp = vec3(position.x * pr.x * jit, pr.y + tSpec.y * 0.3 * (h - 0.5) * step(0.5, ring), position.z * pr.x * jit);
       float nr = sqrt(max(0.0, 1.0 - pr.z * pr.z));
       tn = vec3(position.x * nr, pr.z, position.z * nr);
       tAoV = pr.w;
       tTone = 0.88 + 0.24 * h;
-      tTipV = 0.25 + 0.12 * float(ring);
+      tTipV = 0.25 + 0.12 * ring;
     }
     tHr = tp.y / top;
   }
@@ -354,18 +382,34 @@ const FAR_FRAG_PARS = /* glsl */ `
   ${FRAG_COMMON}
   varying vec3 vFar;
   varying float vTier;
+  varying vec3 vBlob;
+  ${HASH3_GLSL}
 `
 const FAR_FRAG_COLOR = /* glsl */ `
   ${FADE_FRAG}
-  float tAo = vFar.x;
-  float tLeafM = 1.0 - vFar.y;
-  float tTip = vFar.z;
+  // 同近景：夹掉多重采样外推出范围的插值
+  vec3 tFar = clamp(vFar, 0.0, 1.0);
+  vec3 tTree = clamp(vTree, vec3(0.0), vec3(1.0, 1.0, 15.0));
+  float tAo = tFar.x;
+  float tLeafM = 1.0 - tFar.y;
+  float tTip = tFar.z;
+  float tInner = 0.0;
   diffuseColor.rgb = vLeaf;
   // 分层针叶：每层上沿受光、下沿是上一层投下的暗处；层窄到一两个像素时淡出到平均色（不出摩尔纹）
   if (vTier > 0.5 && tLeafM > 0.5) {
-    float ty = vTree.y * vTier;
+    float ty = tTree.y * vTier;
     float band = smoothstep(0.0, 0.85, fract(ty));
     diffuseColor.rgb *= mix(0.93, mix(0.66, 1.08, band), 1.0 - smoothstep(0.2, 0.5, fwidth(ty)));
+  }
+  // 团块：低模的一整面上叠出一团团枝叶的明暗与朝向（错动视空间的法线），比像素细时淡出
+  vec3 tClump = vec3(0.0);
+  if (tLeafM > 0.5) {
+    vec3 q = vBlob * 3.4;
+    float keep = 1.0 - smoothstep(0.35, 0.9, length(fwidth(q)));
+    if (keep > 0.0) {
+      tClump = (vec3(tNoise3(q), tNoise3(q + 17.3), tNoise3(q * 1.9 + 41.7)) - 0.5) * keep;
+      diffuseColor.rgb *= 1.0 + 0.55 * tClump.x + 0.3 * tClump.z;
+    }
   }
 `
 
@@ -481,7 +525,7 @@ export function farMaterials(shared: Uniforms, range: LodRange): TreeMaterials {
   hook(mat, 'town-tree-far', (sh) => {
     Object.assign(sh.uniforms, shared, own)
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\n${FAR_VERT_PARS}\n${SHADOW_FAR_PARS}\nvarying vec2 vFade;\nvarying vec3 vLeaf;\nvarying vec3 vTree;\nvarying vec3 vFar;\nvarying float vTier;`)
+      .replace('#include <common>', `#include <common>\n${FAR_VERT_PARS}\n${SHADOW_FAR_PARS}\nvarying vec2 vFade;\nvarying vec3 vLeaf;\nvarying vec3 vTree;\nvarying vec3 vFar;\nvarying float vTier;\nvarying vec3 vBlob;`)
       .replace('#include <beginnormal_vertex>', `${FAR_PLACE}\nvec3 objectNormal = treeNormal(tn);`)
       .replace(
         '#include <begin_vertex>',
@@ -495,13 +539,15 @@ export function farMaterials(shared: Uniforms, range: LodRange): TreeMaterials {
         vLeaf = tPart > 0.5 ? uBark[tSi] * 0.9 : tLeafC;
         vTree = vec3(aTreeA.z, tHr, tAccent);
         vFar = vec3(tAoV, tPart, tTipV);
-        vTier = uTier[tSi];`,
+        vTier = uTier[tSi];
+        vBlob = tp + vec3(aTreeA.w, aTreeC.w, 0.0) * 19.0;`,
       )
       // 自身的明暗由法线给出：阴影只查朝太阳挪出树冠的那一点（别的树、房子、山投来的）
       .replace('#include <shadowmap_vertex>', `#include <shadowmap_vertex>\n${SHADOW_FAR_VERT}\n#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0\nvDirectionalShadowCoord[ 0 ] = vShadowFar;\n#endif`)
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${FAR_FRAG_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FAR_FRAG_COLOR}`)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + tClump * 1.1);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })

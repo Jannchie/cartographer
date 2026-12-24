@@ -39,3 +39,23 @@ float cells(vec2 p) {
   return d;
 }
 `
+
+/** 三次 B 样条采样 texBicubic(纹理, uv, 纹素数, uv 的两个屏幕导数) */
+export const BICUBIC_GLSL = /* glsl */ `
+/** 三次 B 样条采样（4 次双线性采样合成）：放大后没有双线性插值的格子感 */
+vec4 texBicubic(sampler2D t, vec2 uv, vec2 size, vec2 gx, vec2 gy) {
+  vec2 st = uv * size - 0.5;
+  vec2 i = floor(st);
+  vec2 f = st - i;
+  vec2 f2 = f * f, f3 = f2 * f;
+  vec2 w0 = (-f3 + 3.0 * f2 - 3.0 * f + 1.0) / 6.0;
+  vec2 w1 = (3.0 * f3 - 6.0 * f2 + 4.0) / 6.0;
+  vec2 w2 = (-3.0 * f3 + 3.0 * f2 + 3.0 * f + 1.0) / 6.0;
+  vec2 w3 = f3 / 6.0;
+  vec2 g0 = w0 + w1, g1 = w2 + w3;
+  vec2 h0 = (i - 1.0 + w1 / g0 + 0.5) / size;
+  vec2 h1 = (i + 1.0 + w3 / g1 + 0.5) / size;
+  return g0.y * (g0.x * textureGrad(t, h0, gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h0.y), gx, gy))
+       + g1.y * (g0.x * textureGrad(t, vec2(h0.x, h1.y), gx, gy) + g1.x * textureGrad(t, h1, gx, gy));
+}
+`

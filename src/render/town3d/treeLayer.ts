@@ -11,8 +11,8 @@ import { INST_B, INST_F, type TreeBuild, type TreeSet } from './vegetation'
  * | --- | --- | --- | --- |
  * | 近 | < 28 米 | 各树形的网格，团块细分 2 次（几千个三角形） | 每帧按细格收集视点附近的 |
  * | 中 | 28 ~ 90 米 | 同一套团块细分 1 次（一两千） | 同上 |
- * | 低 | 90 ~ 260 米 | 同一套团块不细分（几百） | 同上 |
- * | 远甲 | 260 ~ 750 米 | 回转体（7 边、带树干，55 个三角形），所有树形共用 | 分块的静态缓冲，按视锥裁剪 |
+ * | 低 | 90 ~ 320 米 | 同一套团块不细分（几百） | 同上 |
+ * | 远甲 | 320 ~ 750 米 | 回转体（10 边、7 环、带树干，136 个三角形），所有树形共用 | 分块的静态缓冲，按视锥裁剪 |
  * | 远乙 | > 750 米 | 回转体（5 边、不带树干，25 个三角形） | 同上 |
  *
  * 每一级的着色器只留下距离落在自己范围里的实例，交界处抖动着交叉淡入淡出（见 treeShader.ts），所以分块与细格
@@ -26,7 +26,7 @@ type Uniforms = Record<string, THREE.IUniform>
 /** 各级交界的镜头距离（米）与交叉淡入淡出带的半宽（比例） */
 const D_NEAR = 28
 const D_MID = 90
-const D_LOW = 260
+const D_LOW = 320
 const D_FAR = 750
 const BAND = 0.08
 /** 近、中、低三级的动态缓冲各放得下多少棵 */
@@ -250,7 +250,7 @@ export class TreeLayer {
 
     // —— 远景：分块 ——
     const t = data.trees
-    const la = lathe(7, [0, 1, 2, 3, 4], 3)
+    const la = lathe(10, [0, 0.5, 1, 2, 2.6, 3.2, 3.7, 4], 3)
     // 750 米外树干不到一个像素：不画
     const lb = lathe(5, [0, 2, 3, 4], 0)
     const ma = own(farMaterials(this.shared, [lo(D_LOW), hi(D_LOW), lo(D_FAR), hi(D_FAR)]))
