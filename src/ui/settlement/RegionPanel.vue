@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { IconLocate, IconPlus, IconRedo, IconTrash, IconUndo } from '@jannchie/icons'
+import { IconLocate, IconPlus, IconTrash } from '@jannchie/icons'
 import { computed } from 'vue'
 import { lang } from '../../i18n'
 import { langRef, t } from '../i18n'
 import Field from '../kit/Field.vue'
 import Icon from '../kit/Icon.vue'
+import UndoPair from '../kit/UndoPair.vue'
+import { oncePerFocus } from '../undo'
 import * as S from './settlement'
 import { ss } from './settlement'
 
@@ -18,13 +20,11 @@ const list = computed(() => {
   return ss.regions.map((r) => ({ id: r.id, name: r.name[lang] || r.name.zh || r.name.en }))
 })
 const val = (e: Event) => (e.target as HTMLInputElement).value
-/** 改名：进了输入框、真的改了第一个字才记一步撤销（只是点进去不记） */
-let naming = false
-const beginName = () => (naming = false)
+/** 改名的撤销：每进一次输入框最多记一步 */
+const naming = oncePerFocus(S.regionCheckpoint)
 function editName(key: 'en' | 'zh' | 'ja', v: string) {
   if (!sel.value) return
-  if (!naming) S.regionCheckpoint()
-  naming = true
+  naming.touch()
   sel.value.name[key] = v
 }
 function pick(id: string) {
@@ -39,15 +39,12 @@ function pick(id: string) {
       <button type="button" class="wide" @click="S.addRegion()"><Icon :icon="IconPlus" :size="14" />{{ t('新建区域') }}</button>
       <button v-if="ss.regionsEdited" type="button" class="link" :title="t('丢掉这座城的区域改动，回到按片区划分的区域与名字')" @click="S.resetRegions()">{{ t('恢复默认区域') }}</button>
     </div>
-    <div class="pair">
-      <button type="button" :disabled="!ss.regionHistory.undo" :title="t('撤销（Ctrl+Z）')" @click="S.undoRegions()"><Icon :icon="IconUndo" :size="14" />{{ t('撤销') }}</button>
-      <button type="button" :disabled="!ss.regionHistory.redo" :title="t('重做（Ctrl+Shift+Z）')" @click="S.redoRegions()"><Icon :icon="IconRedo" :size="14" />{{ t('重做') }}</button>
-    </div>
+    <UndoPair :stack="S.regionUndo" @undo="S.undoRegions()" @redo="S.redoRegions()" />
 
     <div v-if="sel" class="inspector">
-      <Field label="原名"><input :value="sel.name.en" spellcheck="false" @focus="beginName" @input="editName('en', val($event))" @change="S.commitRegions()" /></Field>
-      <Field label="中文名"><input :value="sel.name.zh" spellcheck="false" @focus="beginName" @input="editName('zh', val($event))" @change="S.commitRegions()" /></Field>
-      <Field label="日文名"><input :value="sel.name.ja" spellcheck="false" @focus="beginName" @input="editName('ja', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="原名"><input :value="sel.name.en" spellcheck="false" @focus="naming.begin" @input="editName('en', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="中文名"><input :value="sel.name.zh" spellcheck="false" @focus="naming.begin" @input="editName('zh', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="日文名"><input :value="sel.name.ja" spellcheck="false" @focus="naming.begin" @input="editName('ja', val($event))" @change="S.commitRegions()" /></Field>
       <div class="pair">
         <button type="button" @click="S.focusRegion(sel.id)"><Icon :icon="IconLocate" :size="14" />{{ t('定位') }}</button>
         <button type="button" @click="S.deleteRegion(sel.id)"><Icon :icon="IconTrash" :size="14" />{{ t('删除区域') }}</button>

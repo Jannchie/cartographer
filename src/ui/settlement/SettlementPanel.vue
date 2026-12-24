@@ -133,7 +133,7 @@ const zoningLegend = computed(() =>
           :title="t('同一种子总是生成同一座聚落')"
           @keydown.enter="S.run()"
         />
-        <SeedDice :title="t('按下面的方式随机一座聚落（R）')" :can-back="ss.canRollBack" @roll="S.randomSeed()" @back="S.rollBack()" />
+        <SeedDice :title="t('按下面的方式随机一座聚落（R）')" :can-back="S.seedTrail.undoCount > 0" @roll="S.randomSeed()" @back="S.rollBack()" />
       </div>
       <Field label="随机" title="点「随机」或按 R 时换掉哪些">
         <Seg :options="[...RANDOM_MODE]" :model-value="ss.random.mode" @update:model-value="(v) => S.setRandom('mode', v)" />

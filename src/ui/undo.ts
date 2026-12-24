@@ -1,11 +1,14 @@
+import { shallowReactive } from 'vue'
+
 /**
  * 有上限的撤销栈：改动之前 push 记下原样，undo 取回最近的一份。
  * 撤销时把当前的样子交给 undo，就能 redo 回来；新的改动清空重做。
+ * 步数是响应式的，模板里直接读 undoCount / redoCount。
  * 栈只对一份对象（一个世界、一座城、一局生长）有意义：换了对象要 clear。
  */
 export class UndoStack<T> {
-  private done: T[] = []
-  private undone: T[] = []
+  private done = shallowReactive<T[]>([])
+  private undone = shallowReactive<T[]>([])
   constructor(private readonly max: number) {}
 
   get undoCount() {
@@ -42,5 +45,19 @@ export class UndoStack<T> {
   clear() {
     this.done.length = 0
     this.undone.length = 0
+  }
+}
+
+/** 连续输入只记一次撤销：进了输入框（begin）、真的改了第一个字（touch）才记，只是点进去不记 */
+export function oncePerFocus(checkpoint: () => void) {
+  let done = false
+  return {
+    begin: () => {
+      done = false
+    },
+    touch: () => {
+      if (!done) checkpoint()
+      done = true
+    },
   }
 }

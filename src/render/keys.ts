@@ -9,6 +9,14 @@ export function isTypingTarget(e: KeyboardEvent) {
   return typeof document !== 'undefined' && !!document.querySelector('[role="dialog"][aria-modal="true"]')
 }
 
+/** 撤销、重做的快捷键：Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做 */
+export function undoKey(e: KeyboardEvent): 'undo' | 'redo' | null {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null
+  const key = e.key.toLowerCase()
+  if (key === 'z') return e.shiftKey ? 'redo' : 'undo'
+  return key === 'y' ? 'redo' : null
+}
+
 /** 3D 视图的导航键 → 动作（大小写、Shift 改出的 + / _ 都算同一个键） */
 const NAV_KEYS: Record<string, string> = {
   ArrowUp: 'forward',

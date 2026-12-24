@@ -140,7 +140,7 @@ const envToggles = computed(() => [
   { label: '依山', on: p.hills, title: '画幅一侧是山' },
 ])
 /** 头一回进来、还没有自己的一张时不给「取消」（当前这张是默认的那张，也照样能接着用） */
-const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 || gs.state.roads.some((r) => !G.planned(r.id)))
+const canCancel = computed(() => G.undos.undoCount > 0 || gs.state.lots.length > 0 || gs.state.roads.some((r) => !G.planned(r.id)))
 </script>
 
 <template>
@@ -245,8 +245,8 @@ const canCancel = computed(() => gs.undoCount > 0 || gs.state.lots.length > 0 ||
         <i class="sep" aria-hidden="true"></i>
         <button type="button" class="aux" :class="{ on: gs.showHand }" :aria-pressed="gs.showHand" :aria-label="t('标出手动')" :title="t('标出手动画的路、摆的建筑和拆空的地方（H）')" @click="G.toggleHand()"><Icon :icon="IconHand" :size="18" /><span>{{ t('标出手动') }}</span><kbd>H</kbd></button>
         <i class="sep" aria-hidden="true"></i>
-        <button type="button" class="aux" :disabled="!gs.undoCount || gs.loading" :aria-label="t('撤销')" :title="t('撤销（Ctrl+Z）')" @click="G.undo()"><Icon :icon="IconUndo" :size="18" /><span>{{ t('撤销') }}</span></button>
-        <button type="button" class="aux" :disabled="!gs.redoCount || gs.loading" :aria-label="t('重做')" :title="t('重做（Ctrl+Y）')" @click="G.redo()"><Icon :icon="IconRedo" :size="18" /><span>{{ t('重做') }}</span></button>
+        <button type="button" class="aux" :disabled="!G.undos.undoCount || gs.loading" :aria-label="t('撤销')" :title="t('撤销（Ctrl+Z）')" @click="G.undo()"><Icon :icon="IconUndo" :size="18" /><span>{{ t('撤销') }}</span></button>
+        <button type="button" class="aux" :disabled="!G.undos.redoCount || gs.loading" :aria-label="t('重做')" :title="t('重做（Ctrl+Y）')" @click="G.redo()"><Icon :icon="IconRedo" :size="18" /><span>{{ t('重做') }}</span></button>
       </div>
       <div v-if="hint" class="grow-hint">{{ t(hint) }}<template v-if="pan"> · {{ t(pan) }}</template></div>
     </div>

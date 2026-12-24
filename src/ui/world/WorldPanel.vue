@@ -13,7 +13,6 @@ import {
   IconLock,
   IconPen,
   IconPlus,
-  IconRedo,
   IconReset,
   IconRegion,
   IconShapes,
@@ -23,7 +22,6 @@ import {
   IconTerrainRaise,
   IconTerrainSmooth,
   IconTrash,
-  IconUndo,
   IconWand,
   IconWaves,
   type Icon as IconDef,
@@ -48,6 +46,7 @@ import Legend from '../kit/Legend.vue'
 import Scale from '../kit/Scale.vue'
 import Section from '../kit/Section.vue'
 import SeedDice from '../kit/SeedDice.vue'
+import UndoPair from '../kit/UndoPair.vue'
 import Seg from '../kit/Seg.vue'
 import Swatches from '../kit/Swatches.vue'
 import Variant from '../kit/Variant.vue'
@@ -58,7 +57,7 @@ import { latFmt, pct, ws } from './world'
 const p = ws.params
 /** 可选的世界观（按登记顺序）；命名风格的选项跟着当前的世界观 */
 const SETTINGS = W.settingChoices()
-const namingOpts = computed(() => W.namingOptions())
+const namingOpts = computed(() => W.namingOptions().map((n) => ({ value: n.id, label: n.label, desc: n.tip })))
 const x100 = (v: number) => v.toFixed(2)
 const signed = (d: number) => (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`
 
@@ -240,7 +239,7 @@ const found = computed(() => {
           @input="p.seed = val($event); W.markDirty()"
           @keydown.enter="W.generate()"
         />
-        <SeedDice :title="t('随机种子并生成（R）')" :can-back="ws.canRollBack" @roll="W.randomSeed()" @back="W.rollBack()" />
+        <SeedDice :title="t('随机种子并生成（R）')" :can-back="W.seedTrail.undoCount > 0" @roll="W.randomSeed()" @back="W.rollBack()" />
       </div>
       <div v-if="ws.tab === 'terrain'" class="source">
         <span>{{ t('来源') }} · <b>{{ t(sourceName) }}</b></span>
@@ -339,7 +338,7 @@ const found = computed(() => {
       <div class="tool-group">
         <h3>{{ t('地理区域') }}</h3>
         <Field v-if="!p.earthReal" label="命名" title="地名的命名风格：同一个地名在中英日三种语言里意思一致">
-          <Dropdown :options="namingOpts.map((n) => ({ value: n.id, label: n.label, desc: n.tip }))" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
+          <Dropdown :options="namingOpts" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
         </Field>
         <template v-if="ws.mode === 'areas'">
           <AreaPanel />
@@ -360,7 +359,7 @@ const found = computed(() => {
           <Dropdown :options="SETTINGS.map((s) => ({ value: s.id, label: s.name, desc: s.desc }))" :model-value="p.setting" @update:model-value="(s) => W.setSetting(s)" />
         </Field>
         <Field label="命名" title="地名的命名风格：同一个地名在中英日三种语言里意思一致">
-          <Dropdown :options="namingOpts.map((n) => ({ value: n.id, label: n.label, desc: n.tip }))" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
+          <Dropdown :options="namingOpts" :model-value="p.naming ?? 'auto'" @update:model-value="(n) => W.setParam('naming', n)" />
         </Field>
       </template>
       <p v-if="p.earthReal" class="plan-note">{{ t('真实地球的地形与气候取自观测数据，不生成人文层。') }}</p>
@@ -415,10 +414,7 @@ const found = computed(() => {
         <Scale label="画笔强度" :min="0.05" :max="1" :step="0.05" :fmt="x100" :model-value="ws.brush.strength" @update:model-value="(x) => W.setBrush({ strength: x })" />
       </div>
       <Legend :items="[{ label: '显示地名', on: ws.showNames }]" @toggle="W.setShowNames(!ws.showNames)" />
-      <div class="pair">
-        <button type="button" :disabled="!ws.history.undo" :title="t('撤销（Ctrl+Z）')" @click="W.undo()"><Icon :icon="IconUndo" :size="14" />{{ t('撤销') }}</button>
-        <button type="button" :disabled="!ws.history.redo" :title="t('重做（Ctrl+Shift+Z）')" @click="W.redo()"><Icon :icon="IconRedo" :size="14" />{{ t('重做') }}</button>
-      </div>
+      <UndoPair :stack="W.undoStack" @undo="W.undo()" @redo="W.redo()" />
       <button type="button" class="link" :title="t('清除全部编辑')" @click="W.clearEdits()">{{ t('清除编辑') }}</button>
       <div v-if="ws.insp" class="inspector">
         <h3>{{ t('地点') }}</h3>

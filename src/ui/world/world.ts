@@ -1,5 +1,6 @@
 import { markRaw, reactive, toRaw, watch } from 'vue'
 import { latitudeOf } from '../../gen/climate'
+import { clamp } from '../../gen/util'
 import { REGION_INFO, regionProjection } from '../../gen/earth/region'
 import { hasEdits, parseProject, requiresOf, resampleEdits, serializeProject, snapshotEdits, upgradeWorld } from '../../app/project'
 import { deleteWorld, getMeta, getWorld as getEntry, listWorlds, newWorldId, putMeta, putWorld, renameWorld, type LibraryMeta } from '../../app/library'
@@ -34,7 +35,7 @@ import { app, download, downloadPng, initialQuery, registerRoute, paramSig, repl
 import { UndoStack } from '../undo'
 import { t } from '../i18n'
 import { ensurePlugins } from '../plugins'
-import { isTypingTarget } from '../../render/keys'
+import { isTypingTarget, undoKey } from '../../render/keys'
 import { mapFontsReady } from '../fonts'
 import { bindPanZoom, fitInto, type PanZoomHandle } from '../panZoom'
 import { syllableSeed } from '../seed'
@@ -227,8 +228,6 @@ export const ws = reactive({
   frozen: false,
   /** 当前世界对应的世界库条目（保存时覆盖它） */
   entry: null as { id: string; name: string } | null,
-  /** 有没有随机之前的世界可退 */
-  canRollBack: false,
   /** 世界库面板 */
   library: { open: false, items: [] as LibraryMeta[], busy: false },
   /** 自动运镜中 */
@@ -237,9 +236,7 @@ export const ws = reactive({
   compass: { deg: 0, top: false },
   /** 点选的城镇：地名表里的下标，-1 为没有 */
   place: -1,
-  /** 可撤销、可重做的步数：编辑视图与区域视图各一份（见 syncHistory） */
-  history: { undo: 0, redo: 0, areaUndo: 0, areaRedo: 0 },
-  /** 上次保存（或打开）之后又改过：新建、打开别的世界、离开页面之前先确认，「保存」旁标一个点 */
+  /** 上次保存（或打开）之后又改过：新建、打开别的世界、离开页面之前先确认，「保存」旁标一个点。由 touch、markSaved、markClean 改 */
   unsaved: false,
 })
 setFontPreset(ws.atlasFont)
@@ -258,9 +255,14 @@ let els: { stage: HTMLElement; v3: HTMLElement; vh: HTMLElement; v2: HTMLElement
 let world: World | null = null
 /**
  * 屏幕上这个世界生成时所用的参数：侧栏里改过还没生成的、正在算还没出来的都不算。
- * 保存、导出、文件名、随机之前的记录都按它（ws.applied 在生成一开始就换成了新任务的参数）
+ * 保存、导出、文件名、随机之前的记录都按它（ws.applied 在生成一开始就换成了新任务的参数）。
+ * 与 world 一起换（见 showWorld），还没有世界时没有意义
  */
-let shownParams: WorldParams | null = null
+let shownParams: WorldParams = startParams
+function showWorld(w: World, params: WorldParams) {
+  world = w
+  shownParams = params
+}
 let rivers: SmoothRiver[] = []
 /**
  * 每种风格缓存一份矢量显示列表（预览、SVG 导出、PNG 导出共用）。
@@ -285,19 +287,29 @@ let sceneStale = false
 let genEdits: WorldEdits = {}
 let sentEdits: WorldEdits = {}
 /** 撤销记录：编辑快照 + 当时的地形、聚落方案（换方案也能撤销） */
-const undoStack = new UndoStack<{ edits: WorldEdits; terrainVariant: number; placeVariant: number }>(30)
+export const undoStack = new UndoStack<{ edits: WorldEdits; terrainVariant: number; placeVariant: number }>(30)
 /** 区域视图的撤销记录 */
-const areaUndo = new UndoStack<Area[]>(60)
+export const areaUndo = new UndoStack<Area[]>(60)
 /** 换了一个世界（新建、打开、换种子）：两份撤销记录都只对旧世界有意义 */
 function resetUndo() {
   undoStack.clear()
   areaUndo.clear()
-  syncHistory()
 }
-/** 两份撤销记录的步数反映到界面上（按钮可不可用） */
-function syncHistory() {
-  Object.assign(ws.history, { undo: undoStack.undoCount, redo: undoStack.redoCount, areaUndo: areaUndo.undoCount, areaRedo: areaUndo.redoCount })
+/** 编辑改到第几版、保存过的是第几版：写库、打包要一会儿，期间再改的不能算保存过 */
+let editRev = 0
+let savedRev = 0
+/** 世界改过了 */
+function touch() {
+  editRev++
+  ws.unsaved = true
 }
+/** 第 rev 版存好了 */
+function markSaved(rev: number) {
+  savedRev = Math.max(savedRev, rev)
+  ws.unsaved = editRev > savedRev
+}
+/** 换成了另一个世界（新建、打开、换种子）：从没有改动算起 */
+const markClean = () => markSaved(++editRev)
 /** 上次完整重建时的地面版本与地点位置：都没变时只需换地名 */
 let lastGround = ''
 let lastPlaces = ''
@@ -500,7 +512,7 @@ export async function createWorld(src: SourceId, style = 0) {
   if (ws.busy) return
   if (!confirmDiscard()) return
   ws.library.open = false
-  ws.unsaved = false
+  markClean()
   edits = {}
   resetUndo()
   editor?.select(null)
@@ -525,7 +537,7 @@ export function randomSeed() {
   if (ws.frozen) return
   const p = ws.params
   // 记的是屏幕上这个世界（改过还没生成的参数不算；连按几下时，中间那些没算出来的种子也不记）
-  const shown = shownParams ? { params: { ...shownParams }, edits, size: editsSize, entry: ws.entry, unsaved: ws.unsaved } : null
+  const shown = world ? { params: { ...shownParams }, edits, size: editsSize, entry: ws.entry, unsaved: ws.unsaved } : null
   const settlements = p.settlements
   const seed = syllableSeed(SYL)
   p.seed = seed
@@ -536,29 +548,25 @@ export function randomSeed() {
   if (p.seed !== seed) p.settlements = settlements
   else if (shown && seedTrail.last?.params.seed !== shown.params.seed) {
     seedTrail.push(shown)
-    ws.canRollBack = true
   }
 }
 
 /** 随机之前的一个个世界：参数，连同当时的编辑 */
-const seedTrail = new UndoStack<{ params: WorldParams; edits: WorldEdits; size: typeof editsSize; entry: typeof ws.entry; unsaved: boolean }>(20)
+export const seedTrail = new UndoStack<{ params: WorldParams; edits: WorldEdits; size: typeof editsSize; entry: typeof ws.entry; unsaved: boolean }>(20)
 /** 退回随机之前的那个世界 */
 export function rollBack() {
   const prev = seedTrail.last
   if (!prev || ws.frozen) return
   if (hasEdits({ ...edits, sketch: undefined }) && !window.confirm(t('换种子会生成一个全新的世界，当前的编辑将被清除。继续吗？'))) return
   seedTrail.undo()
-  ws.canRollBack = seedTrail.undoCount > 0
-  const rev = (edits.terrainRev ?? 0) + 1
-  edits = { ...prev.edits, terrainRev: Math.max(rev, (prev.edits.terrainRev ?? 0) + 1) }
   // 编辑已经是那个世界的：当作种子没换，generate 不再清它
   editsSize = prev.size
   replaceParams(ws.params, prev.params)
   ws.entry = prev.entry
-  ws.unsaved = prev.unsaved
+  markClean()
+  if (prev.unsaved) touch()
   resetUndo()
-  editor?.refreshEdits(edits)
-  syncSketch()
+  restoreEdits(prev.edits)
   generate()
 }
 
@@ -749,6 +757,14 @@ function showHumanMap() {
   if (ws.mode !== '2d') setMode('2d')
 }
 
+/** 把眼前的世界装进沙盘；地名是新搭的，选中的城镇重新标上 */
+function mountScene() {
+  if (!world || !lastTex) return
+  scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
+  sceneStale = false
+  scene?.markPlace(world.labels[ws.place] ?? null)
+}
+
 /** 切到沙盘时世界还没装进去：先盖上加载层，让它画出来，再搭（大世界约一秒）并等着色器编译好 */
 let sceneJob = 0
 async function buildScene() {
@@ -759,11 +775,8 @@ async function buildScene() {
   const wanted = () => sceneStale && !ws.busy && ws.mode === '3d'
   try {
     if (wanted() && world) await scene?.prepare(world)
-    if (wanted() && world && lastTex) {
-      scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
-      sceneStale = false
-      // 地名是新搭的：在纸图上选中的城镇重新标上
-      scene?.markPlace(world.labels[ws.place] ?? null)
+    if (wanted()) {
+      mountScene()
       await scene?.warm
     }
   } catch (err) {
@@ -781,11 +794,8 @@ export function setMode(m: Mode) {
   syncHolo()
   ws.probe = null
   if (m === '3d' && sceneStale && world && lastTex) {
-    if (ws.busy) {
-      scene?.setWorld(world, lastTex.color, lastTex.roughness, rivers)
-      sceneStale = false
-      scene?.markPlace(world.labels[ws.place] ?? null)
-    } else void buildScene()
+    if (ws.busy) mountScene()
+    else void buildScene()
   }
   if (m === 'areas') loadAreas()
   if ((m === '2d' || m === 'areas') && world) refreshAtlas()
@@ -805,14 +815,22 @@ let workerFailed: string | null = null
 let running = false
 /** 运行期间又要求的生成：当前任务结束后只算最新的一次；null 为没有。有一次非静默就按非静默 */
 let queued: boolean | null = null
+/**
+ * 一次生成收尾。error：失败的原因，留在加载层上；静默重算（quiet）不显示加载层，写在状态提示里，而不是一直显示"演算中"
+ */
+function endJob(error?: string, quiet = quietJob) {
+  if (error === undefined) ws.loading.show = false
+  else ws.loading.stage = error
+  ws.editStatus = error !== undefined && quiet ? error : null
+  ws.busy = false
+  flushWaiters()
+}
 /** opened：从世界库或文件打开的整个世界——不演算，只让 Worker 补派生数据 */
 export function generate(quiet = false, opened?: World) {
   // 生成线程已经起不来：直接报错，不再投递（否则加载层会一直挂着）
   if (workerFailed !== null) {
-    ws.loading.stage = t('生成失败：') + workerFailed
     if (!quiet) Object.assign(ws.loading, { show: true, frac: 0 })
-    ws.editStatus = quiet ? ws.loading.stage : null
-    flushWaiters()
+    endJob(t('生成失败：') + workerFailed, quiet)
     return
   }
   if (running && !opened) {
@@ -847,7 +865,7 @@ export function generate(quiet = false, opened?: World) {
   // 换了种子就是另一个世界：撤销记录（含区域视图的）都只对旧世界有意义；留下的草图仍是没保存的
   if (p.seed !== editsSize.seed) {
     resetUndo()
-    if (!edits.sketch) ws.unsaved = false
+    if (!edits.sketch) markClean()
   }
   // 换了分辨率：编辑按比例重采样
   if ((p.width !== editsSize.W || p.height !== editsSize.H) && hasEdits(edits)) edits = resampleEdits(edits, editsSize.W, editsSize.H, p.width, p.height)
@@ -901,16 +919,12 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   }
   if (m.type === 'stage') return
   // 下面要等贴图、着色器：期间可能又投递了新的任务，参数与编辑按这次任务的记，新任务开始后由它来收尾
-  const applied = ws.applied && { ...toRaw(ws.applied) }
+  const applied = { ...toRaw(ws.applied!) }
   const sent = sentEdits
   const outdated = () => m.id !== jobId
   if (m.type === 'error') {
-    ws.loading.stage = t('生成失败：') + m.message.split('\n')[0]
-    // 编辑后的静默重算不显示加载层：失败信息留在状态提示里，而不是一直显示"演算中"
-    ws.editStatus = quietJob ? ws.loading.stage : null
-    ws.busy = false
     console.error(m.message)
-    flushWaiters()
+    endJob(t('生成失败：') + m.message.split('\n')[0])
     return
   }
   const next = markRaw(m.world)
@@ -925,22 +939,18 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
       holo?.setNames(next)
     }
     selectPlace(-1)
-    world = next
-    shownParams = applied
+    showWorld(next, applied)
     rivers = m.rivers
-    if (!sceneStale) scene?.setNames(world)
+    if (!sceneStale) scene?.setNames(next)
     genEdits = sent
     if (edits.regions) syncContinentLabels()
-    editor?.setWorld(world, lastTex.color, edits, genEdits)
+    editor?.setWorld(next, lastTex.color, edits, genEdits)
     atlasCache.clear()
     if (paperMode()) await refreshAtlas()
     if (outdated()) return
-    showStats(world, m.cached)
-    ws.loading.show = false
-    ws.editStatus = null
-    ws.busy = false
+    showStats(next, m.cached)
     relabelHolo()
-    flushWaiters()
+    endJob()
     // 沙盘还没搭（刚切过来就重算了）：现在搭
     if (sceneStale && ws.mode === '3d') void buildScene()
     return
@@ -949,12 +959,11 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   await new Promise((r) => setTimeout(r, 16))
   if (outdated()) return
   selectPlace(-1)
-  world = next
-  shownParams = applied
+  showWorld(next, applied)
   rivers = m.rivers
   try {
     // 贴图像素由 Worker 算好，这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
-    const tex = m.tex ? textureCanvases(world, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : buildPhysicalTexture(world, rivers, 2)
+    const tex = m.tex ? textureCanvases(next, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : buildPhysicalTexture(next, rivers, 2)
     lastTex = tex
     lastGround = m.ground
     lastPlaces = places
@@ -963,34 +972,27 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     atlasCache.clear()
     // 大洲名随区域走（重算后的地点列表里补回）
     if (edits.regions) syncContinentLabels()
-    editor?.setWorld(world, tex.color, edits, genEdits)
+    editor?.setWorld(next, tex.color, edits, genEdits)
     // 编辑视图里不重建 3D（较慢），切回 3D 时再建
     sceneStale = true
     if (ws.mode === '3d') {
-      await scene?.prepare(world)
+      await scene?.prepare(next)
       if (outdated()) return
-      scene?.setWorld(world, tex.color, tex.roughness, rivers)
-      sceneStale = false
+      mountScene()
       await scene?.warm
       if (outdated()) return
     }
   } catch (err) {
     console.error(err)
     if (outdated()) return
-    ws.loading.stage = t('绘制失败：') + (err instanceof Error ? err.message : String(err))
-    ws.editStatus = quietJob ? ws.loading.stage : null
-    ws.busy = false
-    flushWaiters()
+    endJob(t('绘制失败：') + (err instanceof Error ? err.message : String(err)))
     return
   }
   if (paperMode()) await refreshAtlas()
   if (outdated()) return
-  showStats(world, m.cached)
-  ws.loading.show = false
-  ws.editStatus = null
-  ws.busy = false
+  showStats(next, m.cached)
   syncHolo()
-  flushWaiters()
+  endJob()
   void fillPendingThumb()
 }
 
@@ -1004,10 +1006,7 @@ worker.onerror = (e: ErrorEvent) => {
   if (!running) return
   running = false
   queued = null
-  ws.loading.stage = t('生成失败：') + message
-  ws.editStatus = quietJob ? ws.loading.stage : null
-  ws.busy = false
-  flushWaiters()
+  endJob(t('生成失败：') + message)
 }
 
 /** 伯爵领实行的制度：随所在国家（无主之地随自己的文化） */
@@ -1232,7 +1231,7 @@ export function sameProbe(p: { title: string; rows: [string, string][] } | null,
 
 // —— 导出 ——
 /** 导出的文件名：世界名、屏幕上这个世界的种子（不是侧栏里改了还没生成的）、内容 */
-const exportName = (w: World, kind: string, ext: string) => `${w.worldName.toLowerCase()}-${(shownParams ?? ws.params).seed}-${kind}.${ext}`
+const exportName = (w: World, kind: string, ext: string) => `${w.worldName.toLowerCase()}-${shownParams.seed}-${kind}.${ext}`
 export async function exportPng() {
   if (!world || !els) return
   const w = world
@@ -1279,7 +1278,7 @@ function readQuery(q: URLSearchParams): Partial<WorldParams> {
       const n = Number(v)
       if (v.trim() === '' || !Number.isFinite(n)) continue
       const r = (PARAM_RANGE as Record<string, [number, number] | undefined>)[k]
-      const c = r ? Math.min(r[1], Math.max(r[0], n)) : n
+      const c = r ? clamp(n, r[0], r[1]) : n
       out[k] = INT_PARAMS.includes(k) ? Math.round(c) : c
     } else if (typeof d === 'boolean') out[k] = v === 'true' || v === '1'
     else if (k === 'earthRes') {
@@ -1348,7 +1347,7 @@ function requestStage() {
     if (workerFailed !== null) return reject(new Error(workerFailed))
     stageReqs.set(id, { resolve, reject })
     // 要的是屏幕上这个世界的地形：侧栏里改了还没生成的参数不算
-    const msg: WorkerIn = { id, params: { ...(shownParams ?? toRaw(ws.params)) }, edits: workerEdits(), want: 'stage' }
+    const msg: WorkerIn = { id, params: { ...shownParams }, edits: workerEdits(), want: 'stage' }
     worker.postMessage(msg)
   })
 }
@@ -1366,8 +1365,7 @@ async function freeze() {
   edits.planTerrain = edits.terrain
   edits.terrain = undefined
   edits.terrainRev = (edits.terrainRev ?? 0) + 1
-  const shown = shownParams ?? ws.params
-  edits.frozen = { elev, basins, seed: shown.seed, terrainVariant: shown.terrainVariant }
+  edits.frozen = { elev, basins, seed: shownParams.seed, terrainVariant: shownParams.terrainVariant }
   edits.frozenRev = Date.now()
   edits.labels = w.labels.map((l) => ({ ...l }))
   pinWorldName(true)
@@ -1427,7 +1425,7 @@ function thumbnail(): string {
 
 /** 存进世界库的数据（IndexedDB 的 put 会结构化克隆，存不了响应式代理：参数取原对象） */
 function storable() {
-  return { params: { ...(shownParams ?? toRaw(ws.params)) }, edits, world: world!, requires: requiresOf(world!.params) }
+  return { params: { ...shownParams }, edits, world: world!, requires: requiresOf(world!.params) }
 }
 /** 有没保存的编辑时先确认（新建、打开别的世界之前）；确认了、或本来就没有，返回 true */
 function confirmDiscard() {
@@ -1446,22 +1444,20 @@ function flash(msg: string) {
 /** 保存到世界库（整份数据，不定稿）：已对应某个条目就覆盖它，asNew 时另存一条 */
 export async function saveWorld(asNew = false) {
   if (!world || ws.busy) return
-  const had = ws.unsaved
+  const rev = editRev
   const from = ws.entry
   const seed = ws.params.seed
   try {
     const w = world
-    // 写库要一会儿：先记成已保存，期间再改的会重新标上
-    ws.unsaved = false
     const id = !asNew && ws.entry ? ws.entry.id : newWorldId()
     const name = !asNew && ws.entry ? ws.entry.name : worldTitle(w)
-    await putWorld({ id, name, savedAt: Date.now(), thumb: thumbnail(), seed: (shownParams ?? ws.params).seed, W: w.W, H: w.H }, storable())
+    await putWorld({ id, name, savedAt: Date.now(), thumb: thumbnail(), seed: shownParams.seed, W: w.W, H: w.H }, storable())
     // 写库期间换了世界：条目不是它的，否则下次保存会盖掉刚存的这个
     if (ws.entry === from && ws.params.seed === seed) ws.entry = { id, name }
+    markSaved(rev)
     flash('已保存到世界库')
     if (ws.library.open) await refreshLibrary()
   } catch (err) {
-    if (had && ws.params.seed === seed) ws.unsaved = true
     window.alert(t('保存失败：') + (err instanceof Error ? err.message : String(err)))
   }
 }
@@ -1486,7 +1482,7 @@ function loadWorldData(params: WorldParams, ed: WorldEdits, w?: World) {
   if (edits.frozen) edits.frozenRev = Date.now()
   editsSize = { W: ws.params.width, H: ws.params.height, seed: ws.params.seed }
   resetUndo()
-  ws.unsaved = false
+  markClean()
   editor?.select(null)
   editor?.refreshEdits(edits)
   syncSketch()
@@ -1531,14 +1527,11 @@ export async function exportEntry(id: string) {
 export async function exportWorldFile() {
   if (!world || ws.busy) return
   const name = ws.entry?.name ?? worldTitle(world)
-  // 整份数据交到用户手里就算保存了；打包要一会儿，期间再改的会重新标上
-  const had = ws.unsaved
-  ws.unsaved = false
-  const text = await serializeProject(shownParams ?? toRaw(ws.params), toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params)).catch((err: unknown) => {
-    ws.unsaved ||= had
-    throw err
-  })
+  const rev = editRev
+  const text = await serializeProject(shownParams, toRaw(edits), toRaw(world), name, requiresOf(toRaw(world).params))
   download(new Blob([text], { type: 'application/json' }), fileName(name))
+  // 整份数据交到用户手里就算保存了
+  markSaved(rev)
 }
 
 /** 打开文件：带整个世界数据的（第 2 版）存进世界库并直接显示；只有种子与编辑的旧文件按种子演算 */
@@ -1587,17 +1580,16 @@ function scheduleRegen() {
   clearTimeout(regenTimer)
   regenTimer = window.setTimeout(() => generate(true), 350)
 }
-/** pin 为 false：草图编辑改的是大陆本身，不钉住地点（城镇、地名随新的海陆重新生成） */
 /** 现在的编辑与方案（撤销、重做记的一步） */
 const editStep = () => ({
   edits: snapshotEdits({ ...edits, labels: world && edits.labels ? world.labels.map((l) => ({ ...l })) : edits.labels }),
   terrainVariant: ws.params.terrainVariant ?? 0,
   placeVariant: ws.params.placeVariant ?? 0,
 })
+/** pin 为 false：草图编辑改的是大陆本身，不钉住地点（城镇、地名随新的海陆重新生成） */
 function pushUndo(pin = true) {
   undoStack.push(editStep())
-  syncHistory()
-  ws.unsaved = true
+  touch()
   // 一开始编辑就把现有地点钉住：之后改地形、改气候重算时，城镇与地名不会整体洗牌
   if (pin && !edits.labels && world) {
     edits.labels = world.labels.map((l) => ({ ...l }))
@@ -1623,24 +1615,24 @@ function releasePlaces() {
   editor?.refreshEdits(edits)
 }
 export function undo() {
-  if (undoStack.undoCount) applyStep(undoStack.undo(editStep()))
+  applyStep(undoStack.undo(editStep()))
 }
 export function redo() {
-  if (undoStack.redoCount) applyStep(undoStack.redo(editStep()))
+  applyStep(undoStack.redo(editStep()))
+}
+/** 整个换成另一份编辑。地形版本号只增不减：回到旧的编辑也算一次新的地形 */
+function restoreEdits(next: WorldEdits) {
+  edits = { ...next, terrainRev: Math.max(edits.terrainRev ?? 0, next.terrainRev ?? 0) + 1 }
+  editor?.refreshEdits(edits)
+  syncSketch()
 }
 /** 换成撤销、重做取回的那一步，重算 */
 function applyStep(step: ReturnType<typeof editStep> | undefined) {
   if (!step) return
-  // 地形版本号只增不减：回到旧的编辑也算一次新的地形
-  const rev = (edits.terrainRev ?? 0) + 1
-  edits = step.edits
   ws.params.terrainVariant = step.terrainVariant
   ws.params.placeVariant = step.placeVariant
-  edits.terrainRev = Math.max(rev, (edits.terrainRev ?? 0) + 1)
-  syncHistory()
-  ws.unsaved = true
-  editor?.refreshEdits(edits)
-  syncSketch()
+  touch()
+  restoreEdits(step.edits)
   scheduleRegen()
 }
 export function clearEdits() {
@@ -1901,6 +1893,7 @@ export function setRange(patch: Partial<{ height: number; width: number }>) {
   if (!r || !ws.range) return
   if (!rangeEditing) pushUndo(false)
   rangeEditing = true
+  touch()
   Object.assign(r, patch)
   Object.assign(ws.range, patch)
   bumpSketch(edits)
@@ -2004,6 +1997,7 @@ export function editLabelName(key: 'name' | 'zh' | 'ja', v: string) {
   if (!l || !ws.insp) return
   if (!inspEditing) pushUndo()
   inspEditing = true
+  touch()
   l[key] = v
   ws.insp[key] = v
   renamed(l)
@@ -2114,7 +2108,7 @@ function showRegionInspector(id: number) {
 export function editRegionName(key: 'name' | 'zh' | 'ja', v: string) {
   const m = edits.regionMeta?.[editor?.selectedRegion ?? -1]
   if (!m || !ws.region) return
-  ws.unsaved = true
+  touch()
   m[key] = v
   ws.region[key] = v
   // 只改名：区域没动，原地改对应的那条大洲名
@@ -2160,14 +2154,13 @@ function loadAreas() {
 /** 一次改动开始前记下原样（拖顶点、改名、新建、删除……），Ctrl+Z 撤回；prev：事先存下的原样（拖动真的动了才记） */
 export function areaCheckpoint(prev?: Area[]) {
   areaUndo.push(prev ?? structuredClone(toRaw(ws.areas)))
-  syncHistory()
 }
 /** 区域视图里的改动写进编辑，纸图注记按新的区域重排（拖动过程中不调：重排一次要几百毫秒，松手时调） */
 let areaTimer = 0
 export function commitAreas() {
   edits.areas = structuredClone(toRaw(ws.areas))
   ws.areasEdited = true
-  ws.unsaved = true
+  touch()
   clearTimeout(areaTimer)
   areaTimer = window.setTimeout(() => {
     relabelAtlas()
@@ -2175,16 +2168,15 @@ export function commitAreas() {
   }, 80)
 }
 export function undoAreas() {
-  if (areaUndo.undoCount) showAreas(areaUndo.undo(structuredClone(toRaw(ws.areas))))
+  showAreas(areaUndo.undo(structuredClone(toRaw(ws.areas))))
 }
 export function redoAreas() {
-  if (areaUndo.redoCount) showAreas(areaUndo.redo(structuredClone(toRaw(ws.areas))))
+  showAreas(areaUndo.redo(structuredClone(toRaw(ws.areas))))
 }
 /** 换成撤销、重做取回的那份区域 */
 function showAreas(areas: Area[] | undefined) {
   if (!areas) return
   ws.areas = areas
-  syncHistory()
   if (ws.areaSel && !ws.areas.some((a) => a.id === ws.areaSel)) ws.areaSel = null
   commitAreas()
 }
@@ -2196,7 +2188,7 @@ export function resetAreas() {
   if (!edits.areas) return
   areaCheckpoint()
   edits.areas = undefined
-  ws.unsaved = true
+  touch()
   loadAreas()
   relabelAtlas()
   refreshAtlas()
@@ -2277,9 +2269,8 @@ export function deleteArea(id: string) {
 window.addEventListener('keydown', (e) => {
   if (app.module !== 'world') return
   const typing = isTypingTarget(e)
-  // Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做：区域视图与编辑视图各管各的记录
-  const key = e.key.toLowerCase()
-  const step = !(e.ctrlKey || e.metaKey) || e.altKey ? '' : key === 'z' ? (e.shiftKey ? 'redo' : 'undo') : key === 'y' ? 'redo' : ''
+  // 区域视图与编辑视图各管各的撤销记录
+  const step = undoKey(e)
   if (step && !typing && (ws.mode === 'areas' || ws.mode === 'edit')) {
     e.preventDefault()
     if (ws.mode === 'areas') (step === 'undo' ? undoAreas : redoAreas)()
