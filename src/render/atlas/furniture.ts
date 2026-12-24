@@ -249,7 +249,6 @@ export function drawScaleBarAt(ctx: CanvasRenderingContext2D, theme: Theme, S: n
   }
   ctx.strokeRect(0, 0, len, 5 * k)
   ctx.fillStyle = theme.ink
-  ctx.font = `500 ${11 * k}px ${theme.labels.text}, ${themeCjk(theme)}`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'bottom'
   for (let s = 0; s <= segs; s += 2) ctx.fillText(`${(kmLen / segs) * s}`, (len / segs) * s, -3 * k)

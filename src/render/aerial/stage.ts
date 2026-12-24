@@ -27,21 +27,31 @@ export function createCanvasRenderer(container: HTMLElement) {
 /**
  * 上下文丢失后的恢复（显卡驱动重置、标签页太多被回收、从往返缓存回来）。贴图与缓冲由 three.js 在恢复后重新上传，
  * "画出来的"东西（阴影贴图、烘焙的渲染目标、环境图）内容全没了，要各场景在 restore 里重画；
- * 这里做两个场景共同的部分：拦下丢失事件的默认行为（否则不会有恢复事件）、重置 GPU 计时。
+ * 这里做各场景共同的部分：拦下丢失事件的默认行为（否则不会有恢复事件）、重置 GPU 计时；
+ * 页面卸下（刷新、离开）时主动交还上下文——浏览器回收旧页面的有延迟，新页面紧接着再建几个大画布会因显存不足、
+ * 或累积到上限而丢失上下文——从往返缓存回来时再要回来。
  * three.js 自己的恢复处理先注册、先执行，轮到 restore 时渲染器已经可用。返回解除监听的函数
  */
-export function watchContext(renderer: THREE.WebGLRenderer, timer: GpuTimer, restore: () => void): () => void {
+export function watchContext(renderer: THREE.WebGLRenderer, restore: () => void, timer?: GpuTimer): () => void {
   const el = renderer.domElement
   const onLost = (e: Event) => e.preventDefault()
   const onRestored = () => {
-    timer.reset()
+    timer?.reset()
     restore()
   }
   el.addEventListener('webglcontextlost', onLost)
   el.addEventListener('webglcontextrestored', onRestored)
+  const onHide = () => renderer.forceContextLoss()
+  const onShow = (e: PageTransitionEvent) => {
+    if (e.persisted) renderer.forceContextRestore()
+  }
+  window.addEventListener('pagehide', onHide)
+  window.addEventListener('pageshow', onShow)
   return () => {
     el.removeEventListener('webglcontextlost', onLost)
     el.removeEventListener('webglcontextrestored', onRestored)
+    window.removeEventListener('pagehide', onHide)
+    window.removeEventListener('pageshow', onShow)
   }
 }
 

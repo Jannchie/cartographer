@@ -2301,18 +2301,6 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'r' || e.key === 'R') (e.shiftKey ? rollBack : randomSeed)()
 })
 
-// 离开页面（含开发时的整页刷新）时立即交还两个 WebGL 上下文的显存：
-// 浏览器回收旧页面的上下文有延迟，新页面紧接着再建两个大画布时可能因显存不足丢失上下文
-window.addEventListener('pagehide', () => {
-  holo?.renderer.forceContextLoss()
-  scene?.renderer.forceContextLoss()
-})
-// 从往返缓存里回来的页面（后退、前进）：上面交还的上下文要回来，场景收到 restored 事件后自己重建
-window.addEventListener('pageshow', (e) => {
-  if (!e.persisted) return
-  holo?.renderer.forceContextRestore()
-  scene?.renderer.forceContextRestore()
-})
 // 有没保存的编辑时离开页面（关闭、刷新）先由浏览器问一句
 window.addEventListener('beforeunload', (e) => {
   if (!ws.unsaved) return

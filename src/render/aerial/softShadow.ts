@@ -2,7 +2,7 @@ import * as THREE from 'three'
 
 /**
  * 三级阴影的着色器部分：场景里恰好是三盏带阴影的平行光时，只算第一盏的光照，
- * 阴影在三张贴图间按方框选取。灯与方框的摆放见 town3d/sunShadows.ts。
+ * 阴影在三张贴图间按方框选取。灯与方框的摆放见 sunShadows.ts。
  */
 let installed = false
 
@@ -44,10 +44,10 @@ export function installCascades() {
     src.slice(0, a) +
     /* glsl */ `
 #if ${COND} && defined( RE_Direct )
-	// 沙盘的主光（见 town3d/sunShadows.ts）：第一盏灯的光照，三张阴影贴图
+	// 沙盘的主光（见 sunShadows.ts）：第一盏灯的光照，三张阴影贴图
 	getDirectionalLightInfo( directionalLights[ 0 ], directLight );
 	if ( receiveShadow ) {
-		// 全城一级的 shadowIntensity 借来传累积帧的取样旋转；近、中两级的是开关
+		// 全图一级的 shadowIntensity 借来传累积帧的取样旋转；近、中两级的是开关
 		float sunPhi = ( interleavedGradientNoise( gl_FragCoord.xy ) + directionalLightShadows[ 2 ].shadowIntensity ) * PI2;
 		float sunW0 = directionalLightShadows[ 0 ].shadowIntensity * cascadeWeight( vDirectionalShadowCoord[ 0 ] );
 		float sunSh = 1.0;

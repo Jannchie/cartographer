@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { installCascades } from '../aerial/softShadow'
+import { installCascades } from './softShadow'
 
 /**
  * 主光与三级阴影（聚落沙盘与世界沙盘共用）。
@@ -7,7 +7,7 @@ import { installCascades } from '../aerial/softShadow'
  * 一张随镜头收缩的阴影贴图顾不了两头：贴近一栋房子平视时，脚下要厘米级的纹素，远处的城区又不能没有影子；
  * 一张固定盖住整个沙盘的贴图则相反，纹素比世界沙盘上一棵微缩的树还大，拉近后树和房子都没有影子。
  * 这里用三张贴图：
- * - 全城一级：覆盖整个沙盘，只在太阳、场景内容变化时重画，镜头怎么动都不必重画；
+ * - 全图一级：覆盖整个沙盘，只在太阳、场景内容变化时重画，镜头怎么动都不必重画；
  * - 近、中两级：以视点为中心的方框，边长随镜头距离（中级约为近级的五倍），只在视点移出一段、
  *   缩放明显时重画；绕视点转动不重画。方框的中心对齐到纹素格点，重画前后影子的边缘不会抖。
  * 片元落在哪一级的方框里就用哪一级，靠近方框边缘时向外一级渐变。
@@ -34,7 +34,7 @@ interface Box {
 }
 
 export class SunShadows {
-  /** [近, 中, 全城]；第一盏是主光 */
+  /** [近, 中, 全图]；第一盏是主光 */
   readonly lights: THREE.DirectionalLight[]
   private boxes: Box[] = [
     { x: 0, z: 0, r: 0, on: false },
@@ -44,14 +44,15 @@ export class SunShadows {
   /** 分帧重画时下一个轮到的级；urgent：下一次 flush 不分帧（贴图内容没了） */
   private turn = 0
   private urgent = true
-  private dir = new THREE.Vector3(0.4, 0.8, 0.4).normalize()
+  /** 阴影贴图对应的主光方向 */
+  readonly dir = new THREE.Vector3(0.4, 0.8, 0.4).normalize()
   /** 主光此刻的照射方向（见 aim）；为空时就是 dir */
   private aimed: THREE.Vector3 | null = null
   private right = new THREE.Vector3(1, 0, 0)
   private up = new THREE.Vector3(0, 0, -1)
   /** 沙盘范围：半宽、半深、高度区间，与近级方框的最小半边长（都是世界单位） */
   private ext = { hx: 50, hz: 31, y0: -6, y1: 6, nearMin: 0.8 }
-  /** 全城一级的半边长（取两个方向里大的），近、中两级据此决定开关 */
+  /** 全图一级的半边长（取两个方向里大的），近、中两级据此决定开关 */
   private farR = 70
   /** 半影宽度（世界单位） */
   private penumbra = 0.01
@@ -73,7 +74,7 @@ export class SunShadows {
     return this.lights[0]
   }
 
-  /** 贴图尺寸：全城一级用 size，近、中两级用一半（方框小，纹素已经够细） */
+  /** 贴图尺寸：全图一级用 size，近、中两级用一半（方框小，纹素已经够细） */
   setSize(size: number) {
     const sizes = [Math.max(1024, size / 2), Math.max(1024, size / 2), size]
     this.lights.forEach((l, i) => {
@@ -150,7 +151,7 @@ export class SunShadows {
   fit(target: THREE.Vector3, dist: number, force = false) {
     const wantNear = Math.max(this.ext.nearMin, dist)
     const wants = [wantNear, wantNear * 5]
-    // 方框大到接近全城一级的纹素密度时关掉这一级
+    // 方框大到接近全图一级的纹素密度时关掉这一级
     const limit = [0.5, 0.8]
     for (let i = 0; i < 2; i++) {
       const b = this.boxes[i]
@@ -200,7 +201,7 @@ export class SunShadows {
     return true
   }
 
-  /** 全城一级：方框取沙盘（含底座四周一圈桌面）在光的方向上的投影 */
+  /** 全图一级：方框取沙盘（含底座四周一圈桌面）在光的方向上的投影 */
   private placeFar() {
     const { hx, hz, y0, y1 } = this.ext
     const m = 4
