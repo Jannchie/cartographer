@@ -63,6 +63,8 @@ export interface Jin {
   side: Side
   centre: Centre
   wall?: boolean
+  /** 正殿的部件角色（main 为全寺最大的一座），三维沙盘按它定屋顶的等级 */
+  role?: string
 }
 
 /** 院门 */
@@ -102,17 +104,21 @@ export function jin(K: Yard, a0: number, a1: number, b0: number, b1: number, s: 
   const bm = (b0 + b1) / 2
   const m = 1.4
   if (s.wall !== false) K.fence(a0, a1, b0, b1)
-  const hw = clamp(w * s.mw, 4, 34)
-  const hd = clamp(Math.min(d * 0.22, hw * 0.85), 3, 16)
+  // 正殿的面阔与进深之比约在 1.6 ~ 2.4（五间、七间的殿）：院子浅时殿跟着收窄，不拉成一长条
+  const hd = clamp(Math.min(d * 0.3, w * s.mw * 1.05), 3.4, 17)
+  const hw = Math.min(clamp(w * s.mw, 4, 34), hd * 1.2)
   const back = !!s.back && d > 30
   const bd = hd * 0.7
   const e1 = back ? a1 - m - bd - Math.max(2.5, d * 0.06) : a1 - m - d * 0.06
   const e0 = e1 - hd
-  if (s.main) K.put(s.main, e0, e1, bm - hw, bm + hw)
+  if (s.main) K.put(s.main, e0, e1, bm - hw, bm + hw, s.role)
   if (back) K.put(s.back!, a1 - m - bd, a1 - m, bm - hw * 0.75, bm + hw * 0.75)
+  // 耳房：正殿两旁矮一截、后檐取齐的小屋（院子够宽时）
+  const ew = Math.min(hw * 0.8, w / 2 - m - hw - 1.4 - (s.side === 'lang' ? clamp(w * 0.05, 2, 3.5) + 0.5 : 0.3))
+  if (s.main && ew > 3.2 && hd > 4) for (const sd of [-1, 1]) K.put('hall', e1 - hd * 0.62, e1, bm + sd * (hw + 1.4), bm + sd * (hw + 1.4 + ew), 'side')
   // 院门
-  const gw = clamp(w * 0.12, 2.5, 7)
-  const gd = clamp(d * 0.08, 2.5, 5)
+  const gw = clamp(w * 0.11, 2.6, 6.5)
+  const gd = clamp(Math.max(d * 0.09, gw * 0.62), 2.6, 5.5)
   if (s.gate === 'men' || s.gate === 'triple') K.put('hall', a0 + 0.3, a0 + 0.3 + gd, bm - gw, bm + gw, 'gate')
   if (s.gate === 'triple') for (const sd of [-1, 1]) K.put('hall', a0 + 0.3, a0 + 0.3 + gd * 0.75, bm + sd * (gw + 2), bm + sd * (gw + 2 + gw * 0.6), 'gate')
   if (s.gate === 'chuihua') K.put('hall', a0 + 0.3, a0 + 0.3 + gd * 0.7, bm - gw * 0.6, bm + gw * 0.6, 'gate')
@@ -305,6 +311,7 @@ export function eastCompound(ctx: Ctx, area0: Poly, kind: Kind): Poly | null {
     const s: Jin = {
       gate: i === 0 ? (front === 'sanmen' ? 'triple' : 'men') : C.pick(`c${i}.gate`, GATES, { size: Wc, only: (g) => g !== 'triple' }),
       main: i < main ? 'hall' : big,
+      role: i === main ? 'main' : undefined,
       mw: mw * (1 - 0.3 * r),
       back: i === main && d > 34 && C.chance('back', 0.5) ? 'hall' : null,
       side: last && rear === 'garden' ? 'none' : side,
@@ -337,7 +344,9 @@ export function eastCompound(ctx: Ctx, area0: Poly, kind: Kind): Poly | null {
       s.main = null
       const hw = pagoda === 'rear' || rear === 'tower' ? clamp(Wc * 0.1, 4, 9) : clamp(Wc * 0.4, 8, 36)
       const hd = pagoda === 'rear' || rear === 'tower' ? hw : clamp(d * 0.2, 4, 10)
-      K.put(pagoda === 'rear' ? 'pagoda' : rear === 'tower' ? 'pagoda' : 'temple', a1 - 2 - hd * 2 + (hd === hw ? 0 : hd), a1 - 2, -hw, hw)
+      if (pagoda === 'rear' || rear === 'tower') K.put('pagoda', a1 - 2 - hd * 2, a1 - 2, -hw, hw)
+      // 藏经阁：两层的楼，横宽，面阔不过进深的三倍
+      else K.put('temple', a1 - 2 - hd, a1 - 2, -Math.min(hw, hd * 1.5), Math.min(hw, hd * 1.5), 'library')
     }
     jin(K, a0, a1, b0, b1, s)
   })

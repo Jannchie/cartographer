@@ -1078,8 +1078,20 @@ export function siheyuan(ctx: Ctx, lot: Poly) {
     }
   }
   const m = 0.6
+  if (w < 11 && h > 17) {
+    // 窄而深的宅地：一进进的厅堂前后相重，其间是天井（徽州、江南的多进宅，北方的窄院）
+    const n = Math.min(4, Math.max(2, Math.round(h / 12.5)))
+    const step = h / n
+    const deep = Math.min(7.5, step * 0.58)
+    for (let k = 0; k < n; k++) put(box(u0 + m, u1 - m, v1 - m - k * step - deep, v1 - m - k * step))
+    return
+  }
   if (w * h < 260 || w < 11 || h < 11) {
-    put(box(u0 + m, u1 - m, v1 - Math.min(h * 0.55, 8), v1 - m))
+    // 小院：正房坐北；宽些的在东侧接一间厢房，围成曲尺
+    const d = Math.min(h * 0.55, 8)
+    put(box(u0 + m, u1 - m, v1 - d, v1 - m))
+    const s = Math.min(4.6, w * 0.36)
+    if (w >= 9 && h - d > 5.5) put(box(u1 - m - s, u1 - m, v0 + m, v1 - d - 0.6))
     return
   }
   const d1 = Math.min(9, h * 0.3)

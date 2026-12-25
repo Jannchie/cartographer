@@ -222,6 +222,8 @@ export function westChurch(ctx: Ctx, block: Poly, inner: Poly, o: { fill?: boole
     if (gz && area(gz) > 60 && inside(gz, block)) {
       reserve.push(gz)
       graves(ctx, gz, east)
+      // 教堂墓园（churchyard）：一圈矮墙，祝圣过的地与街市隔开
+      emitArea(ctx, 'enclosures', gz)
     }
   }
   const tz = placeable(ctx, rect(beside(-gs, hb + L * 0.3), east, L * 0.7, hb * 2.2), 2)
