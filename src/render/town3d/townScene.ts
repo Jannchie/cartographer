@@ -18,6 +18,7 @@ import { heightSampler } from './shared'
 import type { TownChunk } from './mesh'
 import { TownGround, skirtGeometries } from './ground'
 import { WATER_LEVEL } from './relief'
+import { PAPER, painted, paintLight } from './paint'
 import { TreeLayer } from './treeLayer'
 import { DetailLayer } from './detailLayer'
 import { GrassLayer } from './grass'
@@ -96,7 +97,7 @@ export class TownScene {
   private hemi = new THREE.HemisphereLight(0xc4d7ea, 0x5b4a3a, 0.9)
   /** 环境光的水平分量（一阶球谐）：朝太阳一侧的墙比背着太阳的墙亮、暖，背光的几面墙不再是同一个亮度 */
   private fill = new THREE.LightProbe()
-  private post = new PostPipeline()
+  private post = new PostPipeline(true)
   private probe: FocusProbe | null = null
   private diorama: Diorama
   private timer: GpuTimer
@@ -196,10 +197,12 @@ export class TownScene {
 
     this.bldMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })
     patchBuilding(this.bldMat, this.u, false)
+    painted(this.bldMat)
     this.bldDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     patchBuilding(this.bldDepth, this.u, true)
     this.bldLite = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })
     patchBuildingLite(this.bldLite, this.u)
+    painted(this.bldLite)
 
     this.labels = new TownLabels(container)
     this.tourFade = document.createElement('div')
@@ -339,6 +342,7 @@ export class TownScene {
     }
     this.u.uCulture.value = cult
     this.u.uMeter.value = this.K
+    this.post.comp.uniforms.uMetre.value = this.K
     this.u.uPop.value = this.u.uPrev.value = pop
     this.u.uT.value = 1
 
@@ -656,7 +660,7 @@ export class TownScene {
 
   /** 按时刻铺开光照：主光（日 / 月）、天光与地面反弹、展厅背景、霾、曝光、窗灯 */
   private applyDaylight() {
-    const dl = daylight(this.opts.timeOfDay, this.opts.sunAzimuth, this.opts.sunElevation)
+    const dl = paintLight(daylight(this.opts.timeOfDay, this.opts.sunAzimuth, this.opts.sunElevation))
     this.dl = dl
     const sun = this.shadows.sun
     sun.color.copy(dl.keyColor)
@@ -674,7 +678,7 @@ export class TownScene {
     // 一阶球谐的三个系数依次对应法线的 y、z、x（见 three.js 的 shGetIrradianceAt），系数 1.0233 倍即辐照度
     sh[2].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.z) / hz / 1.023328)
     sh[3].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.x) / hz / 1.023328)
-    this.diorama.setDaylight(dl)
+    this.diorama.setDaylight(dl, PAPER)
     const c = this.post.comp.uniforms
     c.uSun.value.copy(dl.keyDir)
     c.uSunColor.value.copy(dl.hazeSun)

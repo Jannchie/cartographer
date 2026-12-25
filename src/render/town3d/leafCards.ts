@@ -69,9 +69,9 @@ export function leafAtlas(): LeafAtlas {
   }
   for (let col = 0; col < LEAF_GRID; col++) {
     const ox = col * CELL
-    spray(ox, FOLIAGE.broad * CELL, 7, 17, 0.056, 0.031)
+    spray(ox, FOLIAGE.broad * CELL, 9, 26, 0.041, 0.024)
     spray(ox, FOLIAGE.narrow * CELL, 8, 13, 0.115, 0.017)
-    spray(ox, FOLIAGE.small * CELL, 9, 21, 0.037, 0.023)
+    spray(ox, FOLIAGE.small * CELL, 10, 27, 0.032, 0.02)
     // 针叶：小枝自簇根向上散开，针在两侧斜伸
     const stems = 7
     for (let i = 0; i < stems; i++) {

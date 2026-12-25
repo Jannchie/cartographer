@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { COVE_GLSL, NOISE_GLSL } from './glsl'
 import { createSky } from './sky'
 import { cjkFont, lang } from '../../i18n'
+import { smoothstep } from '../../gen/util'
 import type { Daylight } from './daylight'
 
 /**
@@ -20,6 +21,7 @@ const srgb = (hex: string) => new THREE.Color(hex)
 const WALL_TOP_DAY = new THREE.Color().setRGB(0.02, 0.0195, 0.0195)
 const WALL_TOP_NIGHT = new THREE.Color().setRGB(0.0016, 0.0024, 0.0065)
 const FLOOR_DAY = new THREE.Color().setRGB(0.03, 0.0265, 0.023)
+const WHITE = new THREE.Color(1, 1, 1)
 const FLOOR_NIGHT = new THREE.Color().setRGB(0.0022, 0.0028, 0.0055)
 /** 背景墙亮带向上衰减的尺度（仰角的正弦） */
 const COVE_FALL = 0.22
@@ -362,9 +364,10 @@ export class Diorama {
   /**
    * 按时刻铺开展台的光照：海水剖面（自发光的着色器）跟着太阳变；背景是一面自下而上打光的弧形墙——
    * 贴地一条亮带（取天色，去掉大半饱和度），向上暗下去；桌面在掠射角上映出这条亮带。
-   * 日出日落时太阳方位上一团暖光，入夜变成深藏青的星空（带月亮）。任何机位的背景都有明暗，不会是一片死黑
+   * 日出日落时太阳方位上一团暖光，入夜变成深藏青的星空（带月亮）。任何机位的背景都有明暗，不会是一片死黑。
+   * paper：白天的背景改用这种纸色（彩绘的沙盘），日出日落随天色变暖，入夜仍是夜空
    */
-  setDaylight(dl: Daylight) {
+  setDaylight(dl: Daylight, paper?: THREE.Color) {
     this.seaSection.uniforms.uLight.value = dl.light
     this.seaSection.uniforms.uSunColor.value.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0.25 * dl.moonUp : dl.sunFade)
     const u = this.sky.mat.uniforms
@@ -375,6 +378,16 @@ export class Diorama {
     h.setRGB(Math.max(h.r, 0.0032), Math.max(h.g, 0.0042), Math.max(h.b, 0.0095))
     this.cove.uCoveTop.value.copy(WALL_TOP_DAY).lerp(WALL_TOP_NIGHT, dl.night)
     this.cove.uFloor.value.copy(FLOOR_DAY).lerp(FLOOR_NIGHT, dl.night)
+    if (paper) {
+      const low = 1 - smoothstep(2, 24, dl.sunEl)
+      const m = Math.max(dl.skyHorizon.r, dl.skyHorizon.g, dl.skyHorizon.b)
+      const day = (1 - dl.night) ** 2
+      // 纸色乘上天色的色相；按亮度收，再除掉终合成的曝光补偿
+      const p = this.tmp.copy(dl.skyHorizon).multiplyScalar(1 / m).lerp(WHITE, 1 - 0.7 * low).multiply(paper).multiplyScalar(dl.light / dl.exposure)
+      h.lerp(p, day)
+      this.cove.uCoveTop.value.lerp(p.multiplyScalar(0.82), day)
+      this.cove.uFloor.value.lerp(p.multiplyScalar(0.72), day)
+    }
     u.uSun.value.copy(dl.sunDir)
     u.uSunColor.value.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0 : dl.sunFade * (1 - Math.min(1, Math.max(0, dl.sunEl / 20))) * 0.22)
     u.uStars.value = dl.stars

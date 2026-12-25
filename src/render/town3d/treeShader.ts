@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
 import { LEAF_GRID, leafAtlas } from './leafCards'
+import { painted } from './paint'
 import { HEIGHT_SCALE, SPECIES, SPECIES_COUNT } from './treeSpecies'
 
 /**
@@ -255,8 +256,9 @@ const NEAR_FRAG_COLOR = /* glsl */ `
     if (tCard) {
       float seed;
       vec4 cs = cardTexel(seed);
-      vec3 leaf = vLeaf * (0.84 + 0.32 * tVtx.y) * (0.42 + 1.02 * cs.r) * (0.9 + 0.2 * cs.g);
-      leaf *= mix(vec3(0.93, 1.0, 0.95), vec3(1.1, 1.03, 0.86), 0.6 * seed + 0.4 * cs.g);
+      // 簇与簇只差一点：整棵树冠先是一个体积，叶是它表面的笔触
+      vec3 leaf = vLeaf * (0.94 + 0.12 * tVtx.y) * (0.66 + 0.62 * cs.r) * (0.94 + 0.12 * cs.g);
+      leaf *= mix(vec3(0.97, 1.0, 0.98), vec3(1.05, 1.02, 0.93), 0.3 * seed + 0.7 * cs.g);
       // 外层的叶偏黄、偏亮
       leaf = mix(leaf, leaf * vec3(1.14, 1.08, 0.82), tVtx.w * 0.6);
       // 花果：零星的叶换成异色；远了平均成一点色
@@ -487,6 +489,7 @@ export function nearMaterials(species: number, shared: Uniforms, range: LodRange
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n// 卡片的法线是树冠面的：背面朝镜头时不翻转\nif (tCard) normal *= faceDirection;\nnormal = normalize(normal + (viewMatrix * vec4(tBump, 0.0)).xyz);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
+  painted(mat)
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   hook(depth, 'town-tree-near-depth', (sh) => {
     Object.assign(sh.uniforms, shared, own)
@@ -567,6 +570,7 @@ export function farMaterials(shared: Uniforms, range: LodRange): TreeMaterials {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + tClump * 1.1);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
+  painted(mat)
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   hook(depth, 'town-tree-far-depth', (sh) => {
     Object.assign(sh.uniforms, shared, own)

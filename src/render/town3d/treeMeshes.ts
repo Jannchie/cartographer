@@ -394,7 +394,7 @@ class Builder {
     const rnd = mulberry32(8123)
     const jit = (k: number) => (rnd() - 0.5) * 2 * k
     // 越远的一级卡片越大、叠得越薄
-    const size = this.by(0.3, 0.38, 0.5)
+    const size = this.by(0.25, 0.36, 0.5)
     const cover = this.by(2.7, 2.1, 1.7)
     const least = this.by(0.4, 0.62, 0.7)
     const needle = this.foliage === 'needle'
@@ -432,7 +432,7 @@ class Builder {
         const p: V3 = [mix(P, 3, 0), mix(P, 3, 1), mix(P, 3, 2)]
         if (L.lump && buried(p, L)) continue
         const nn = norm([mix(N, 3, 0), mix(N, 3, 1), mix(N, 3, 2)])
-        const flat = needle ? 0.35 : 0.75
+        const flat = needle ? 0.35 : 0.5
         const f = norm([T.g[0] + jit(flat), T.g[1] + jit(flat), T.g[2] + jit(flat)])
         // 卡片的竖边：针叶顺着枝的走向（枝层向外向下，团块向上），别的随意转
         const to: V3 = !needle ? [jit(1), jit(1), jit(1)] : L.lump ? [jit(0.5), 1, jit(0.5)] : [p[0] - L.c[0] + jit(0.3) * L.r[0], -0.5 * L.r[0], p[2] - L.c[2] + jit(0.3) * L.r[0]]
@@ -448,15 +448,15 @@ class Builder {
         for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
           const d = add([ux[0] * x, ux[1] * x, ux[2] * x], uy, y)
           // 四角的法线向外张一点：一簇不是一块平板
-          this.vert(add(p, d, h), norm(add(nn, d, 0.25)), [x > 0 ? 255 : 0, y > 0 ? 255 : 0, id], ao, tone, KIND.card, tip)
+          this.vert(add(p, d, h), norm(add(nn, d, 0.1)), [x > 0 ? 255 : 0, y > 0 ? 255 : 0, id], ao, tone, KIND.card, tip)
         }
         I.push(b, b + 1, b + 2, b, b + 2, b + 3)
       }
       if (this.nv === b0) continue
       for (let v = L.v0; v < L.v1; v++) {
         for (let c = 0; c < 3; c++) if (L.lump || c !== 1) P[v * 3 + c] = L.c[c] + (P[v * 3 + c] - L.c[c]) * 0.87
-        A[v * 8 + 4] = Math.round(A[v * 8 + 4] * 0.55)
-        A[v * 8 + 7] = 0
+        A[v * 8 + 4] = Math.round(A[v * 8 + 4] * 0.8)
+        A[v * 8 + 7] = 90
       }
     }
   }

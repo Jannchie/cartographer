@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
+import { painted } from './paint'
 import { DET_B, DET_F, DET_Q, HALF_UNIT, type DetailBuild } from './detail'
 
 /**
@@ -202,6 +203,7 @@ export class DetailLayer {
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = dRough;')
     }
     this.mat.customProgramCacheKey = () => 'town-detail-1'
+    painted(this.mat)
     this.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     this.depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u)

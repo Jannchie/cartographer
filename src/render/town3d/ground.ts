@@ -4,6 +4,7 @@ import { dioramaGround, type SettleStyleId } from '../../settlement/themes'
 import type { Settlement } from '../../settlement/types'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
+import { painted } from './paint'
 import { WATER_LEVEL, type TerrainMesh } from './relief'
 import type { TreeBuild } from './vegetation'
 
@@ -548,7 +549,7 @@ function createGroundMaterial(u: Uniforms) {
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${GLOSS_GLSL}`)
   }
   mat.customProgramCacheKey = () => 'town-ground-6'
-  return mat
+  return painted(mat)
 }
 
 /** 地面的阴影深度：护城河、池塘刻下去之后的形状 */

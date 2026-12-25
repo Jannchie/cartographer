@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GROUND_MAT as M } from '../settlementMap'
+import { painted } from './paint'
 import { LAND_GLSL, type TownGround } from './ground'
 
 /**
@@ -323,6 +324,7 @@ export class GrassLayer {
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
     }
     this.mat.customProgramCacheKey = () => 'town-grass-1'
+    painted(this.mat)
     const fine = patchGeometry(false)
     const coarse = patchGeometry(true)
     this.levels = LEVELS.map((l) => {

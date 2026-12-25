@@ -14,6 +14,8 @@ import { whiteBalance, type Look, type Quality } from './looks'
  * 动态分辨率：镜头移动时场景、云、合成、景深只画到渲染目标左下角的一块（scale 倍），
  * 累积时用 Catmull-Rom 放大到全分辨率；静止时回到 scale 1 重新累积。
  * 渲染目标始终是全尺寸，只改视口，切换缩放不必重新分配显存。
+ * 彩绘（构造参数 paint，聚落沙盘用）：合成时按深度勾墨线、铺水彩的浓淡，调色时加反差与纸纹。
+ *
  * uSub：(纹理坐标缩放 xy, 可采样的最大纹理坐标 zw)，避免双线性采样读到子区域外的旧像素。
  */
 
@@ -41,6 +43,42 @@ const COMPOSITE_FRAG = /* glsl */ `
   uniform float uAoKey;
   varying vec2 vUv;
   float aoKey(vec4 c) { return c.g * 65280.0 + c.b * 255.0; }
+  #ifdef PAINT
+  ${NOISE_GLSL}
+  /** 一米合多少世界单位；墨线的取样间隔（纹理坐标，约一线宽） */
+  uniform float uMetre;
+  uniform vec2 uInkPx;
+  float viewDist(vec2 uv) {
+    vec4 p = uInvProj * vec4(0.0, 0.0, textureLod(uDepth, clamp(uv, vec2(0.0), uSub.zw), 0.0).r * 2.0 - 1.0, 1.0);
+    return -p.z / p.w;
+  }
+  /**
+   * 墨线与水彩。深度的二阶差分除以一个像素的世界尺寸：平面上近于 0（不论多斜），折角约为 1 ~ 3，轮廓处很大。
+   * 正值是凸的一侧（轮廓的近端、屋脊、墙角）画实线，负值里只有凹角画淡线——轮廓的远端不画，线宽才不会成双
+   */
+  vec3 paintOver(vec3 col, vec2 suv, vec3 wp) {
+    float z = viewDist(suv);
+    float px = 2.0 * z * uInvProj[1][1] * uInkPx.y / uSub.y;
+    vec2 h = vec2(uInkPx.x, 0.0), v = vec2(0.0, uInkPx.y);
+    float a = viewDist(suv + h) + viewDist(suv - h) - 2.0 * z;
+    float b = viewDist(suv + v) + viewDist(suv - v) - 2.0 * z;
+    float hi = max(a, b) / px;
+    float lo = -min(a, b) / px;
+    float leaf = smoothstep(-0.12, 0.06, (col.g - max(col.r, col.b)) / max(col.g, 1e-4));
+    float ink = max(smoothstep(1.0, 3.2, hi), 0.45 * smoothstep(1.4, 3.0, lo) * (1.0 - smoothstep(5.0, 9.0, lo)));
+    // 草木只勾外轮廓：一丛草、一簇叶不描边
+    ink *= mix(1.0, 0.04 + 0.5 * smoothstep(50.0, 180.0, hi), leaf);
+    // 一个像素合好几分米时，窗、瓦的线挤在一起：随之变淡
+    float m = px / uMetre;
+    ink *= 1.0 - 0.6 * smoothstep(0.12, 0.9, m);
+    vec2 g = wp.xz / uMetre;
+    ink *= 0.72 + 0.5 * vnoise(g * 0.9 + wp.y / uMetre * 1.7);
+    // 水彩的浓淡：贴在地面上，不随镜头走；比像素细时退成平均
+    float wash = (vnoise(g * 0.07) - 0.5) * 0.12 + (vnoise(g * 0.34 + 7.0) - 0.5) * 0.1 * (1.0 - smoothstep(0.7, 2.0, m));
+    col *= 1.0 + wash;
+    return mix(col, col * vec3(0.17, 0.12, 0.1), clamp(ink, 0.0, 0.92));
+  }
+  #endif
   void main() {
     vec2 suv = min(vUv * uSub.xy, uSub.zw);
     vec4 s = texture2D(uScene, suv);
@@ -63,12 +101,19 @@ const COMPOSITE_FRAG = /* glsl */ `
       float lum = max(col.r, max(col.g, col.b));
       col *= mix(1.0, acc / wsum, uAoAmt * (1.0 - 0.55 * smoothstep(0.08, 0.7, lum)));
     }
-    if (depth < 0.9999 && s.a > 0.0 && uHazeDensity + uFogDensity > 0.0) {
+    vec3 wp = vec3(0.0);
+    if (depth < 0.9999) {
       // 由深度重建世界坐标
       vec2 ndc = vUv * 2.0 - 1.0;
       vec4 vp = uInvProj * vec4(ndc, depth * 2.0 - 1.0, 1.0);
       vp /= vp.w;
-      vec3 wp = (uCamWorld * vec4(vp.xyz, 1.0)).xyz;
+      wp = (uCamWorld * vec4(vp.xyz, 1.0)).xyz;
+      #ifdef PAINT
+      // 只画沙盘本身：底座、桌面不勾线
+      if (wp.x > uBox.x && wp.x < uBox.z && wp.z > uBox.y && wp.z < uBox.w && wp.y > -0.5) col = paintOver(col, suv, wp);
+      #endif
+    }
+    if (depth < 0.9999 && s.a > 0.0 && uHazeDensity + uFogDensity > 0.0) {
       vec3 rd = wp - uCamPos;
       float t = length(rd);
       rd /= t;
@@ -357,7 +402,12 @@ const FINAL_FRAG = /* glsl */ `
     // 观感（在 AgX 的显示编码空间里调）：饱和度与反差
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = l + uSat * (c - l);
+    #ifdef PAINT
+    // 夜里收回加给彩绘的反差：月光背面的屋面、墙面还要看得见
+    c = 0.5 + (c - 0.5) * uContrast * (1.0 - 0.2 * uNight);
+    #else
     c = 0.5 + (c - 0.5) * uContrast;
+    #endif
     c = AGX_OUT * c;
     c = pow(max(c, 0.0), vec3(2.2));
     return clamp(REC2020_TO_LIN_SRGB * c, 0.0, 1.0);
@@ -397,6 +447,11 @@ const FINAL_FRAG = /* glsl */ `
     c *= mix(uShadowTint, uHighTint, smoothstep(0.02, 0.6, l));
     // 褪色：黑位抬起，高光略压
     c = uFade + c * (1.0 - uFade * 1.4);
+    #ifdef PAINT
+    // 纸：亮处透出一点纸色，颜料在纸纹里深浅不一
+    c = mix(c, vec3(0.9, 0.83, 0.68), (0.03 + 0.09 * smoothstep(0.35, 0.9, l)) * (1.0 - uNight));
+    c *= 1.0 + (vnoise(gl_FragCoord.xy * 0.35) + vnoise(gl_FragCoord.xy * 0.9) - 1.0) * 0.045;
+    #endif
     // 胶片颗粒（中间调最明显），兼做去色带抖动；颗粒大于 1 像素时用平滑值噪声
     vec2 gp = gl_FragCoord.xy / uGrainSize;
     float n = uGrainSize > 1.01
@@ -458,13 +513,14 @@ export class PostPipeline {
   /** 上一帧实际渲染的子区域（uSub 的格式）：在场景深度图上取样的外部 pass（自动对焦）要用 */
   readonly sub = new THREE.Vector4(1, 1, 1, 1)
 
-  constructor() {
+  /** paint：彩绘（墨线、水彩、纸纹） */
+  constructor(private paint = false) {
     this.sceneRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
     this.sceneRT.depthTexture = new THREE.DepthTexture(1, 1)
     this.sceneRT.depthTexture.type = THREE.UnsignedIntType
     this.empty.needsUpdate = true
     const mat = (frag: string, uniforms: Record<string, THREE.IUniform>) =>
-      new THREE.ShaderMaterial({ vertexShader: FS_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false })
+      new THREE.ShaderMaterial({ vertexShader: FS_VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false, defines: paint ? { PAINT: '' } : {} })
     this.comp = mat(COMPOSITE_FRAG, {
       uScene: { value: this.sceneRT.texture },
       uClouds: { value: this.empty },
@@ -486,6 +542,8 @@ export class PostPipeline {
       uAoAmt: { value: 0 },
       uAoPx: { value: new THREE.Vector2() },
       uAoKey: { value: 1 },
+      uMetre: { value: 1 },
+      uInkPx: { value: new THREE.Vector2() },
     })
     this.dof = mat(DOF_FRAG, {
       uColor: { value: this.hdrRT.texture },
@@ -531,9 +589,10 @@ export class PostPipeline {
   setLook(k: Look) {
     const u = this.final.uniforms
     this.ev = k.ev
-    u.uExposure.value = 1.35 * 2 ** k.ev * this.exposureComp
-    u.uSat.value = k.saturation
-    u.uContrast.value = k.contrast
+    u.uExposure.value = this.exposure
+    // 彩绘的颜料要鲜明：色调映射本身偏灰，在各种观感上统一加一份
+    u.uSat.value = k.saturation * (this.paint ? 1.26 : 1)
+    u.uContrast.value = k.contrast * (this.paint ? 1.32 : 1)
     u.uShadowTint.value.setRGB(...k.shadowTint)
     u.uHighTint.value.setRGB(...k.highTint)
     u.uVignette.value = k.vignette
@@ -598,9 +657,12 @@ export class PostPipeline {
   private ev = 0
   /** 曝光补偿（昼夜：夜里提亮），乘在观感的曝光上；只影响终合成，不打断累积 */
   private exposureComp = 1
+  private get exposure() {
+    return 1.35 * 2 ** this.ev * this.exposureComp * (this.paint ? 1.18 : 1)
+  }
   setExposureComp(c: number, night = 0) {
     this.exposureComp = c
-    this.final.uniforms.uExposure.value = 1.35 * 2 ** this.ev * c
+    this.final.uniforms.uExposure.value = this.exposure
     this.final.uniforms.uNight.value = night
   }
 
@@ -721,6 +783,9 @@ export class PostPipeline {
     cu.uInvProj.value.copy(camera.projectionMatrixInverse)
     cu.uCamWorld.value.copy(camera.matrixWorld)
     cu.uCamPos.value.setFromMatrixPosition(camera.matrixWorld)
+    // 线宽约一个像素（按 1000 像素高归一），高分屏上同样粗细
+    const ink = Math.max(1, (1.15 * sh) / 1000)
+    cu.uInkPx.value.set(ink / this.w, ink / this.h)
     if (this.aoRT && this.aoMat) {
       timer?.begin('环境光遮蔽')
       const au = this.aoMat.uniforms
