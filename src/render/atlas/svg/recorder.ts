@@ -260,17 +260,23 @@ export class Recorder {
     this.curve = undefined
     this.optional = undefined
   }
+  /** 字宽（字体 + 文字 → 度量）：注记逐字、逐个候选字号地量，光晕与填色又各量一遍，同样的只量一次 */
+  private widths = new Map<string, TextMetrics>()
   measureText(t: string) {
-    this.measurer.font = this.st.font
-    return this.measurer.measureText(t)
+    const key = `${this.st.font}|${t}`
+    let m = this.widths.get(key)
+    if (!m) {
+      this.measurer.font = this.st.font
+      this.widths.set(key, (m = this.measurer.measureText(t)))
+    }
+    return m
   }
   private text(t: string, x: number, y: number, stroke: boolean) {
     const align = this.st.textAlign === 'center' ? 'middle' : this.st.textAlign === 'right' || this.st.textAlign === 'end' ? 'end' : 'start'
     const bl = this.st.textBaseline
     const baseline = bl === 'middle' ? 'central' : bl === 'top' || bl === 'hanging' ? 'hanging' : bl === 'bottom' ? 'text-after-edge' : 'auto'
     // 估算包围盒
-    this.measurer.font = this.st.font
-    const w = this.measurer.measureText(t).width
+    const w = this.measureText(t).width
     const size = parseFloat(this.st.font.match(/([\d.]+)px/)?.[1] ?? '12')
     const bx0 = align === 'middle' ? x - w / 2 : align === 'end' ? x - w : x
     // 局部坐标的包围盒：list.text 按 m 换算到图面（这里再换算一次就成了两遍，视口裁剪会误删字）

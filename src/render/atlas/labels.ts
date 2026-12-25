@@ -94,8 +94,9 @@ interface Chosen {
 
 /** 区域距离场的缓存（见 LabelLayer.fieldOf）：世界 → 区域键 → 距离场 */
 const FIELD_CACHE = new WeakMap<World, Map<string, RegionField | null>>()
+const areaKey = (a: Area) => `a:${a.kind}:${a.poly.map((p) => `${p[0]},${p[1]}`).join(' ')}`
 function fieldKey(it: Item, mode: PoliticalMode): string {
-  if (it.area) return `a:${it.kind}:${it.area.poly.map((p) => `${p[0]},${p[1]}`).join(' ')}`
+  if (it.area) return areaKey(it.area)
   if (it.kind === 'realm') return `r:${mode}:${it.realm}`
   const l = it.label!
   return `l:${it.kind}:${l.x},${l.y},${l.span}`
@@ -590,6 +591,14 @@ export class LabelLayer {
     return out
   }
 
+  /** 自弧长 s0 起沿路径排一行字：中日文直立（读序不顺的不要），拉丁字母随路径转；c 为字列中点的弧长 */
+  private alongLine(path: Polyline, chars: string[], adv: number[], size: number, s0: number, gap: number, maxTurn: number, maxBend: number): { glyphs: Glyph[]; c: number } | null {
+    const up = lang !== 'en'
+    const glyphs = up ? walkUpright(path, chars, size, s0, size + gap) : alongRotated(path, chars, adv, s0, gap, maxTurn, maxBend)
+    if (!glyphs || (up && !readsForward(glyphs))) return null
+    return { glyphs, c: (s0 + glyphs[glyphs.length - 1].at!) / 2 }
+  }
+
   /**
    * 沿曲线逐字排一条注记的候选（山脉名顺着山脊走、国名顺着国土的中轴走）：字距放宽到铺开曲线的一部分。
    * 英文字随曲线转（转角、相邻两字的转角差都有上限）；中日文字保持直立，只是排在曲线上（横向的从左往右读，纵向的从上往下读）。
@@ -613,10 +622,9 @@ export class LabelLayer {
     for (const f of fracs) {
       const s0 = L * f - total / 2
       if (s0 < 0 || s0 + total > L) continue
-      const glyphs = up ? walkUpright(path, chars, size, s0, size + gap) : alongRotated(path, chars, adv, s0, gap, 1.1, 0.5)
-      if (!glyphs || (up && !readsForward(glyphs))) continue
-      const last = glyphs[glyphs.length - 1]
-      const c = (s0 + (last.at ?? s0 + total)) / 2
+      const row = this.alongLine(path, chars, adv, size, s0, gap, 1.1, 0.5)
+      if (!row) continue
+      const { glyphs, c } = row
       out.push({ glyphs, gap, cost: Math.abs(f - 0.5), along: { line: pl, c, up } })
     }
     return out
@@ -671,10 +679,9 @@ export class LabelLayer {
       for (const f of fracs) {
         const s0 = L * f - total / 2
         if (s0 < 0 || s0 + total * 1.05 > L) continue
-        const glyphs = up ? walkUpright(path, chars, size, s0, size + gap) : alongRotated(path, chars, adv, s0, gap, 0.9, 0.35)
-        if (!glyphs || (up && !readsForward(glyphs)) || !clearOf(glyphs)) continue
-        const last = glyphs[glyphs.length - 1]
-        const c = (s0 + (last.at ?? s0 + total)) / 2
+        const row = this.alongLine(path, chars, adv, size, s0, gap, 0.9, 0.35)
+        if (!row || !clearOf(row.glyphs)) continue
+        const { glyphs, c } = row
         // 字在河的上方 / 左侧略优先（地图上的习惯）
         const above = glyphs.reduce((a, g) => a + g.y, 0) / n < path.at(c).p[1] ? 0 : 0.04
         out.push({ glyphs, gap, cost: Math.abs(f - 0.5) * 0.6 + above, along: { line: pl, c, up } })
@@ -1030,6 +1037,7 @@ export class LabelLayer {
     const capitals = new Set(realms ? world.realms.map((r) => r.capital) : [])
     // 由区域推出来的地名按区域画（名字、位置可能改过）；其余照原注记
     const areas = this.areaList ?? []
+    this.dropStaleFields(areas)
     const covered = new Set(areas.map((a) => a.label).filter((i): i is number => i !== undefined))
     const items: Item[] = []
     world.labels.forEach((l, i) => {
@@ -1103,6 +1111,14 @@ export class LabelLayer {
       this.take(c)
       this.paint(c, st, undefined, undefined, areaOf(it))
     }
+  }
+
+  /** 区域改过形状或删掉后，旧形状的距离场不会再用到：不在现有区域里的键丢掉（国名与注记的键有限，留着） */
+  private dropStaleFields(areas: Area[]) {
+    const cache = FIELD_CACHE.get(this.world)
+    if (!cache) return
+    const live = new Set(areas.map(areaKey))
+    for (const k of cache.keys()) if (k.startsWith('a:') && !live.has(k)) cache.delete(k)
   }
 
   /**

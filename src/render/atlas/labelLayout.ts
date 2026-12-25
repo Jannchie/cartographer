@@ -7,6 +7,7 @@
  * - 弦（chord）：在区域的距离场上找一段放得下字的直线（海名、地形区名铺在弦上，字距随弦长伸缩）
  * - 碰撞索引（BoxGrid）：按网格分桶的矩形集合
  */
+import { addTo } from '../../gen/util'
 import { Polyline } from './svg/displayList'
 
 export interface Box {
@@ -76,10 +77,7 @@ export class BoxGrid {
     const [i0, j0, i1, j1] = this.range(b)
     for (let j = j0; j <= j1; j++) {
       for (let i = i0; i <= i1; i++) {
-        const k = (j + 4096) * 8192 + i + 4096
-        const l = this.cells.get(k)
-        if (l) l.push(b)
-        else this.cells.set(k, [b])
+        addTo(this.cells, (j + 4096) * 8192 + i + 4096, b)
       }
     }
   }
@@ -149,7 +147,7 @@ export function fitGap(adv: number[], size: number, room: number, minGap: number
  * 沿路径转向的字列（拉丁字母）：从弧长 s0 起逐字排，字心在路径上、随切线转。
  * 每个字的转角夹在 ±maxTurn 以内（读起来不倒），相邻两字转角差超过 maxBend 返回 null（弯得太急）
  */
-export function alongRotated(path: Polyline, chars: string[], adv: number[], s0: number, gap: number, maxTurn = 0.7, maxBend = 0.38): Glyph[] | null {
+export function alongRotated(path: Polyline, chars: string[], adv: number[], s0: number, gap: number, maxTurn: number, maxBend: number): Glyph[] | null {
   const out: Glyph[] = []
   let s = s0
   for (let i = 0; i < chars.length; i++) {
@@ -274,21 +272,6 @@ export function offsetLine(line: Pt[], side: 1 | -1, dist: (nx: number, ny: numb
   return out
 }
 
-/** 点到折线的最短距离 */
-export function distToLine(line: Pt[], x: number, y: number): number {
-  let best = Infinity
-  for (let i = 1; i < line.length; i++) {
-    const [ax, ay] = line[i - 1]
-    const [bx, by] = line[i]
-    const dx = bx - ax
-    const dy = by - ay
-    const l2 = dx * dx + dy * dy
-    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0
-    best = Math.min(best, Math.hypot(ax + dx * t - x, ay + dy * t - y))
-  }
-  return best
-}
-
 // ———————————————————————————— 区域的距离场与弦 ————————————————————————————
 
 /** 网格上的区域：格 (i, j) 覆盖原格 [x0 + i·g, x0 + (i+1)·g) × …；dist 是到区域外最近一格的距离（原格） */
@@ -298,7 +281,6 @@ export interface RegionField {
   g: number
   w: number
   h: number
-  mask: Uint8Array
   dist: Float32Array
   /** 离边最远的一格（网格坐标）与它的距离（原格） */
   pole: [number, number]
@@ -387,7 +369,7 @@ export function regionField(x0: number, y0: number, g: number, w: number, h: num
     const q = Math.sqrt(Math.max(0, tr * tr - (sxx * syy - sxy * sxy)))
     elong = Math.sqrt((tr + q) / Math.max(1e-9, tr - q))
   }
-  return { x0, y0, g, w, h, mask, dist: d, pole, depth, bbox, axis, elong, area: cnt * g * g }
+  return { x0, y0, g, w, h, dist: d, pole, depth, bbox, axis, elong, area: cnt * g * g }
 }
 
 /** 原格坐标 (x, y) 处到区域边的距离（区域外为 0） */
@@ -402,8 +384,6 @@ export function fieldDist(f: RegionField, x: number, y: number): number {
 export interface Chord {
   cx: number
   cy: number
-  ux: number
-  uy: number
   len: number
 }
 
@@ -418,7 +398,7 @@ export function chordThrough(f: RegionField, x: number, y: number, ux: number, u
   while (fieldDist(f, x - ux * (t0 + step), y - uy * (t0 + step)) >= clear) t0 += step
   while (fieldDist(f, x + ux * (t1 + step), y + uy * (t1 + step)) >= clear) t1 += step
   const m = (t1 - t0) / 2
-  return { cx: x + ux * m, cy: y + uy * m, ux, uy, len: t0 + t1 }
+  return { cx: x + ux * m, cy: y + uy * m, len: t0 + t1 }
 }
 
 /**
