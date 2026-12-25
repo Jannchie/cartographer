@@ -5,10 +5,10 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid, type P } from '../../../../settlement/geom'
-import { MAT, STYLE, WIN, at, block, cap, circle, crenels, dome, flat, frameOf, gable, lathe, prism, rectOf, shade, sub, taper, tent, tube, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
-import { flatWithCourt, house } from './houses'
+import { MAT, STYLE, WIN, at, block, cap, circle, crenels, dome, flat, frameOf, gable, lathe, parapet, prism, rectOf, shade, sub, taper, tent, tube, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { flatWithCourt, house, region } from './houses'
 import { edgeFrame } from '../../../../render/town3d/parts'
-import { finial, hashOf, type Site } from '../../../../render/town3d/kit'
+import { finial, type Site } from '../../../../render/town3d/kit'
 import { edgeFacing, mid, type Group } from '../../../../render/town3d/groups'
 import { EARTH, GILT, LIME, ROOF, hex, pick, type Ctx } from '../../../../render/town3d/shared'
 
@@ -220,7 +220,7 @@ function tapered(c: Ctx, f: Frame, base: number, top: number, col: RGB, turrets:
 function burj(c: Ctx, s: Site) {
   const { f, g1, base, tone, t3 } = s
   // 没有部件名的塔：窄的是宣礼塔，宽的是碉楼
-  if (Math.min(f.a, f.b) * 2 < 5.4) return minaret(c, s, g1 + 9, hashOf(tone, 3) > 0.5 ? 1 : 2, pick(SANDSTONE, t3))
+  if (Math.min(f.a, f.b) * 2 < 5.4) return minaret(c, s, g1 + 9, TOWER[region(c.town)], pick(SANDSTONE, t3))
   tapered(c, f, base, g1 + 11 + tone * 4, pick(EARTH, t3), false)
 }
 
@@ -345,9 +345,7 @@ function part(c: Ctx, s: Site, g: Group): boolean {
       const top = m.top - 1.6
       walls(w, b.poly, base, top, { win: b.poly.map((_, i) => i === edgeFacing(b.poly, [-m.q[0], -m.q[1]])), door: -1 })
       w.style = 0
-      w.roofFace = MAT.tile
-      w.roofTh = 0.2
-      gable(w, ff, top, 0.5, 0.25, ROOF.greenTile, stone)
+      hallRoof(c, ff, top, 0.2, stone)
       return true
     }
     case 'transept': {
@@ -358,9 +356,7 @@ function part(c: Ctx, s: Site, g: Group): boolean {
       w.style = STYLE.lancet
       walls(w, b.poly, base, m.top + 1.2)
       w.style = 0
-      w.roofFace = MAT.tile
-      w.roofTh = 0.22
-      gable(w, ff, m.top + 1.2, 0.5, 0.25, ROOF.greenTile, stone)
+      hallRoof(c, ff, m.top + 1.2, 0.22, stone)
       return true
     }
     case 'riwaq':
@@ -432,9 +428,10 @@ function part(c: Ctx, s: Site, g: Group): boolean {
         lathe(w, ct, y1 - 0.25, [[r, 0], [r + 0.22, 0.04], [r + 0.22, 0.25], [r * 0.9, 0.25]], 16)
       }
       const lead = m.kind === 1
+      const local = region(c.town)
       w.face = lead ? MAT.metal : m.kind === 2 ? MAT.glaze : MAT.plain
-      const col = lead ? ROOF.lead : m.kind === 2 ? ROOF.turquoise : p === 'dome' ? ROOF.greenTile : shade(LIME, 0.97)
-      if (p === 'dome' && !lead) w.face = MAT.glaze
+      const col = lead ? ROOF.lead : m.kind === 2 ? ROOF.turquoise : p === 'dome' ? DOME[local].col : shade(LIME, 0.97)
+      if (p === 'dome' && m.kind === 0) w.face = DOME[local].face
       const k = m.kind === 2 ? 1.32 : lead ? 0.82 : 1.1
       if (p === 'semidome') {
         // 半个穹顶：朝外的一半（平面各点所在的一侧）
@@ -456,15 +453,41 @@ function part(c: Ctx, s: Site, g: Group): boolean {
       return true
     }
     case 'minaret': {
-      minaret(c, s, m.top, m.kind, stone)
+      minaret(c, s, m.top, m.kind || TOWER[region(c.town)], stone)
       return true
     }
   }
   return false
 }
 
+/** 柱厅式清真寺随一地的做法：穹顶（马格里布绿釉、波斯青釉、黎凡特铅皮、希贾兹白灰）与宣礼塔（minaret 的 kind） */
+const DOME = {
+  maghreb: { col: ROOF.greenTile, face: MAT.glaze },
+  persia: { col: ROOF.turquoise, face: MAT.glaze },
+  levant: { col: ROOF.lead, face: MAT.metal },
+  hijaz: { col: shade(LIME, 0.98), face: MAT.plain },
+}
+const TOWER = { maghreb: 0, persia: 2, levant: 3, hijaz: 3 }
+
+/** 一道廊的顶：马格里布是绿釉瓦的两坡，黎凡特是铅皮的两坡，干旱的波斯、希贾兹是平顶 */
+function hallRoof(c: Ctx, f: Frame, top: number, th: number, stone: RGB) {
+  const { w } = c
+  const r = region(c.town)
+  if (r === 'persia' || r === 'hijaz') {
+    w.gableFace = MAT.plaster
+    flat(w, f, top + 0.5, shade(stone, 0.92), stone, 0.45)
+    w.c = stone
+    w.face = MAT.plaster
+    walls(w, rectOf(f), top - 0.05, top + 0.5)
+    return
+  }
+  w.roofFace = r === 'maghreb' ? MAT.tile : MAT.metal
+  w.roofTh = th
+  gable(w, f, top, 0.5, 0.25, r === 'maghreb' ? ROOF.greenTile : ROOF.lead, stone)
+}
+
 /**
- * 宣礼塔。kind：0 马格里布式的方塔（塔顶雉堞，上面一座小塔亭与穹顶）；
+ * 宣礼塔。kind：3 马穆鲁克式（方座、八角的塔身、圆柱的上段，层间挑出钟乳檐口的环廊，顶上细柱亭与蒜形的宝顶）；0 马格里布式的方塔（塔顶雉堞，上面一座小塔亭与穹顶）；
  * 1 奥斯曼式细高的圆塔（两层环廊、铅皮尖顶）；2 圆塔（一层环廊、塔亭、釉面的小穹顶）
  */
 function minaret(c: Ctx, s: Site, hallTop: number, kind: number, stone: RGB) {
@@ -503,6 +526,47 @@ function minaret(c: Ctx, s: Site, hallTop: number, kind: number, stone: RGB) {
     w.face = MAT.glaze
     dome(w, ct, side * 0.46, lt, ROOF.greenTile, 10, 4, 1.15)
     finial(w, ct, lt + side * 0.5, 0.06, side * 0.55, GILT)
+    return
+  }
+  if (kind === 3) {
+    const h = Math.max(hh * 2.2, side * 6.5, 20)
+    const y1 = g1 + h * 0.42
+    const y2 = g1 + h * 0.74
+    const y3 = g1 + h * 0.92
+    const ph = Math.PI / 8
+    const sq: Frame = { ...f, a: side * 0.86, b: side * 0.86 }
+    w.c = stone
+    w.face = MAT.stone | WIN
+    w.style = STYLE.slit
+    walls(w, rectOf(sq), base, y1)
+    w.style = 0
+    /** 层间的环廊：自塔身斜挑出来的檐口，上面一圈石栏 */
+    const gallery = (n: number, r: number, y: number) => {
+      w.c = shade(stone, 1.05)
+      w.face = MAT.stone
+      const q = n === 4 ? (d: number) => rectOf(sq, d) : (d: number) => circle(ct, r + d, n, ph)
+      taper(w, q(0), q(0.6), y - 0.9, y)
+      cap(w, q(0.6), y)
+      parapet(w, q(0.6), y, 0.8, 0.14)
+    }
+    gallery(4, 0, y1)
+    const r1 = side * 0.72
+    w.c = stone
+    w.face = MAT.stone | WIN
+    w.style = STYLE.belfry
+    walls(w, circle(ct, r1, 8, ph), y1, y2)
+    w.style = 0
+    gallery(8, r1, y2)
+    const r2 = side * 0.46
+    w.c = shade(stone, 1.03)
+    w.face = MAT.stone
+    walls(w, circle(ct, r2, 12), y2, y3, undefined, 0.5)
+    w.face = MAT.plain
+    block(w, circle(ct, r2 * 1.25, 8, ph), y3, y3 + 0.3)
+    for (const p of circle(ct, r2 * 0.95, 8, ph)) tube(w, p, 0.09, 0.08, y3 + 0.3, y3 + 1.9, 5)
+    block(w, circle(ct, r2 * 1.2, 8, ph), y3 + 1.9, y3 + 2.2)
+    lathe(w, ct, y3 + 2.2, [[r2 * 0.5, 0], [r2 * 0.42, r2 * 0.4], [r2 * 0.78, r2 * 1.1], [r2 * 0.7, r2 * 1.6], [r2 * 0.12, r2 * 2.5], [0, r2 * 2.6]], 10)
+    finial(w, ct, y3 + 2.1 + r2 * 2.5, 0.06, 0.8, GILT)
     return
   }
   const r = side * (kind === 1 ? 0.5 : 0.62)
