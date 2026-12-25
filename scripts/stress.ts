@@ -11,8 +11,7 @@
  *
  * 区域图、真实地球的数据不在仓库里（见 README 的 Observed data）：public/ 下缺哪份就跳过哪组，不算失败。
  *
- * 缺字检查是可选的：scripts/lib/glyphs.ts 存在、且导出 checkGlyphs(texts) → 缺的字时，
- * 每组的全部地名都交给它查；不存在时跳过。
+ * 每组的全部地名都查一遍缺字（见 lib/glyphs.ts）。
  */
 import { existsSync } from 'node:fs'
 // 先启动插件：命名风格、制度、文明都由插件登记
@@ -32,6 +31,8 @@ import { DEFAULT_SETTLEMENT, type Settlement, type SettlementParams } from '../s
 import { cultures, planChoices } from '../src/settlement/culture'
 import { PATCH, POP_MAX, POP_MIN } from '../src/settlement/scale'
 import { bboxOf, centroid, segIntersect, segPolyDist, signedArea, type BBox, type P } from '../src/settlement/geom'
+import { addTo, sampleField } from '../src/gen/util'
+import { checkGlyphs } from './lib/glyphs'
 
 const args = process.argv.slice(2)
 const flag = (k: string) => args.includes(k)
@@ -96,22 +97,11 @@ function splitKnown(bad: string[]) {
 const outcomes: Outcome[] = []
 const selected = (name: string, quick: boolean) => (!QUICK || quick) && (!ONLY.length || ONLY.some((k) => name.includes(k)))
 
-// ———————————————————————— 缺字检查（可选钩子） ————————————————————————
+// ———————————————————————— 缺字检查 ————————————————————————
 
-type GlyphCheck = (texts: Iterable<string>) => string[] | Promise<string[]>
-let checkGlyphs: GlyphCheck | null = null
-{
-  // 用变量做模块名：模块不存在时类型检查不报错，运行时跳过
-  const mod = './lib/glyphs.ts'
-  if (existsSync(new URL(mod, import.meta.url))) {
-    const m = (await import(/* @vite-ignore */ mod)) as { checkGlyphs?: GlyphCheck }
-    checkGlyphs = m.checkGlyphs ?? null
-  }
-}
-async function glyphViolations(texts: string[]) {
-  if (!checkGlyphs) return []
-  const miss = [...new Set(await checkGlyphs(texts))]
-  return miss.length ? [`字体子集缺字 ${miss.length} 个：${miss.slice(0, 40).join('')}`] : []
+function glyphViolations(texts: string[]) {
+  const miss = checkGlyphs(texts)
+  return miss.length ? [`字体子集缺字 ${miss.length} 个：${miss.slice(0, 40)}`] : []
 }
 
 // ———————————————————————— 计时 ————————————————————————
@@ -535,7 +525,7 @@ async function runWorld(c: WorldCase) {
   const total = performance.now() - t0
   const t1 = performance.now()
   const bad = checkWorld(w)
-  bad.push(...(await glyphViolations([w.worldNameZh, w.worldNameJa, ...w.labels.flatMap((l) => [l.zh, l.ja ?? '']), ...w.realms.flatMap((r) => [r.zh, r.ja ?? ''])])))
+  bad.push(...glyphViolations([w.worldNameZh, w.worldNameJa, ...w.labels.flatMap((l) => [l.zh, l.ja ?? '']), ...w.realms.flatMap((r) => [r.zh, r.ja ?? ''])]))
   const tCheck = performance.now() - t1
   const budget = worldBudget(w.W * w.H)
   // 真实数据另走一条流水线（只读数据、不演算），按同一个预算衡量
@@ -705,17 +695,7 @@ function checkSettlement(st: Settlement): string[] {
 
   // 水距（米，水中为负），与生成时同样的双线性采样
   const T = st.terrain
-  const waterAt = (q: P) => {
-    const fx = Math.min(T.W - 1.001, Math.max(0, q[0] / T.cell))
-    const fy = Math.min(T.H - 1.001, Math.max(0, q[1] / T.cell))
-    const i = Math.floor(fx)
-    const j = Math.floor(fy)
-    const tx = fx - i
-    const ty = fy - j
-    const k = j * T.W + i
-    const f = T.water
-    return (f[k] * (1 - tx) + f[k + 1] * tx) * (1 - ty) + (f[k + T.W] * (1 - tx) + f[k + T.W + 1] * tx) * ty
-  }
+  const waterAt = (q: P) => sampleField(T.water, T.W, T.H, q[0] / T.cell, q[1] / T.cell)
 
   // 2. 建筑：不落水、不越出画幅、不压街
   {
@@ -815,9 +795,7 @@ function checkHistory(p: SettlementParams, final: Settlement): { bad: string[]; 
       if (!(l.born < l.died)) backwards++
       const b = itemBox(Array.isArray(x) ? { poly: x } : x)
       if (!b) continue
-      const list = bornAt.get(l.born)
-      if (list) list.push(b)
-      else bornAt.set(l.born, [b])
+      addTo(bornAt, l.born, b)
     }
   }
   if (backwards) bad.push(`成长史里有 ${backwards} 样东西的出生不早于消亡`)
@@ -877,7 +855,7 @@ async function runSettlement(c: SettleCase) {
   const t1 = performance.now()
   const bad = checkSettlement(st)
   const tCheck = performance.now() - t1
-  bad.push(...(await glyphViolations([st.nameZh, st.nameJa, ...st.labels.flatMap((l) => [l.text.zh, l.text.ja, l.sub?.zh ?? '', l.sub?.ja ?? ''])])))
+  bad.push(...glyphViolations([st.nameZh, st.nameJa, ...st.labels.flatMap((l) => [l.text.zh, l.text.ja, l.sub?.zh ?? '', l.sub?.ja ?? ''])]))
   if (total > settleBudget(p.population)) bad.push(`耗时 ${fmtMs(total)} ms 超出预算 ${fmtMs(settleBudget(p.population))} ms`)
   let hist = ''
   if (c.history) {
@@ -946,8 +924,7 @@ const failed = outcomes.filter((o) => o.bad.length)
 const skipped = outcomes.filter((o) => o.skipped)
 const knownHit = KNOWN.filter((k) => outcomes.some((o) => o.known?.some((b) => k.re.test(b))))
 console.log(
-  `\n${outcomes.length} 组，${failed.length} 组违反不变量，${skipped.length} 组跳过（缺数据），用时 ${((performance.now() - T0) / 1000).toFixed(1)} s` +
-    (checkGlyphs ? '' : '；未做缺字检查（没有 scripts/lib/glyphs.ts）'),
+  `\n${outcomes.length} 组，${failed.length} 组违反不变量，${skipped.length} 组跳过（缺数据），用时 ${((performance.now() - T0) / 1000).toFixed(1)} s`,
 )
 if (knownHit.length) {
   console.log('已知问题（不判失败）：')
