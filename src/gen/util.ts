@@ -183,6 +183,8 @@ export function edt(mask: Uint8Array, W: number, H: number): Float32Array {
 export function blur(src: Float32Array, W: number, H: number, radius: number, passes = 3, tmp: Float32Array = new Float32Array(W * H)): Float32Array {
   const r = Math.max(1, Math.round(radius))
   const a = src
+  // 纵向各列的滑动和：逐行推进、各列一起累加，内存按顺序读（逐列走大图几乎每次都不中缓存）
+  const cols = new Float64Array(W)
   for (let p = 0; p < passes; p++) {
     // 横向
     for (let y = 0; y < H; y++) {
@@ -195,12 +197,18 @@ export function blur(src: Float32Array, W: number, H: number, radius: number, pa
       }
     }
     // 纵向
-    for (let x = 0; x < W; x++) {
-      let acc = 0
-      for (let y = -r; y <= r; y++) acc += tmp[clamp(y, 0, H - 1) * W + x]
-      for (let y = 0; y < H; y++) {
-        a[y * W + x] = acc / (2 * r + 1)
-        acc += tmp[clamp(y + r + 1, 0, H - 1) * W + x] - tmp[clamp(y - r, 0, H - 1) * W + x]
+    cols.fill(0)
+    for (let y = -r; y <= r; y++) {
+      const row = clamp(y, 0, H - 1) * W
+      for (let x = 0; x < W; x++) cols[x] += tmp[row + x]
+    }
+    for (let y = 0; y < H; y++) {
+      const row = y * W
+      const next = clamp(y + r + 1, 0, H - 1) * W
+      const prev = clamp(y - r, 0, H - 1) * W
+      for (let x = 0; x < W; x++) {
+        a[row + x] = cols[x] / (2 * r + 1)
+        cols[x] += tmp[next + x] - tmp[prev + x]
       }
     }
   }
