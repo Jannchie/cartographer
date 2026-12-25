@@ -35,7 +35,7 @@
 - **world 层的封闭性**：插件的 world 层只能导入 world 层、生成器与内核。世界缓存的版本号（`vite.config.ts` 的 `gen-hash`）只按这些文件计算；world 层若导入其他代码，那些代码改动后浏览器里缓存的旧世界不会失效。
 - **运行时无环**：运行时的导入不成环；只含类型导入的环（含 `import('…').Name` 形式的内联类型）不计。
 - **可达**：`src/` 下每个文件都须能从某个入口（组合根、`package.json` 的 `exports`、`scripts/`、`video/`）沿导入走到。尚未接入的实验代码登记在 `UNREACHABLE_OK`。
-- **所属模块**：本机存储（localStorage、sessionStorage）只在 `ui/app.ts` 与 `i18n.ts` 中直接读写，其他模块经 `storeGet`、`storeSet`、`stored`、`storedJson`；IndexedDB 只在世界库（`app/library.ts`）与世界缓存（`gen/cache.ts`）中使用；后台线程只由各自的客户端模块创建（`ui/settlement/historyWorker.ts`、`ui/world/genWorker.ts`）。
+- **所属模块**：本机存储（localStorage、sessionStorage）只在 `ui/app.ts` 与 `i18n.ts` 中直接读写，其他模块经 `storeGet`、`storeSet`、`stored`、`storedJson`；IndexedDB 只在世界库（`app/library.ts`）与世界缓存（`gen/cache.ts`）中使用；后台线程只由各自的客户端模块创建（`ui/settlement/historyWorker.ts`、`ui/world/genWorker.ts`、`render/texturePool.ts`）。
 - **确定性**：`src/gen`、`src/settlement` 与插件中参与生成的部分（world 层与 settlement 层）不使用随引擎实现而变的数学函数与写法（`Math.sin`、`Math.pow`、`**`、随机比较函数的 `sort` 等，改用 `src/gen/dmath.ts`），也不使用 `Math.random`（改用 `src/gen/rng.ts`）；由 `pnpm check:dmath` 检查。
 
 两项检查都在 CI（`.github/workflows/pages.yml`）中运行。类型检查（`pnpm build` 中的 `tsc --noEmit`）覆盖 `src/`、`video/` 与 `scripts/`。
@@ -73,6 +73,7 @@
 - 昼夜的光照、天色与桌面反光由 `render/aerial/diorama.ts` 的 `setDaylight` 一处设置，数值来自 `render/aerial/daylight.ts`。
 - 世界沙盘近看时的树木、房屋与城墙是 `render/aerial/miniatures.ts` 的实例化微缩模型；各文明的屋形与配色由沙盘套件的 `mini` 字段给出。
 - 世界沙盘的地形高度取自 `render/aerial/lakeShore.ts` 的 `shoreRelief`：只削缓直壁状的湖岸，其余与世界高度一致，世界数据不改。
+- 地表贴图的像素在 `render/texturePixels.ts` 按行段计算，`render/texturePool.ts` 把各段分给辅助线程（`texture.worker.ts`，只算像素，不载入插件）；分段的结果与整张计算逐字节相同。
 - 多机位截图用于人工检查画面：`pnpm world3d:png <目录>`、`pnpm town3d:png <目录>`，脚本自行启动开发服务器。
 
 ### 2.5 界面（ui）

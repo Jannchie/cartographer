@@ -60,7 +60,7 @@ const OWNED_APIS: { name: string; api: RegExp; owners: string[]; via: string }[]
   // 语言设置在 base 层，界面层的函数用不了，单独读写
   { name: 'localStorage / sessionStorage', api: /\b(localStorage|sessionStorage)\b/, owners: ['src/ui/app.ts', 'src/i18n.ts'], via: 'ui/app.ts 的 storeGet、storeSet、stored、storedJson' },
   { name: 'indexedDB', api: /\bindexedDB\b/, owners: ['src/app/library.ts', 'src/gen/cache.ts'], via: '世界库（app/library.ts）或世界缓存（gen/cache.ts）' },
-  { name: 'new Worker', api: /\bnew\s+Worker\s*\(/, owners: ['src/ui/settlement/historyWorker.ts'], via: '各线程的客户端模块（世界生成线程见 ui/world/genWorker.ts）' },
+  { name: 'new Worker', api: /\bnew\s+Worker\s*\(/, owners: ['src/ui/settlement/historyWorker.ts', 'src/render/texturePool.ts'], via: '各线程的客户端模块（世界生成线程见 ui/world/genWorker.ts）' },
 ]
 
 // ———————————————————————— 收集文件与导入 ————————————————————————

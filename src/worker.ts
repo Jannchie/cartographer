@@ -8,7 +8,8 @@ import { loadRegionGrid } from './gen/earth/regionGrid'
 import { earthAreas, earthResOf } from './gen/earth/realWorld'
 import { inferAreas, type Area } from './gen/areas'
 import { smoothRivers, type SmoothRiver } from './render/rivers'
-import { physicalTexturePixels, type TexturePixels } from './render/texture'
+import type { TexturePixels } from './render/texturePixels'
+import { physicalTexturePixelsParallel, warmTexturePool } from './render/texturePool'
 import { bootWorker } from './kernel'
 import { PLUGINS } from './packs/manifest'
 import { WORLD } from './packs/world'
@@ -36,6 +37,8 @@ export type WorkerOut =
   | { id: number; type: 'error'; message: string }
 
 const cache: WorldCache = {}
+// 贴图辅助线程先建好，第一次出贴图时模块已经加载完
+warmTexturePool()
 
 /** 没有任何编辑：结果只由参数决定，可以整份缓存 */
 const pristine = (e?: WorldEdits) => !e || Object.values(e).every((v) => v === undefined)
@@ -77,7 +80,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     // 主线程要用的派生数据也在这里算好（缓存命中时同样现算，不占主线程）
     post({ id, type: 'progress', stage: '绘制地表', frac: 1 })
     const rivers = smoothRivers(world)
-    const tex = ground === have ? undefined : physicalTexturePixels(world, 2)
+    const tex = ground === have ? undefined : await physicalTexturePixelsParallel(world, 2)
     if (world.params.earthReal) await loadEarthFeatures()
     const areas = world.params.earthReal ? earthAreas(world) : inferAreas(world)
     const transfer: Transferable[] = [

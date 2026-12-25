@@ -27,7 +27,8 @@ import { HOLO_PALETTES } from '../../render/holo/palettes'
 import { LOOKS, type Look } from '../../render/aerial/looks'
 import { lowerQuality, softwareQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
-import { buildPhysicalTexture, textureCanvases } from '../../render/texture'
+import { textureCanvases } from '../../render/texture'
+import { physicalTexturePixels } from '../../render/texturePixels'
 import type { WorkerIn, WorkerOut } from '../../worker'
 import { genWorker as worker } from './genWorker'
 import { defineStrings, lang, onLang, placeName, worldTitle } from '../../i18n'
@@ -963,7 +964,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   rivers = m.rivers
   try {
     // 贴图像素由 Worker 算好，这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
-    const tex = m.tex ? textureCanvases(next, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : buildPhysicalTexture(next, rivers, 2)
+    const tex = m.tex ? textureCanvases(next, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : textureCanvases(next, rivers, physicalTexturePixels(next, 2), 2)
     lastTex = tex
     lastGround = m.ground
     lastPlaces = places
