@@ -582,6 +582,23 @@ function tower(c: WCtx, look: WallLook, f: Ax, R: number, roofed: boolean) {
 /** 院墙的种类：按文明的沙盘套件（FenceKit.kind）、所在片区与院子大小 */
 type FenceKind = 'kerb' | 'stone' | 'tiled' | 'plaster' | 'tall' | 'hedge' | 'rail'
 
+/** 自带门殿的院子：山门、中门、院门与鸟居的平面（部件名的末段标明它是门），墙在它们那里断开 */
+const GATE_PART = /(^|\.)(gate|sanmon|mon)$/
+const gateHouses = new WeakMap<Settlement, { c: P; r: number; poly: P[] }[]>()
+function gatesOf(st: Settlement) {
+  let l = gateHouses.get(st)
+  if (!l) {
+    l = st.buildings
+      .filter((b) => b.kind === 'torii' || (b.part && GATE_PART.test(b.part)))
+      .map((b) => {
+        const c: P = [b.poly.reduce((s, p) => s + p[0], 0) / b.poly.length, b.poly.reduce((s, p) => s + p[1], 0) / b.poly.length]
+        return { c, r: Math.max(...b.poly.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), poly: b.poly }
+      })
+    gateHouses.set(st, l)
+  }
+  return l
+}
+
 /**
  * 院墙：沿环放样（瓦顶墙加瓦顶的墙帽），对着最近的路的一边留门（门柱、门扇或小门楼）。
  * 很小的院子（水池、花坛的边）只做一道矮的石沿
@@ -641,9 +658,38 @@ export function enclosure(c: WCtx, ring: P[]) {
     return
   }
 
-  // —— 门：最靠近路的一边，门心取路在这条边上的垂足 ——
+  // —— 门：院子自带门殿的，墙在门殿处断开（门殿骑着墙时墙头抵到它的两侧，退在墙里时留出它的面宽） ——
   let gate: { i: number; t: number; d: number } | null = null
-  for (let i = 0; i < n; i++) {
+  let porch = 0
+  for (const g of gatesOf(st)) {
+    if (g.c[0] < x0 - 4 || g.c[0] > x1 + 4 || g.c[1] < z0 - 4 || g.c[1] > z1 + 4) continue
+    for (let i = 0; i < n; i++) {
+      const a = loop[i]
+      const b = loop[(i + 1) % n]
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1])
+      if (L < 5.5) continue
+      const ex = (b[0] - a[0]) / L
+      const ez = (b[1] - a[1]) / L
+      // 沿墙的位置、到墙线的距离（墙外为正）
+      const s = (g.c[0] - a[0]) * ex + (g.c[1] - a[1]) * ez
+      const o = -(g.c[0] - a[0]) * ez + (g.c[1] - a[1]) * ex
+      if (o > 3 || o < -8 || s < 2 || s > L - 2) continue
+      let hs = 0
+      let ho = 0
+      for (const p of g.poly) {
+        hs = Math.max(hs, Math.abs((p[0] - g.c[0]) * ex + (p[1] - g.c[1]) * ez))
+        ho = Math.max(ho, Math.abs(-(p[0] - g.c[0]) * ez + (p[1] - g.c[1]) * ex))
+      }
+      // 门殿的面宽要顺着墙，侧对着墙的不是这道墙的门
+      if (hs < ho) continue
+      const d = Math.abs(o)
+      if (gate && gate.d <= d) continue
+      gate = { i, t: s / L, d }
+      porch = Math.min(Math.max(1.3, d < ho + 0.6 ? hs - 0.15 : Math.min(hs, 3.2)), L / 2 - 1.3)
+    }
+  }
+  // 其余的：最靠近路的一边，门心取路在这条边上的垂足
+  for (let i = 0; i < n && !porch; i++) {
     const a = loop[i]
     const b = loop[(i + 1) % n]
     const L = Math.hypot(b[0] - a[0], b[1] - a[1])
@@ -663,7 +709,7 @@ export function enclosure(c: WCtx, ring: P[]) {
   }
   // 门前不能压着房子：门心处两侧各 1.2 米内有建筑角点就不开门（那里本就由房子把口）
   const big = areaOf > 1500
-  const gw = kind === 'hedge' ? 1.6 : big ? 1.9 : 1.4
+  const gw = porch || (kind === 'hedge' ? 1.6 : big ? 1.9 : 1.4)
   const hgt = kind === 'tiled' ? (big ? fence.tiled!.hgt[0] : fence.tiled!.hgt[1]) : kind === 'tall' ? (big ? 3.6 : 3.0) : kind === 'hedge' ? 1.3 : kind === 'rail' ? 1.2 : wt === 'noble' || wt === 'castle' || wt === 'temple' ? 2.4 : wt === 'cemetery' ? 1.5 : 1.7
   const half = kind === 'hedge' ? 0.45 : kind === 'tall' ? 0.32 : kind === 'rail' ? 0.07 : kind === 'stone' ? 0.27 : 0.24
 
@@ -751,7 +797,7 @@ export function enclosure(c: WCtx, ring: P[]) {
     w.c = shade(STONE, 1.08)
     sweep(w, sts, [[half + 0.07, hgt - 0.02], [half + 0.07, hgt + 0.08], [0, hgt + 0.2], [-half - 0.07, hgt + 0.08], [-half - 0.07, hgt - 0.02]], { faces: [MAT.plain, MAT.plain, MAT.plain, MAT.plain], caps })
   }
-  if (gf) fenceGate(c, gf, gw, hgt, half, kind, big)
+  if (gf && !porch) fenceGate(c, gf, gw, hgt, half, kind, big)
 }
 
 /** 院门：门柱与门扇；瓦顶墙是带瓦顶的小门楼，抹灰高墙是墙上开的尖拱门洞，石墙为石门柱与木门，栏杆为石柱 */
