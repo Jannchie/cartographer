@@ -65,6 +65,11 @@ export const eastern: CultureDef = {
       slum: { low: 80, mid: 80, high: 80 },
       noble: { low: 20, mid: 20, high: 20 },
     },
+    // 小楼：不大的铺户、人家，南方多见；农家与棚户都是平房
+    upper: ({ ward, trade, len, wid, climate }) => {
+      if (trade === 'farmer' || ward === 'farm' || ward === 'wild' || ward === 'slum' || wid < 3.6 || wid > 9.2 || len > 15) return 0
+      return climate && (climate.temp < 11 || climate.rain < 550) ? 0.07 : 0.17
+    },
   },
   // 多沿一条大街、街道铺开（街市）
   motifBias: { concentric: 0.15, spine: 1.4, drift: 0.6, river: 1, terrace: 0.8 },

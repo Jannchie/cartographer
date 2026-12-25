@@ -13,7 +13,7 @@ import { STONE, TILE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx, type Height } fro
 import { LO, archFace, archOutline, axUV, beam, box, cbox, crenels, hash, l3, lp, placeArch, pyramid, ringUnder, stationsOf, sweep, wallTube, vault, type Ax, type Station } from './worksMesh'
 import { gate } from './gates'
 import { mid } from './groups'
-import { wardAt } from './uses'
+import { wardAt } from '../../settlement/wardAt'
 import type { TownKit } from './kits'
 
 /** 构筑物的上下文：在建筑的上下文之外，另带聚落本身、到水距离与路网查询 */

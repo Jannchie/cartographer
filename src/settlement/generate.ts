@@ -51,6 +51,7 @@ import { eastCompound } from './compose/chinese'
 import { addBoat, addPier, fit, plaza, scatterTrees, urban } from './wards'
 import { weldRoads } from './weld'
 import { calibrateTrades, perHome, residentsOf } from './people'
+import { raiseUppers } from './uppers'
 import { coexist, everOf, groupForm, lifeOf, outMark, overlaps, piece, schedule, snapshot, stamp, statsOf, type Form, type HistoryState, type Piece, type SettlementHistory } from './history'
 import * as dmath from '../gen/dmath'
 
@@ -270,6 +271,7 @@ function build(input: SettlementParams, lazy = false): { st: Settlement; history
   clearRoadTrees(ctx)
   // 各户的营生按全城的职业构成校准（只改混住片区里的户，见 people.ts）
   calibrateTrades(ctx.out.buildings, p)
+  raiseUppers(ctx.out.buildings, ctx.out.wards, p)
 
   const st: Settlement = {
     params: p,

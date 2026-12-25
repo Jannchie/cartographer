@@ -1,3 +1,4 @@
+import type { UpperQuery } from './uppers'
 import type { SizeCfg } from './ctx'
 import { clamp, lerp } from '../gen/util'
 import type { Culture, Density, SettlementParams, SettlementSize, WardType } from './types'
@@ -113,6 +114,8 @@ export interface CultureHousing {
    * 没列的片区类型按 common
    */
   full: Partial<Record<WardType, Record<Density, number>>>
+  /** 平房起一层楼的比例（0 ~ 1，见 uppers.ts）；不给时层数只看片区的密度 */
+  upper?(q: UpperQuery): number
 }
 export function housesPerHa(p: Pick<SettlementParams, 'population' | 'culture' | 'function' | 'regularity'>) {
   const h = cultures.get(p.culture).housing.perHa

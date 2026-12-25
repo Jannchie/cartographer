@@ -62,6 +62,11 @@ export const wa: CultureDef = {
       slum: { low: 26, mid: 26, high: 26 },
       noble: { low: 8, mid: 8, high: 8 },
     },
+    // 二层的町屋：旅笼与市街上的铺面多见；乡下、武家屋敷是平房
+    upper: ({ kind, ward, trade, wid }) => {
+      if (kind === 'large' || trade === 'farmer' || ward === 'farm' || ward === 'wild' || ward === 'suburb' || wid < 3.6) return 0
+      return trade === 'innkeeper' || ward === 'market' ? 0.6 : 0.16
+    },
   },
   // 多沿一条大街铺开（宿场町）
   motifBias: { concentric: 0.2, spine: 1.5, drift: 0.5, river: 1, terrace: 1.2 },
