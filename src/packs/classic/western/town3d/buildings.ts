@@ -4,23 +4,26 @@
  * 城堡主楼与塔楼、宫殿的主体与圆厅。纯函数，在 Worker 中运行。
  */
 import { centroid, type P } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, at, block, cap, circle, cone, crenels, dome, flat, frameOf, gable, grow, growEdges, hip, lathe, leanTo, leanToEnds, mixRGB, parapet, prism, rectOf, shade, slab, taper, tent, tube, turned, wall1, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
-import { chimney, dormer, finial, hashOf, soffitRing, type Site } from '../../../../render/town3d/kit'
+import { MAT, STYLE, WIN, at, block, cap, circle, cone, crenels, dome, flat, frameOf, gable, grow, hip, lathe, leanTo, leanToEnds, mixRGB, parapet, prism, rectOf, shade, slab, taper, tent, tube, turned, wall1, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { chimney, dormer, finial, hashOf, type Site } from '../../../../render/town3d/kit'
 import { edgeFacing, mid, type Group } from '../../../../render/town3d/groups'
-import { ASHLAR, BRICK_WALL, GILT, ROOF, STONE, STONE_DARK, TIMBER_DARK, hex, pick, type Ctx } from '../../../../render/town3d/shared'
+import { house } from './houses'
+import { annex, hall } from './halls'
+import { WALL } from './look'
+import { ASHLAR, GILT, ROOF, STONE, STONE_DARK, TIMBER_DARK, pick, type Ctx } from '../../../../render/town3d/shared'
 
-/** 抹灰墙的墙色 */
-const WALL = ['#e9dfc8', '#ddd0b4', '#cdbf9f', '#efe6d2', '#d9c7a8'].map(hex)
 
 export function western(c: Ctx, s: Site, g: Group | null) {
   if (g && part(c, s, g)) return
   switch (s.b.kind) {
     case 'house':
-    case 'large':
       return house(c, s)
+    case 'large':
+      return s.use.mark ? annex(c, s) : house(c, s)
     case 'hall':
     case 'civic':
-      return hall(c, s)
+      // 路边的小龛（苦路站）：一根石柱顶着小龛
+      return Math.max(s.f.a, s.f.b) < 1.2 ? pillarShrine(c, s) : hall(c, s, fleche)
     case 'temple':
       return chapel(c, s)
     case 'keep':
@@ -29,123 +32,6 @@ export function western(c: Ctx, s: Site, g: Group | null) {
       return tower(c, s)
     default:
       return gazebo(c, s)
-  }
-}
-
-// —————————————————————— 民居、大宅 ——————————————————————
-
-function house(c: Ctx, s: Site) {
-  const { w } = c
-  const { storey } = c.kit
-  const { b, f, fac, g0, g1, base, tone, t2, t3, t4 } = s
-  const large = b.kind === 'large'
-  const floors = Math.max(1, s.floors)
-  // 墙：民居多为抹灰或露明木构架，少数石砌、砖砌；大宅石砌居多
-  const wm = large ? (t2 < 0.5 ? MAT.stone : t2 < 0.85 ? MAT.plaster : MAT.brick) : t2 < 0.36 ? MAT.timber : t2 < 0.8 ? MAT.plaster : t2 < 0.93 ? MAT.stone : MAT.brick
-  const wallCol = wm === MAT.stone ? shade(pick(ASHLAR, t3), 0.94) : wm === MAT.brick ? pick(BRICK_WALL, t3) : pick(WALL, t3)
-  // 屋面：陶瓦为主，少数石板；城外低矮的小屋铺茅草
-  const cottage = !large && floors === 1 && f.b < 4.2 && t4 > 0.8
-  const slate = large ? t4 < 0.5 : t4 < 0.13
-  const roofCol = cottage ? pick(ROOF.thatch, tone) : slate ? pick(ROOF.slate, tone) : pick(ROOF.clay, tone)
-  w.roofFace = cottage ? MAT.thatch : slate ? MAT.slate : MAT.tile
-  w.roofTh = cottage ? 0.42 : 0.24
-  w.gableFace = wm
-  const k = cottage ? 1.1 + t2 * 0.2 : 0.84 + t2 * 0.3
-  const over = cottage ? 0.5 : 0.4
-  const top = g1 + floors * storey
-  const poly = b.poly
-  // 临街的铺面：密处的楼房底层
-  const shop = fac.door >= 0 && floors >= 2 && !large && t3 > 0.4
-  const wf: WallFac = { win: fac.win, door: fac.door, alt: shop ? (i) => (i === fac.door ? { face: wm | WIN | DOOR, style: STYLE.shop } : null) : undefined }
-  w.c = wallCol
-  w.face = wm | WIN
-  let rf = f
-  // 木骨架的楼层向临空的几面挑出
-  const jetty = wm === MAT.timber && floors >= 2 && g1 - g0 < 0.9 && f.b > 2.4 && poly.length === 4
-  if (jetty) {
-    const yj = g0 + storey
-    const up = growEdges(poly, fac.win.map((o) => (o ? 0.3 : 0)))
-    walls(w, poly, base, yj, wf)
-    walls(w, up, yj, top, { win: fac.win, door: -1 })
-    soffitRing(w, up, poly, yj, TIMBER_DARK)
-    rf = frameOf(up, b.ridge)
-  } else walls(w, poly, base, top, wf)
-
-  const hipped = large && t4 > 0.62 && rf.a > rf.b * 1.25
-  w.gableWin = !cottage && !hipped && rf.b > 2.3 && rf.b - 1.5 / k > 0.6
-  if (hipped) hip(w, rf, top, k, over, roofCol)
-  else gable(w, rf, top, k, over, roofCol, wallCol)
-  w.gableWin = false
-  const ridge = top + rf.b * k
-  // 大宅：横出的一道小山墙（墙面升起成山尖，屋脊垂直于主脊）
-  let cross = 0
-  if (large && !hipped && rf.a > 6.5) {
-    const wc = Math.min(rf.b * 0.8, rf.a * 0.3)
-    cross = rf.a * 0.42 * (tone > 0.5 ? 1 : -1)
-    const fc: Frame = { c: at(rf, cross, 0), u: rf.v, v: [-rf.u[0], -rf.u[1]], a: rf.b, b: wc }
-    w.gableWin = wc > 2.2
-    gable(w, fc, top, Math.min(1.3, (rf.b * k * 0.94) / wc), over, roofCol, wallCol)
-    w.gableWin = false
-  }
-  // 烟囱：多数民居有一个，落在屋脊一侧；大宅两个
-  if (!cottage ? t2 > 0.3 && rf.a > 2.5 : t2 > 0.5) {
-    const sgn = tone > 0.5 ? 1 : -1
-    chimney(w, rf, rf.a * 0.55 * (cross ? -Math.sign(cross) : sgn), rf.b * 0.3, top, ridge + 0.8)
-    if (large && rf.a > 5 && !cross) chimney(w, rf, -rf.a * 0.55 * sgn, -rf.b * 0.3, top, ridge + 0.8)
-  }
-  // 老虎窗
-  if (!cottage && rf.b > 3 && rf.a > 3.4 && hashOf(tone, 5) > (large ? 0.25 : 0.62)) {
-    const sgn = hashOf(tone, 6) > 0.5 ? 1 : -1
-    w.face = wm === MAT.timber ? MAT.plaster : wm
-    const n = rf.a > 6.5 ? 2 : 1
-    for (let i = 0; i < n; i++) {
-      const ds = n === 1 ? (cross ? -cross * 0.6 : rf.a * 0.15 * -sgn) : rf.a * 0.42 * (i ? 1 : -1)
-      if (cross && Math.abs(ds - cross) < rf.a * 0.45) continue
-      dormer(w, rf, ds, sgn, top, k, wallCol, roofCol)
-    }
-  }
-}
-
-// —————————————————————— 厅堂、公共建筑 ——————————————————————
-
-function hall(c: Ctx, s: Site) {
-  const { w } = c
-  const { storey } = c.kit
-  const { b, f, fac, g1, base, tone, t2, t3, t4 } = s
-  const civic = b.kind === 'civic'
-  // 路边的小龛（苦路站）：一根石柱顶着小龛
-  if (Math.max(f.a, f.b) < 1.2) return pillarShrine(c, s)
-  const floors = Math.max(1, s.floors || (civic && f.b > 4 ? 2 : 1))
-  const top = g1 + floors * storey + (civic ? 0.6 : 1.6)
-  const wm = civic ? (t2 < 0.45 ? MAT.timber : t2 < 0.75 ? MAT.plaster : MAT.stone) : t2 < 0.75 ? MAT.stone : MAT.brick
-  const wallCol = wm === MAT.stone ? pick(ASHLAR, t3) : wm === MAT.brick ? pick(BRICK_WALL, t3) : pick(WALL, t3)
-  const slate = t4 < 0.6
-  const roofCol = slate ? pick(ROOF.slate, tone) : pick(ROOF.clay, tone)
-  w.roofFace = slate ? MAT.slate : MAT.tile
-  w.roofTh = 0.28
-  w.gableFace = wm
-  w.c = wallCol
-  w.face = wm | WIN
-  // 市场的厅：底层一圈拱廊
-  const market = !civic && floors === 1 && t3 > 0.55 && !b.role
-  if (market) w.style = STYLE.arcade
-  walls(w, b.poly, base, top, fac)
-  w.style = 0
-  const k = 0.9 + t2 * 0.25
-  const sq = f.a - f.b < 1.2
-  if (sq || t4 > 0.35) hip(w, f, top, sq ? 1.25 : k, 0.45, roofCol)
-  else {
-    w.gableWin = f.b > 3
-    gable(w, f, top, k, 0.45, roofCol, wallCol)
-    w.gableWin = false
-  }
-  const ridge = top + f.b * (sq ? 1.25 : k)
-  if (f.a > 4) chimney(w, f, f.a * 0.6 * (tone > 0.5 ? 1 : -1), f.b * 0.25, top, ridge + 0.9, 0.5)
-  // 屋脊上的小尖塔（公共建筑、大厅）
-  if ((civic || f.a > 12) && f.a > 6 && f.b > 3.2 && hashOf(tone, 3) > 0.35) fleche(c, at(f, 0, 0), ridge - 0.6, Math.min(1.1, f.b * 0.22), roofCol)
-  if (f.b > 3.4 && f.a > 5 && !market) {
-    w.face = wm === MAT.timber ? MAT.plaster : wm
-    for (const sg of [-1, 1]) for (const ds of f.a > 9 ? [-0.5, 0, 0.5] : [-0.35, 0.35]) dormer(w, f, f.a * ds, sg, top, sq ? 1.25 : k, wallCol, roofCol)
   }
 }
 

@@ -4,7 +4,7 @@
 import { MAT, shade } from '../../../../render/town3d/mesh'
 import { COPPER, LACQUER, ROOF, STONE, STONE_EAST, hex } from '../../../../render/town3d/shared'
 import type { TownKit } from '../../../../render/town3d/kits'
-import { eastern } from './buildings'
+import { eastern, stage } from './buildings'
 import { flora } from './flora'
 import { graveMarker, gravePlot, ship, stele } from './props'
 import { wall } from './works'
@@ -13,6 +13,7 @@ export const kit: TownKit = {
   storey: 3.4,
   facade: 1,
   building: eastern,
+  stage,
   // 木板棚屋：木瓦顶或灰瓦顶
   shed: { roof: { split: 0.5, hi: MAT.shingle, lo: MAT.tileEast }, tile: ROOF.grey, pitch: 0.5 },
   grave: { marker: graveMarker, plot: gravePlot },

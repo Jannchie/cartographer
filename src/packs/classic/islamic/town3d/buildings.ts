@@ -5,13 +5,13 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid, type P } from '../../../../settlement/geom'
-import { MAT, STYLE, WIN, annulus, block, cap, circle, crenels, dome, flat, frameOf, gable, lathe, parapet, prism, rectOf, shade, sub, taper, tent, tube, wall1, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, at, block, cap, circle, crenels, dome, flat, frameOf, gable, lathe, prism, rectOf, shade, sub, taper, tent, tube, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { flatWithCourt, house } from './houses'
+import { edgeFrame } from '../../../../render/town3d/parts'
 import { finial, hashOf, type Site } from '../../../../render/town3d/kit'
 import { edgeFacing, mid, type Group } from '../../../../render/town3d/groups'
 import { EARTH, GILT, LIME, ROOF, hex, pick, type Ctx } from '../../../../render/town3d/shared'
 
-/** 石灰抹面的墙色 */
-const WALL = ['#e3d3b1', '#dccaa4', '#e8dbbd', '#d6c39b'].map(hex)
 /** 公共建筑（客栈、浴场、经学院）单层的墙高 */
 const HALL_H = 5.6
 /** 石砌的清真寺、宫殿的石色 */
@@ -34,71 +34,6 @@ export function islamic(c: Ctx, s: Site, g: Group | null) {
       return kiosk(c, s)
     default:
       return hall(c, s)
-  }
-}
-
-// —————————————————————— 民居 ——————————————————————
-
-/** 平屋顶的一方：屋面与四周的女儿墙；court 给出时当中留出内院（院墙朝里的一面开拱廊） */
-function flatWithCourt(c: Ctx, f: Frame, top: number, floor: number, wallCol: RGB, wm: number, par: number, court: Frame | null, arcade: boolean) {
-  const { w } = c
-  w.gableFace = wm
-  if (!court) {
-    flat(w, f, top, shade(wallCol, 0.93), wallCol, par)
-    return
-  }
-  w.c = shade(wallCol, 0.93)
-  w.face = MAT.flatRoof
-  annulus(w, rectOf(f), rectOf(court), top)
-  w.c = wallCol
-  w.face = wm
-  parapet(w, rectOf(f), top, par, Math.min(0.35, f.b * 0.2))
-  parapet(w, rectOf(court), top, 0.4, 0.22)
-  // 院墙：朝院子的四面
-  const r = rectOf(court, -0.22)
-  w.face = wm | WIN
-  w.style = arcade ? STYLE.arcade : STYLE.house
-  for (let i = 0; i < 4; i++) {
-    const a = r[i]
-    const b = r[(i + 1) % 4]
-    wall1(w, a, b, floor, top, [court.c[0] - (a[0] + b[0]) / 2, court.c[1] - (a[1] + b[1]) / 2])
-  }
-  w.style = 0
-  // 院子的地面
-  w.c = PAVING
-  w.face = MAT.flatRoof
-  cap(w, r, floor)
-}
-
-function house(c: Ctx, s: Site) {
-  const { w } = c
-  const { storey } = c.kit
-  const { b, f, fac, g1, base, tone, t2, t3, t4 } = s
-  const large = b.kind === 'large'
-  const floors = Math.max(1, s.floors)
-  // 土坯抹泥、石灰抹面两种墙
-  const adobe = t2 < 0.5
-  const wm = adobe ? MAT.adobe : MAT.plaster
-  const wallCol = adobe ? pick(EARTH, t3) : t2 > 0.88 ? shade(LIME, 0.96) : pick(WALL, t3)
-  const top = g1 + floors * storey + (large ? 0.6 : 0)
-  w.c = wallCol
-  w.face = wm | WIN
-  walls(w, b.poly, base, top, fac)
-  // 内院：够大的宅子当中留出院子
-  const yard = b.poly.length === 4 && f.b >= 4 && f.a >= 5
-  const court: Frame | null = yard ? sub(f, f.a * (tone - 0.5) * 0.2, 0, f.a * 0.36, f.b * 0.36) : null
-  flatWithCourt(c, f, top, g1 + 0.05, wallCol, wm, 0.6 + t4 * 0.3, court, floors > 1 || large)
-  // 屋顶的楼梯间：角上的一间小屋
-  if (t4 > 0.5 && f.b > 2.6 && f.a > 3) {
-    const sa = hashOf(tone, 5) > 0.5 ? 1 : -1
-    const sb = hashOf(tone, 6) > 0.5 ? 1 : -1
-    const hf = sub(f, sa * (f.a - 1.25), sb * (f.b - 1.15), 0.95, 0.85)
-    w.c = wallCol
-    w.face = wm
-    walls(w, rectOf(hf), top, top + 2.1)
-    w.c = shade(wallCol, 0.93)
-    w.face = MAT.flatRoof
-    cap(w, rectOf(hf), top + 2.1)
   }
 }
 
@@ -148,6 +83,49 @@ function hall(c: Ctx, s: Site) {
   flatWithCourt(c, f, top, g1 + 0.05, stone, MAT.plaster, 0.8, yard ? sub(f, 0, 0, f.a - Math.min(4.5, f.b * 0.4), f.b - Math.min(4.5, f.b * 0.4)) : null, true)
   w.c = stone
   if (tone > 0.5) crenels(w, f, top + 0.8, 0.3, 0.5, 1.5)
+  // 临街的门殿：高出屋面的伊旺，门洞四周釉砖
+  if (fac.door >= 0 && f.b > 4) {
+    const e = edgeFrame(b.poly, fac.door)
+    if (e.a > 4) {
+      const p = sub(e, 0, 0.1, Math.min(3.4, e.a * 0.36), 0.75)
+      w.c = shade(stone, 1.04)
+      w.face = MAT.plaster | WIN
+      w.style = STYLE.iwan
+      walls(w, rectOf(p), base, top + 3)
+      w.style = 0
+      w.c = shade(stone, 0.95)
+      w.face = MAT.flatRoof
+      cap(w, rectOf(p), top + 3)
+    }
+  }
+  if (yard) {
+    // 客栈、经学院：四角的矮墩与院廊上一排小穹顶
+    for (const [sa, sb] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const p = at(f, sa * (f.a - 0.7), sb * (f.b - 0.7))
+      w.c = stone
+      w.face = MAT.plaster
+      tube(w, p, 1.05, 0.95, base, top + 1.5, 12)
+      w.face = MAT.plain
+      dome(w, p, 1, top + 1.5, shade(LIME, 0.97), 12, 4, 0.8)
+    }
+    const d = Math.min(4.5, f.b * 0.4)
+    const r = d * 0.36
+    const n = Math.max(2, Math.floor((f.a * 2 - 3) / (r * 2.7)))
+    for (const sd of [-1, 1])
+      for (let i = 0; i < n; i++) {
+        w.face = MAT.plain
+        dome(w, at(f, -f.a + 1.8 + ((f.a * 2 - 3.6) * (i + 0.5)) / n, sd * (f.b - d / 2)), r, top + 0.02, shade(LIME, 0.95), 10, 4, 0.6)
+      }
+  } else if (f.a > 3.5) {
+    // 浴场、巴扎的厅：平顶上成排的穹顶，当中一座最大
+    const n = Math.max(1, Math.min(5, Math.round((f.a * 2) / Math.max(3.4, f.b * 1.2))))
+    for (let i = 0; i < n; i++) {
+      const big = i === (n - 1) / 2
+      const r = Math.min(f.b * 0.72, ((f.a * 2) / n) * 0.42) * (big ? 1 : 0.8)
+      w.face = MAT.plain
+      dome(w, at(f, n === 1 ? 0 : -f.a + ((i + 0.5) * f.a * 2) / n, 0), r, top + 0.02, tone > 0.7 && big ? ROOF.greenTile : shade(LIME, 0.95), 14, 5, big ? 0.85 : 0.65)
+    }
+  }
 }
 
 /** 圣墓（库巴）、小礼拜寺 */

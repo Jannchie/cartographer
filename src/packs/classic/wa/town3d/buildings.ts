@@ -5,14 +5,13 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid, type P } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, at, block, cap, circle, gable, hip, irimoya, lathe, prism, rectOf, shade, skirt, slab, strip, sub, taper, tent, tube, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
-import { finial, hashOf, pent, type Site } from '../../../../render/town3d/kit'
+import { MAT, STYLE, WIN, at, block, cap, circle, gable, hip, irimoya, lathe, prism, rectOf, shade, skirt, slab, strip, sub, taper, tent, tube, walls, type Frame } from '../../../../render/town3d/mesh'
+import { finial, hashOf, type Site } from '../../../../render/town3d/kit'
+import { house, ridgeTile } from './houses'
 import { hallEA, podium } from '../../eastern/town3d/buildings'
-import { mid, type Group } from '../../../../render/town3d/groups'
+import { type Group } from '../../../../render/town3d/groups'
 import { GILT, PLASTER, ROOF, STONE, TIMBER_DARK, VERMILION, WOOD_DARK, WOOD_WA, hex, pick, type Ctx } from '../../../../render/town3d/shared'
 
-/** 町家的墙色：白壁与素木的板壁 */
-const WALL = ['#ece6d8', '#e4dccb', '#8d6f52', '#7a5f45'].map(hex)
 /** 石垣的石色 */
 const ISHIGAKI = hex('#8c877c')
 /** 天守的下见板（黑漆的木板壁） */
@@ -37,84 +36,6 @@ export function wa(c: Ctx, s: Site, g: Group | null) {
     default:
       return hallKind(c, s)
   }
-}
-
-/** 多边形第 k 边的外法线 */
-function outward(poly: P[], k: number): P {
-  const a = poly[k]
-  const b = poly[(k + 1) % poly.length]
-  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
-  let n: P = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]
-  const m = mid(poly)
-  if (((a[0] + b[0]) / 2 - m[0]) * n[0] + ((a[1] + b[1]) / 2 - m[1]) * n[1] < 0) n = [-n[0], -n[1]]
-  return n
-}
-
-// —————————————————————— 町家、农家、屋敷 ——————————————————————
-
-function house(c: Ctx, s: Site) {
-  const { w } = c
-  const { storey } = c.kit
-  const { b, f, fac, g1, base, tone, t2, t3, t4 } = s
-  const large = b.kind === 'large'
-  const floors = Math.max(1, s.floors)
-  const wallCol = pick(WALL, t3)
-  w.gableFace = MAT.wa
-  w.soffit = MAT.rafter
-  // 茅葺的农家：低矮的平房，厚厚的寄栋草顶
-  if (!large && floors === 1 && t4 > 0.76 && f.b > 2.6) {
-    const top = g1 + 2.5
-    w.c = wallCol
-    w.face = MAT.wa | WIN
-    walls(w, b.poly, base, top, fac)
-    w.roofFace = MAT.thatch
-    w.roofTh = 0.5
-    w.soffit = MAT.plain
-    const roof = pick(ROOF.thatch, tone)
-    const r = hip(w, f, top, 1.05, 0.7, roof)
-    // 草顶的脊：压一道木与树皮的盖
-    if (r.r > 0.3) {
-      w.c = shade(roof, 0.62)
-      w.face = MAT.plain
-      block(w, [at(f, -r.r - 0.3, -0.42), at(f, r.r + 0.3, -0.42), at(f, r.r + 0.3, 0.42), at(f, -r.r - 0.3, 0.42)], r.yr - 0.32, r.yr + 0.22)
-    }
-    return
-  }
-  const tile = large || t4 < 0.55
-  const roofCol = tile ? pick(ROOF.kawara, tone) : pick(ROOF.shingle, tone)
-  w.roofFace = tile ? MAT.tileEast : MAT.shingle
-  w.roofTh = tile ? 0.26 : 0.14
-  const top = g1 + floors * storey * (large ? 0.95 : 0.86)
-  // 正面：平房是通间的格子与障子，楼房底层是铺面
-  const front = (i: number) => (i === fac.door ? (floors > 1 ? { face: MAT.wa | WIN | DOOR, style: STYLE.shop } : { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD_WA }) : null)
-  w.c = wallCol
-  w.face = MAT.wa | WIN
-  walls(w, b.poly, base, top, { win: fac.win, door: fac.door, alt: fac.door >= 0 ? front : undefined })
-  if (large && f.b >= 4 && f.a > f.b * 1.15) {
-    const r = irimoya(w, f, top, 0.58, 0.95, roofCol, PLASTER, 'curved', { upturn: 0.12, ribs: 0.11 })
-    ridgeTile(c, f, r.r, r.yr, roofCol)
-  } else {
-    const r = gable(w, f, top, 0.5 + t2 * 0.08, 0.6, roofCol, wallCol, 'curved', 0.5)
-    if (tile && f.b > 2.5) ridgeTile(c, f, f.a + 0.2, r.yr, roofCol)
-  }
-  // 庇：正面底层上方的一道披檐
-  if (fac.door >= 0 && (floors > 1 || t3 > 0.35) && top - g1 > 3.1) {
-    const a = b.poly[fac.door]
-    const q = b.poly[(fac.door + 1) % b.poly.length]
-    w.roofTh = 0.1
-    w.soffit = MAT.rafter
-    pent(w, a, q, outward(b.poly, fac.door), 0.85, g1 + 2.75, 0.3, roofCol, 0.05)
-  }
-}
-
-/** 瓦顶的大栋：屋脊上叠起的一道熨斗瓦，两端的鬼瓦 */
-function ridgeTile(c: Ctx, f: Frame, r: number, y: number, roof: RGB) {
-  const { w } = c
-  if (r < 0.3) return
-  w.c = shade(roof, 0.8)
-  w.face = MAT.plain
-  block(w, [at(f, -r, -0.16), at(f, r, -0.16), at(f, r, 0.16), at(f, -r, 0.16)], y - 0.2, y + 0.22)
-  for (const e of [-1, 1]) block(w, rectOf(sub(f, e * (r - 0.05), 0, 0.12, 0.24)), y + 0.1, y + 0.5)
 }
 
 // —————————————————————— 寺院的堂、回廊，神社 ——————————————————————

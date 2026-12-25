@@ -6,12 +6,13 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, annulus, block, cap, circle, crenels, gable, hip, irimoya, parapet, prism, rectOf, ridgeBar, shade, skirt, sub, taper, tent, tube, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, annulus, at, block, cap, circle, crenels, gable, hip, irimoya, lathe, parapet, prism, rectOf, ridgeBar, shade, skirt, sub, taper, tent, tube, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
+import { house } from './houses'
 import { finial, hashOf, peristyle, terrace, type Site } from '../../../../render/town3d/kit'
-import { edgeFacing, type Group } from '../../../../render/town3d/groups'
-import { GILT, GREY_BRICK, LACQUER, MARBLE, PALACE_RED, ROOF, STONE_EAST, WHITEWASH, hex, pick, type Ctx } from '../../../../render/town3d/shared'
+import { type Group } from '../../../../render/town3d/groups'
+import { GILT, GREY_BRICK, LACQUER, MARBLE, PALACE_RED, ROOF, STONE_EAST, hex, pick, type Ctx } from '../../../../render/town3d/shared'
 
-/** 民居与一般厅堂的木色（门窗、柱） */
+/** 一般厅堂的木色（门窗、柱） */
 const WOOD = hex('#5e4334')
 /** 寺观的黄墙 */
 const OCHRE = hex('#c79b4d')
@@ -160,95 +161,6 @@ export function podium(c: Ctx, f: Frame, d: number, base: number, y: number, col
   w.c = col
   w.face = MAT.stone
   prism(w, rectOf(f, d), base, y)
-}
-
-// —————————————————————— 民居、大宅 ——————————————————————
-
-function house(c: Ctx, s: Site) {
-  const { w } = c
-  const { storey } = c.kit
-  const { b, f, fac, g1, base, tone, t2, t3 } = s
-  const large = b.kind === 'large'
-  const floors = Math.max(1, s.floors)
-  // 墙：青砖为主，一部分粉墙
-  const white = t2 < 0.3
-  const wm = white ? MAT.plaster : MAT.brick
-  const wallCol = white ? shade(WHITEWASH, 0.94 + t3 * 0.08) : pick(GREY_BRICK, t3)
-  const roofCol = pick(ROOF.grey, tone)
-  w.roofFace = MAT.tileEast
-  w.roofTh = 0.3
-  w.gableFace = wm
-  w.soffit = MAT.rafter
-  const top = g1 + floors * storey * (large ? 1 : 0.9)
-  // 进深、面宽都在十三米以上的宅地（邸店、大宅）：一栋大屋顶会高出十多米，改成四面围合的合院
-  if (floors === 1 && f.b >= 6.5 && b.poly.length <= 6) return courtyard(c, s, wallCol, wm, roofCol, top)
-  // 正面（开门的一面）是木装修：平房是通间的槅扇，楼房底层是铺面
-  const front = (i: number) => (i === fac.door ? (floors > 1 ? { face: wm | WIN | DOOR, style: STYLE.shop } : { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD }) : null)
-  w.c = wallCol
-  w.face = wm | WIN
-  walls(w, b.poly, base, top, { win: fac.win, door: fac.door, alt: fac.door >= 0 ? front : undefined })
-  if (large && f.b >= 4.6 && f.a > f.b * 1.15) {
-    const r = irimoya(w, f, top, 0.64, 1.1, roofCol, wallCol, 'curved', { upturn: 0.3, ribs: 0.13 })
-    ridgeBar(w, f, r.r, r.yr, 0.3, shade(roofCol, 0.8))
-    return
-  }
-  // 硬山：两山出际很小
-  gable(w, f, top, 0.58 + t2 * 0.08, large ? 0.85 : 0.65, roofCol, wallCol, 'curved', 0.3)
-}
-
-/**
- * 合院：后面的正房最高最深，两侧厢房次之，临街的倒座最矮；各自硬山两坡，围出当中的院子。
- * 临街的墙只在倒座当中开门，朝院子的一面开窗与槅扇
- */
-function courtyard(c: Ctx, s: Site, wallCol: RGB, wm: number, roofCol: RGB, top: number) {
-  const { w } = c
-  const { b, f, fac, base, t2 } = s
-  // 正面朝向：开门那面墙（没有门时取 −v）
-  let n: [number, number] = [-f.v[0], -f.v[1]]
-  if (fac.door >= 0) {
-    const p = b.poly[fac.door]
-    const q = b.poly[(fac.door + 1) % b.poly.length]
-    n = [(p[0] + q[0]) / 2 - f.c[0], (p[1] + q[1]) / 2 - f.c[1]]
-  }
-  const alongV = Math.abs(n[0] * f.v[0] + n[1] * f.v[1]) >= Math.abs(n[0] * f.u[0] + n[1] * f.u[1])
-  // F：u 横向，v 指向正面（保持左右手系：转 90° 或 180°）
-  let F: Frame = alongV ? f : turned(f)
-  if (n[0] * F.v[0] + n[1] * F.v[1] < 0) F = { ...F, u: [-F.u[0], -F.u[1]], v: [-F.v[0], -F.v[1]] }
-  const A = F.a
-  const B = F.b
-  const d = clamp(Math.min(A, B) * 0.34, 4.2, 7.5)
-  const k = 0.58 + t2 * 0.06
-  w.roofFace = MAT.tileEast
-  w.gableFace = wm
-  w.soffit = MAT.rafter
-  /** 一栋房：r 为房的框（u 沿屋脊），朝院子开窗槅扇，临街的一面按 door 开门 */
-  const range = (r: Frame, y: number, street: boolean) => {
-    const ring = rectOf(r)
-    const inner = edgeFacing(ring, [F.c[0] - r.c[0], F.c[1] - r.c[1]])
-    const outer = (inner + 2) % 4
-    w.c = wallCol
-    w.face = wm | WIN
-    walls(w, ring, base, y, {
-      win: ring.map((_, i) => i === inner),
-      door: street ? outer : -1,
-      alt: (i) => (i === inner ? { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD } : null),
-    })
-    w.roofTh = 0.28
-    const g = gable(w, r, y, k, 0.6, roofCol, wallCol, 'curved', 0.3)
-    ridgeBar(w, r, r.a + 0.1, g.yr, 0.26, shade(roofCol, 0.8))
-  }
-  // 正房（后）、倒座（前）：屋脊沿 u
-  range(sub(F, 0, -(B - d / 2), A, d / 2), top + 0.6, false)
-  const df = d * 0.8
-  range(sub(F, 0, B - df / 2, A, df / 2), top - 0.3, true)
-  // 厢房：屋脊沿 v，夹在正房与倒座之间
-  const ds = d * 0.82
-  const len = (2 * B - d - df) / 2
-  if (len > 1.5)
-    for (const sd of [-1, 1]) {
-      const sf = sub(F, sd * (A - ds / 2), (B - df - (B - d)) / 2, ds / 2, len)
-      range(turned(sf), top, false)
-    }
 }
 
 // —————————————————————— 寺观的殿、祠庙 ——————————————————————
@@ -516,6 +428,7 @@ function civic(c: Ctx, s: Site, palace: boolean, role: string | undefined) {
     return
   }
   if (palace) return gateTower(c, s, true, role === 'corner' ? 9.5 : 10.5)
+  if (s.use.mark === 'tavern' && f.b > 3) return tavern(c, s)
   // 酒楼、戏台一类：两层的楼，腰檐与歇山顶
   podium(c, f, 0.4, base, g1 + 0.45)
   hallEA(c, {
@@ -534,6 +447,86 @@ function civic(c: Ctx, s: Site, palace: boolean, role: string | undefined) {
     double: f.b >= 3.6,
     open: [true, true, true, true],
   })
+}
+
+/** 酒楼：三层的楼，层层腰檐与一圈木格栏杆的走廊，歇山顶，檐角挂灯笼 */
+function tavern(c: Ctx, s: Site) {
+  const { w } = c
+  const { f, g1, base, tone } = s
+  const roof = hashOf(tone, 5) > 0.7 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
+  const col = hashOf(tone, 3) > 0.35 ? LACQUER : shade(WOOD, 1.2)
+  podium(c, f, 0.4, base, g1 + 0.45)
+  const opt = { upturn: 0.35, ribs: 0.12 }
+  let y = g1 + 0.45
+  const n = f.b > 4 ? 3 : 2
+  const step = Math.min(0.9, f.b * 0.16)
+  for (let i = 0; i < n - 1; i++) {
+    const t: Frame = { ...f, a: f.a - step * i, b: f.b - step * i }
+    w.c = col
+    w.face = MAT.hall | WIN
+    w.style = STYLE.lattice
+    walls(w, rectOf(t), y, y + 3.3)
+    w.style = 0
+    w.roofFace = MAT.tileEast
+    w.roofTh = 0.24
+    w.soffit = MAT.rafter
+    skirt(w, t, y + 3.3, 1.1, step, y + 3.95, roof, 'curved', opt)
+    // 灯笼
+    for (const p of rectOf(t, 0.75)) {
+      w.c = hex('#b8372a')
+      w.face = MAT.lamp
+      lathe(w, p, y + 2.05, [[0.05, 0], [0.2, 0.1], [0.22, 0.28], [0.05, 0.42]], 8)
+    }
+    y += 3.95
+    // 上一层脚下的走廊栏杆
+    w.c = shade(col, 0.95)
+    w.face = MAT.lattice
+    const r = rectOf({ ...t, a: t.a - step + 0.45, b: t.b - step + 0.45 })
+    walls(w, r, y - 0.35, y + 0.55)
+    walls(w, [...r].reverse(), y - 0.35, y + 0.55)
+  }
+  const t: Frame = { ...f, a: f.a - step * (n - 1), b: f.b - step * (n - 1) }
+  hallEA(c, { f: t, y0: y - 0.1, col, roof, roofFace: MAT.tileEast, form: 'irimoya', wallH: 3.1, k: 0.64, over: 1.3, dg: 0, upturn: 0.45, ribs: 0.13, open: [true, true, true, true] })
+}
+
+/** 戏台：高台上三面敞开的歇山小殿，朱柱、额枋下的挂落，后墙隔出后台；f 的 v 朝观众 */
+export function stage(c: Ctx, s: Site, f: Frame) {
+  const { w } = c
+  const { g1, base, tone } = s
+  const y = g1 + 1.5
+  w.c = STONE_EAST
+  w.face = MAT.stone
+  prism(w, rectOf(f), base, y)
+  const A = f.a - 0.5
+  const B = f.b - 0.4
+  const top = y + 4.2
+  // 后台：后三分之一是砖墙的屋
+  const bk = sub(f, 0, -B * 0.62, A, B * 0.38)
+  w.c = LACQUER
+  w.face = MAT.hall | WIN
+  w.style = STYLE.lattice
+  walls(w, rectOf(bk), y, top)
+  w.style = 0
+  w.c = LACQUER
+  w.face = MAT.plain
+  for (const x of [-1, -0.42, 0.42, 1]) for (const t of [1, 0.2]) if (t === 1 || Math.abs(x) === 1) tube(w, at(f, x * (A - 0.2), t * (B - 0.2)), 0.2, 0.18, y, top, 8)
+  // 额枋一圈与两侧的矮栏
+  w.face = MAT.hall
+  block(w, rectOf({ ...f, a: A, b: B }), top - 0.55, top)
+  w.face = MAT.lattice
+  for (const x of [-1, 1]) block(w, rectOf(sub(f, x * (A - 0.2), B * 0.4, 0.04, B * 0.58)), y, y + 0.75)
+  const roof = hashOf(tone, 5) > 0.5 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
+  w.roofFace = MAT.tileEast
+  w.roofTh = 0.28
+  w.soffit = MAT.rafter
+  w.gableFace = MAT.plaster
+  const r = irimoya(w, { ...f, a: Math.max(A, B), b: Math.min(A, B), ...(A < B ? { u: f.v, v: [-f.u[0], -f.u[1]] as [number, number] } : {}) }, top, 0.68, 1.5, roof, LACQUER, 'curved', { upturn: 0.8, ribs: 0.16 })
+  ridgeBar(w, A < B ? turned({ ...f, a: A, b: B }) : f, r.r, r.yr, 0.4, shade(roof, 0.78))
+  for (const x of [-1, 1]) {
+    w.c = hex('#b8372a')
+    w.face = MAT.lamp
+    lathe(w, at(f, x * A * 0.42, B + 0.35), top - 1.5, [[0.06, 0], [0.26, 0.14], [0.28, 0.36], [0.06, 0.52]], 8)
+  }
 }
 
 // —————————————————————— 塔、亭 ——————————————————————
