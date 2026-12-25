@@ -1,11 +1,14 @@
 /**
  * 伊斯兰的民居：按水土分几种地方做法——波斯的土坯（屋顶成片的小穹顶与筒拱、风塔）、马格里布的白墙与内院、
  * 黎凡特的石砌（缓坡陶瓦、券窗）、希贾兹的高白楼（成组的木格挑楼、梯形垛口）；一座城以一种为主。
+ * 平顶的房子有的一头多起一层，另一头留作露台，几重平顶高低错落。
  * 铺子有篷布与拱顶，工匠有窑与烟囱，屋顶上有凉棚、楼梯间与晾着的布。纯函数，在 Worker 中运行
  */
 import { MAT, STYLE, WIN, annulus, at, block, cap, crenels, dome, flat, gable, hip, lathe, leanTo, parapet, prism, rectOf, shade, sub, tube, turned, walls, wallsInward, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { hashOf, type Site } from '../../../../render/town3d/kit'
-import { awning, drying, edgeFrame, oriel, outerStair, stack } from '../../../../render/town3d/parts'
+import { awning, drying, edgeFrame, knee, opened, oriel, outerStair, partOf, split, stack } from '../../../../render/town3d/parts'
+import { Yard } from '../../../../render/town3d/yards'
+import { atrium } from './yard'
 import { EARTH, LIME, ROOF, TIMBER, hex, pick, weigh, type Ctx, type TownLook } from '../../../../render/town3d/shared'
 
 /** 石灰抹面的墙色 */
@@ -54,22 +57,46 @@ export function flatWithCourt(c: Ctx, f: Frame, top: number, floor: number, wall
   cap(w, r, floor)
 }
 
-export function house(c: Ctx, s: Site) {
+const regionOf = (c: Ctx, tone: number): Region => (hashOf(tone, 20) < 0.8 ? region(c.town) : weigh<Region>({ persia: 2, maghreb: 2, levant: 1 }, hashOf(tone, 21)))
+/** 沙盘上的层数：希贾兹的楼有的再加一层 */
+const floorsOf = (c: Ctx, { b, floors, tone }: Site) => Math.max(1, floors) + (floors > 1 && b.kind !== 'large' && hashOf(tone, 22) > 0.4 && regionOf(c, tone) === 'hijaz' ? 1 : 0)
+/** 错落的平顶：一头比另一头高一层。高的一头几层；不错落时为 0 */
+function raised({ b, f, floors, tone }: Site): number {
+  if ((f.b >= 4 && f.a >= 5) || b.poly.length !== 4 || f.a <= 2.9 || f.b <= 1.7 || hashOf(tone, 71) >= 0.4) return 0
+  return Math.max(1, floors) + (floors > 1 && hashOf(tone, 74) < 0.6 ? 0 : 1)
+}
+const topOf = (c: Ctx, s: Site) => s.g1 + floorsOf(c, s) * c.kit.storey + (s.b.kind === 'large' ? 0.6 : 0) + knee(s.tone) * 0.7
+/** 主体的墙顶（TownKit.eave） */
+export const eave = (c: Ctx, s: Site) => topOf(c, { ...s, floors: raised(s) || s.floors })
+
+export function house(c: Ctx, s: Site, whole = true) {
   const { w } = c
   const { storey } = c.kit
   const { b, f, fac, g0, g1, base, tone, t2, t3, t4, use } = s
   const large = b.kind === 'large'
   const h = (k: number) => hashOf(tone, k)
-  const local = region(c.town)
-  const R: Region = h(20) < 0.8 ? local : weigh<Region>({ persia: 2, maghreb: 2, levant: 1 }, h(21))
+  const R = regionOf(c, tone)
   const trade = use.trade
-  let floors = Math.max(1, s.floors)
-  if (R === 'hijaz' && !large && floors > 1 && h(22) > 0.4) floors++
+  // 错落的平顶：一头高一层，朝露台的一面开窗
+  const up = whole ? raised(s) : 0
+  if (up) {
+    const near = h(72) > 0.5
+    const t = 0.42 + h(73) * 0.2
+    const parts = split(b.poly, fac, f.u, near ? t : 1 - t)
+    if (parts) {
+      const [hi, lo] = near ? parts : [parts[1], parts[0]]
+      if (hi.fac.door >= 0) lo.fac.door = -1
+      house(c, partOf(s, opened(hi, near ? f.u : [-f.u[0], -f.u[1]]), up), false)
+      house(c, partOf(s, lo, up - 1), false)
+      return
+    }
+  }
+  const floors = floorsOf(c, s)
   const adobe = R === 'persia' ? t2 < 0.82 : R === 'maghreb' ? t2 < 0.3 : R === 'hijaz' ? false : t2 < 0.12
   const stone = R === 'levant' && !adobe && h(23) < 0.72
   const wm = adobe ? MAT.adobe : stone ? MAT.stone : MAT.plaster
   const wallCol = adobe ? pick(EARTH, t3) : stone ? pick(LIMESTONE, t3) : R === 'maghreb' || R === 'hijaz' ? (h(24) > 0.82 ? pick(TINT, t3) : shade(LIME, 0.93 + t3 * 0.07)) : pick(WALL, t3)
-  const top = g1 + floors * storey + (large ? 0.6 : 0)
+  const top = topOf(c, s)
   w.c = wallCol
   w.face = wm | WIN
   walls(w, b.poly, base, top, fac)
@@ -95,7 +122,7 @@ export function house(c: Ctx, s: Site) {
       gable(w, q, top, 0.85, 0.02, shade(wallCol, 0.97), wallCol, 'barrel', 0)
     }
   } else {
-    const court: Frame | null = yard ? sub(f, f.a * (tone - 0.5) * 0.2, 0, f.a * 0.36, f.b * 0.36) : null
+    const court: Frame | null = yard ? sub(f, f.a * (tone - 0.5) * 0.2, 0, f.a * 0.46, f.b * 0.46) : null
     const par = R === 'hijaz' ? 1 : 0.55 + t4 * 0.35
     flatWithCourt(c, f, top, g1 + 0.05, wallCol, wm, par, court, floors > 1 || large)
     if (R === 'hijaz' || (large && h(27) > 0.5)) {
@@ -103,6 +130,7 @@ export function house(c: Ctx, s: Site) {
       w.face = wm
       crenels(w, f, top + par, 0.25, 0.42, 1.15)
     }
+    if (court) atrium(new Yard(w, court, g1 + 0.05, tone))
     roofscape(c, s, R, top, wallCol, wm, court)
     // 马格里布的大宅：院子四周一圈绿瓦的披檐
     if (court && R === 'maghreb' && (large || h(28) > 0.5)) {

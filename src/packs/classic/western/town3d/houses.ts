@@ -1,13 +1,15 @@
 /**
  * 西式的民居与大宅。先抽材料（look.ts），再按层数、行当、片区抽形制：
- * 两坡、半截四坡、四坡、折线屋面、高出屋面的山墙（阶梯、涡卷、直边）、正面升起的小山墙、主屋带矮翼、带角楼或塔的大宅、茅屋；
+ * 两坡、半截四坡、四坡、折线屋面、高出屋面的山墙（阶梯、涡卷、直边）、正面升起的小山墙、主屋带矮翼、
+ * 曲尺形的宅院、后坡拖长的盐盒屋、双脊并列的深宅、带角楼或塔的大宅、茅屋；
  * 行当落在附件上：铺面的篷布与招牌、客栈的外廊、商人的吊货梁、铁匠与面包房的大烟囱、皮匠与织工的晾晒阁楼。
  * 纯函数，在 Worker 中运行
  */
 import { area } from '../../../../settlement/geom'
 import { DOOR, MAT, STYLE, WIN, at, frameOf, gable, gableWall, growEdges, halfHip, hip, leanTo, leanToEnds, rectOf, shade, sub, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
 import { chimney, dormer, hashOf, soffitRing, type Site } from '../../../../render/town3d/kit'
-import { awning, boxDormer, coped, edgeFrame, gallery, hoist, oriel, outerStair, scrolled, sign, split, stack, stepped, turret } from '../../../../render/town3d/parts'
+import { awning, boxDormer, coped, edgeFrame, ell, gallery, hoist, knee, onEaves, oriel, outerStair, scrolled, sign, split, stack, stepped, turret, wingRoof } from '../../../../render/town3d/parts'
+import { edgeFacing } from '../../../../render/town3d/groups'
 import { ROOF, TIMBER, TIMBER_DARK, hex, pick, weigh, type Ctx } from '../../../../render/town3d/shared'
 import { COPING, dialect, infillOf, masonryOf, skin, type Skin } from './look'
 
@@ -66,17 +68,27 @@ function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, 
 /** 屋面坡度：同一座城大致相近，每栋略有出入 */
 const pitchOf = (c: Ctx, t: number) => (0.86 + t * 0.3) * dialect(c.town).steep
 
+const isRural = ({ use }: Site) => use.ward === 'farm' || use.ward === 'wild' || use.ward === 'suburb' || use.trade === 'peasant'
+/** 城外与贫户的矮屋：厚草顶 */
+function isCottage(c: Ctx, s: Site): boolean {
+  const { b, f, t4, use } = s
+  const poor = use.ward === 'slum' || use.trade === 'labourer'
+  return b.kind !== 'large' && s.floors <= 1 && f.b < 4.4 && !dialect(c.town).south && t4 > (isRural(s) ? 0.35 : poor ? 0.6 : 0.86)
+}
+/** floors 层的墙顶 */
+const topOf = (c: Ctx, s: Site, floors: number) => s.g1 + floors * c.kit.storey + knee(s.tone)
+/** 主体的墙顶（TownKit.eave） */
+export const eave = (c: Ctx, s: Site) => (isCottage(c, s) ? s.g1 + 2.55 : topOf(c, s, Math.max(1, s.floors)))
+
 export function house(c: Ctx, s: Site) {
   const { w } = c
   const { storey } = c.kit
-  const { b, f, fac, g0, g1, base, tone, t2, t3, t4, use } = s
+  const { b, f, fac, g0, g1, base, tone, t2, t3, use } = s
   const large = b.kind === 'large'
   const floors = Math.max(1, s.floors)
   const D = dialect(c.town)
-  const poor = use.ward === 'slum' || use.trade === 'labourer'
-  const rural = use.ward === 'farm' || use.ward === 'wild' || use.ward === 'suburb' || use.trade === 'peasant'
-  // 城外与贫户的矮屋：厚草顶
-  if (!large && floors === 1 && f.b < 4.4 && !D.south && t4 > (rural ? 0.35 : poor ? 0.6 : 0.86)) return cottage(c, s)
+  const rural = isRural(s)
+  if (isCottage(c, s)) return cottage(c, s)
   const rich = large || use.trade === 'merchant' || use.trade === 'lord' || use.trade === 'knight' || use.ward === 'noble' || use.ward === 'merchant'
   const sk = rich && !D.south ? skin(c, tone, { ...D.walls, clap: 0, stone: (D.walls.stone ?? 0) + 1.5, brick: (D.walls.brick ?? 0) + 1 }) : skin(c, tone)
   const rect = squareish(b.poly, f)
@@ -100,6 +112,8 @@ export function house(c: Ctx, s: Site) {
         h(32),
       )
 
+  if (rect && compound(c, s, sk, form, k, rich, rural)) return
+
   // 分体：主屋带一截矮翼（矮一层，或是搭出去的披屋）；大宅也有一端升起一座方塔的
   if (rect && f.a > (large ? 5.5 : 4.2) && f.b > 2.2) {
     const tower = large && h(33) < 0.24 && f.a > 7
@@ -113,7 +127,7 @@ export function house(c: Ctx, s: Site) {
         body(c, s, sk, main.poly, main.fac, floors, form, k, rich)
         if (tower) {
           const tf = frameOf(small.poly, b.ridge)
-          const top = g1 + (floors + 1.25) * storey
+          const top = topOf(c, s, floors + 1.25)
           w.c = sk.wall
           w.face = infillOf(sk.wm) | WIN
           walls(w, small.poly, base, top, small.fac)
@@ -132,7 +146,7 @@ export function house(c: Ctx, s: Site) {
     for (let i = 0; i < 4; i++) {
       if (!fac.win[i] || !fac.win[(i + 3) % 4]) continue
       const p = b.poly[i]
-      const top = g1 + floors * storey
+      const top = topOf(c, s, floors)
       w.roofFace = MAT.slate
       turret(w, [p[0] + (f.c[0] - p[0]) * 0.05, p[1] + (f.c[1] - p[1]) * 0.05], Math.min(1.15, f.b * 0.28), g1 + storey + 0.3, top + 1.1, 3.4 + f.b * 0.3, sk.wall, sk.wm, ROOF.slate[1])
       break
@@ -149,7 +163,7 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
   const south = dialect(c.town).south
   const h = (n: number) => hashOf(tone, n)
   const f = frameOf(poly, b.ridge)
-  const top = g1 + floors * storey
+  const top = topOf(c, s, floors)
   const flatSite = g1 - g0 < 0.9
   const trade = use.trade
   const shopKeeper = trade === 'shopkeeper' || trade === 'baker' || trade === 'butcher' || trade === 'merchant' || use.ward === 'market' || use.ward === 'plaza'
@@ -264,6 +278,83 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
   if (!shop && !proj && floors >= 2 && flatSite && masonryOf(sk.wm) && door.a > 3.2 && h(61) > (south ? 0.62 : 0.9)) outerStair(w, door, -door.a + 0.3, -0.6, 0.9, g0, g1 + storey * 0.9, shade(sk.wall, 0.95))
 }
 
+/**
+ * 不止一个屋顶的宅子，都收在原来的占地里：
+ * 曲尺形（主屋临街，后面或侧前伸出一翼，其余是作院）、双脊（进深大的并排两道屋脊，中间一条天沟）、
+ * 盐盒屋（后坡一直拖到底层的檐口）。形制不合适时返回 false
+ */
+function compound(c: Ctx, s: Site, sk: Skin, form: Form, k: number, rich: boolean, rural: boolean): boolean {
+  const { w } = c
+  const { b, f, fac, g1, base, tone } = s
+  if (fac.door < 0) return false
+  const h = (n: number) => hashOf(tone, n)
+  const floors = Math.max(1, s.floors)
+  const front = edgeFrame(b.poly, fac.door)
+  const long = onEaves(front, f)
+  const depth = long ? f.b : f.a
+  const back: [number, number] = [-front.v[0], -front.v[1]]
+  const pick3 = h(80)
+  if (depth > 3.4 && front.a > 3 && pick3 < (rural || rich ? 0.46 : 0.26)) {
+    // 乡下的翼有一半朝前，围出屋前的场院；街上的都在后面
+    const forward = rural && fac.win.every(Boolean) && h(81) < 0.5
+    const dir = forward ? front.v : back
+    const parts = ell({ poly: b.poly, fac }, dir, Math.min(0.62, 4.9 / (2 * depth)), Math.min(0.5, (3.6 + h(82) * 1.2) / (2 * front.a)), h(83) > 0.5 ? 1 : -1)
+    if (parts) {
+      const { main, wing } = parts
+      const low = floors > 1 && h(84) < 0.55 ? floors - 1 : floors
+      if (forward) main.fac.door = -1
+      else wing.fac.door = -1
+      body(c, s, sk, main.poly, main.fac, floors, form === 'mansard' && depth < 4 ? 'gable' : form, k, rich)
+      const yw = topOf(c, s, low) + (low < floors ? 0.3 : -0.12)
+      const barn = !forward && low === 1 && h(85) < 0.4
+      w.c = barn ? shade(TIMBER, 1.08) : sk.wall
+      w.face = (barn ? MAT.board : sk.wm) | WIN
+      walls(w, wing.poly, base, yw, wing.fac)
+      w.gableFace = barn ? MAT.board : sk.wm
+      // 翼的屋脊垂直于主屋：里头一端伸进主屋的屋面，两顶相交成天沟
+      const roof = wingRoof(frameOf(wing.poly, b.ridge), dir, 1, frameOf(main.poly, b.ridge).b * 0.9)
+      w.gableWin = roof.b > 1.6 && !barn
+      w.gableStyle = STYLE.attic
+      gable(w, roof, yw, k * 0.97, 0.36, sk.roof, w.c)
+      w.gableWin = false
+      return true
+    }
+  }
+  if (f.b > 3.9 && floors > 1 && pick3 > 0.46 && pick3 < 0.72 && form !== 'mansard' && form !== 'hip') {
+    // 双脊：山墙朝街时成一对并肩的山尖
+    const parts = split(b.poly, fac, f.v, 0.5)
+    if (parts) {
+      const own = parts[0].fac.door >= 0 ? 0 : 1
+      parts.forEach((p, i) => {
+        if (i !== own) p.fac.door = -1
+        body(c, s, sk, p.poly, p.fac, floors, form, k * 1.08, rich)
+      })
+      return true
+    }
+  }
+  if (f.b > 3 && form === 'gable' && pick3 > 0.72 && long) {
+    // 盐盒屋：后面一条矮屋接着主坡往下拖
+    const parts = split(b.poly, fac, back, 0.68)
+    if (!parts) return false
+    const [main, rear] = parts
+    rear.fac.door = -1
+    const top = topOf(c, s, floors)
+    const d = depth * 2 * 0.32
+    const lo = Math.max(g1 + 2.1, top - 0.1 - d * k)
+    if (top - lo < 0.5) return false
+    body(c, s, sk, main.poly, main.fac, floors, 'gable', k, rich)
+    const e = edgeFrame(rear.poly, edgeFacing(rear.poly, back))
+    const lf = sub(e, 0, -d / 2, e.a, d / 2)
+    w.c = sk.wall
+    w.face = sk.wm | WIN
+    walls(w, rear.poly, base, lo, rear.fac)
+    leanToEnds(w, lf, lo, top - 0.1, lo, sk.wall, sk.wm)
+    leanTo(w, lf, top - 0.1, lo, 0.35, sk.roof, 0.24)
+    return true
+  }
+  return false
+}
+
 /** 搭在主屋一端的披屋：单坡，高的一边靠着主屋；end 为它在主屋的哪一端（框的 ∓u） */
 function lean(c: Ctx, s: Site, sk: Skin, part: { poly: Site['b']['poly']; fac: Site['fac'] }, end: number) {
   const { w } = c
@@ -286,7 +377,7 @@ function lean(c: Ctx, s: Site, sk: Skin, part: { poly: Site['b']['poly']; fac: S
 /** 茅屋：低矮的墙，厚草顶（两坡、半截四坡、四坡），一头常带牲口棚 */
 function cottage(c: Ctx, s: Site) {
   const { w } = c
-  const { b, f, fac, g1, base, tone, t2 } = s
+  const { b, f, fac, base, tone, t2 } = s
   const D = dialect(c.town)
   const sk = skin(c, tone, { timber: 2, plaster: 4, stone: (D.walls.stone ?? 0) > 2 ? 5 : 1.5, clap: (D.walls.clap ?? 0) > 1 ? 3 : 0.6 })
   const wm = sk.wm === MAT.timber ? MAT.plaster : sk.wm
@@ -294,7 +385,7 @@ function cottage(c: Ctx, s: Site) {
   w.roofFace = MAT.thatch
   w.roofTh = 0.44
   w.gableFace = wm
-  const top = g1 + 2.55
+  const top = eave(c, s)
   const k = 1.1 + t2 * 0.22
   const byre = f.a > 4.4 && squareish(b.poly, f) && hashOf(tone, 27) > 0.55 ? split(b.poly, fac, f.u, 0.64) : null
   w.c = sk.wall

@@ -8,6 +8,7 @@ import { islamic } from './buildings'
 import { flora } from './flora'
 import { gravePlot, ship } from './props'
 import { wall } from './works'
+import { yard } from './yard'
 
 export const kit: TownKit = {
   storey: 3.1,
@@ -29,5 +30,6 @@ export const kit: TownKit = {
     fountain: { sides: 8, kerb: 0.32, stone: hex('#d9d2c0'), rim: hex('#3d7f86'), jet: false },
   },
   flora,
+  yard,
   mini: { roof: 'flat', plan: 'organic', walls: ['#e0c9a0', '#d3b88c', '#eee4cf'], roofs: ['#cbb186', '#d9c39b'], landmark: 'dome', landmarkRoof: '#3f8f95', rampart: '#c0a077', size: [0.058, 0.052, 0.042] },
 }

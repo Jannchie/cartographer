@@ -8,6 +8,7 @@ import { eastern, stage } from './buildings'
 import { flora } from './flora'
 import { graveMarker, gravePlot, ship, stele } from './props'
 import { wall } from './works'
+import { yard } from './yard'
 
 export const kit: TownKit = {
   storey: 3.4,
@@ -35,5 +36,6 @@ export const kit: TownKit = {
     haystack: { foot: 0.9, body: 0.7, top: 1.6 },
   },
   flora,
+  yard,
   mini: { roof: 'hip', plan: 'grid', walls: ['#e6dfd0', '#c9b99c', '#b8573f'], roofs: ['#5b6067', '#666a6e', '#525960'], landmark: 'pagoda', landmarkRoof: '#4c5a58', rampart: '#9a8f80', size: [0.07, 0.05, 0.05] },
 }

@@ -8,6 +8,7 @@ import { wa } from './buildings'
 import { flora } from './flora'
 import { graveMarker, gravePlot, lantern, ship } from './props'
 import { wall } from './works'
+import { yard } from './yard'
 
 export const kit: TownKit = {
   storey: 3.4,
@@ -35,5 +36,6 @@ export const kit: TownKit = {
     herd: { len: 2, coats: [hex('#3a2e26'), hex('#6b4a30'), hex('#4a3527')] },
   },
   flora,
+  yard,
   mini: { roof: 'gable', plan: 'grid', walls: ['#8a7055', '#e2dccd', '#a08a6c'], roofs: ['#4a5057', '#565b61', '#6d5f4e'], landmark: 'keep', landmarkRoof: '#4d5f66', rampart: '#8c8a84', size: [0.064, 0.048, 0.05] },
 }

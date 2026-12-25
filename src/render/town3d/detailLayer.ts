@@ -104,6 +104,11 @@ const FRAG_BODY = /* glsl */ `
       float b = vnoise(vWorldD.zx * 17.0 + vWorldD.y * 9.0 + 5.0);
       vec3 fl = vSeedD < 0.35 ? vec3(0.55, 0.05, 0.05) : vSeedD < 0.7 ? vec3(0.6, 0.2, 0.32) : vec3(0.65, 0.5, 0.1);
       col = mix(col * (0.45 + 0.9 * a), fl, smoothstep(0.6, 0.68, b));
+    } else if (g > 9.5) {
+      // 菜叶、藤叶：成簇的深浅，靠下更暗
+      float a = vnoise(vWorldD.xz * 9.0 + vWorldD.y * 11.0);
+      float b = vnoise(vWorldD.zx * 23.0 + vWorldD.y * 19.0 + 3.0);
+      col *= 0.42 + 0.62 * a + 0.5 * b * fine;
     } else if (g > 8.5) {
       col *= 0.78 + 0.4 * vnoise(vec2(vD.x * 26.0, vD.z * 5.0) + vSeedD);
     } else col *= 0.92 + 0.14 * n;

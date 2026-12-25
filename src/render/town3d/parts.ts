@@ -5,8 +5,9 @@
  */
 import { lerpP, type P } from '../../settlement/geom'
 import { edgeFacing, mid } from './groups'
-import { DOWN, MAT, STYLE, UP, WIN, at, block, cap, cone, gable, lathe, leanTo, prism, rectOf, shade, sub, taper, tube, turned, v3, wall1, walls, type Frame, type RGB, type Writer } from './mesh'
+import { DOWN, MAT, STYLE, UP, WIN, at, block, cap, cone, frameOf, gable, lathe, leanTo, prism, rectOf, shade, sub, taper, tube, turned, v3, wall1, walls, type Frame, type RGB, type Writer } from './mesh'
 import type { Facade } from './facade'
+import { hashOf, type Site } from './kit'
 import { STONE, TIMBER_DARK } from './shared'
 
 /** 多边形第 k 面墙的框：v 为外法线，b 为 0 */
@@ -22,8 +23,14 @@ export function edgeFrame(poly: P[], k: number): Frame {
   return { c, u, v: [-u[1], u[0]], a: L / 2, b: 0 }
 }
 
+/** 一块平面连同它各面墙的开窗开门 */
+export interface Part {
+  poly: P[]
+  fac: Facade
+}
+
 /** 四边形沿长边在 t（0 ~ 1，自框的 −u 端量起）处切成两块；fac 随之分开，切口的墙不开窗。不是四边形时返回 null */
-export function split(poly: P[], fac: Facade, u: P, t: number): { poly: P[]; fac: Facade }[] | null {
+export function split(poly: P[], fac: Facade, u: P, t: number): Part[] | null {
   if (poly.length !== 4) return null
   // 找与 u 最平行的一对边：k 与 k + 2
   const par = (k: number) => {
@@ -45,6 +52,70 @@ export function split(poly: P[], fac: Facade, u: P, t: number): { poly: P[]; fac
   if (door === 1) one.fac.door = -1
   else if (door === 3) two.fac.door = -1
   return fwd ? [one, two] : [two, one]
+}
+
+/** 朝着 d 的那面墙开窗；door 为真时门也改开在这里（切掉前面一截之后，露出来的墙） */
+export function opened(p: Part, d: P, door = false): Part {
+  const k = edgeFacing(p.poly, d)
+  return { poly: p.poly, fac: { win: p.fac.win.map((x, i) => x || i === k), door: door ? k : p.fac.door } }
+}
+
+/** 把建筑换成它的一块：框、墙随之改变，其余（色调、行当）不变 */
+export const partOf = (s: Site, p: Part, floors = s.floors): Site => ({ ...s, b: { ...s.b, poly: p.poly }, f: frameOf(p.poly, s.b.ridge), fac: p.fac, floors })
+
+/** 墙高在整层之外多出来的一截（米）：有的人家檐口压着窗楣，有的带半层的阁楼，一排房子的檐口才不在一条线上 */
+export function knee(tone: number): number {
+  const t = hashOf(tone, 70)
+  return t < 0.3 ? 0 : t < 0.72 ? (t - 0.3) * 1.1 : 0.55 + (t - 0.72) * 1.9
+}
+
+/**
+ * 曲尺形平面：沿 d 的方向（朝主屋以外）在 t 处切开，靠里的一条是主屋，外侧只留一头的翼（占横向的 w），其余空出作院。
+ * side 为翼在哪一头（框的 ∓u）。不是四边形时返回 null
+ */
+export function ell(p: Part, d: P, t: number, w: number, side: number): { main: Part; wing: Part } | null {
+  const a = split(p.poly, p.fac, d, t)
+  const u: P = [d[1], -d[0]]
+  const b = a && split(a[1].poly, a[1].fac, u, side < 0 ? w : 1 - w)
+  if (!b) return null
+  const wing = side < 0 ? b[0] : b[1]
+  return { main: opened(a[0], d), wing: opened(wing, [-u[0] * side, -u[1] * side]) }
+}
+
+/** 墙 e 是不是在框 f 的檐面（长边）一侧；否则是山面 */
+export const onEaves = (e: Frame, f: Frame) => Math.abs(e.v[0] * f.v[0] + e.v[1] * f.v[1]) > 0.7
+
+/** 翼的屋顶框：屋脊沿 d（主屋朝外的方向），里头一端再伸进主屋的屋面（自己半宽的 k 倍，不超过 max 米），两顶相交成天沟 */
+export function wingRoof(f: Frame, d: P, k: number, max = Infinity): Frame {
+  const r = Math.abs(f.u[0] * d[0] + f.u[1] * d[1]) > 0.7 ? f : turned(f)
+  const n = Math.min(max, r.b * k)
+  return sub(r, ((r.u[0] * d[0] + r.u[1] * d[1] > 0 ? -1 : 1) * n) / 2, 0, r.a + n / 2, r.b)
+}
+
+/** 正面凹进 d 米做成前廊：返回后退的主体（门开在凹进的墙上）与廊的框（v 朝外） */
+export function recess(p: Part, d: number): { main: Part; f: Frame } | null {
+  if (p.fac.door < 0) return null
+  const e = edgeFrame(p.poly, p.fac.door)
+  const k = p.fac.door
+  const q = edgeFrame(p.poly, (k + 1) % p.poly.length)
+  const a = split(p.poly, p.fac, e.v, 1 - d / (2 * q.a))
+  return a && { main: opened(a[0], e.v, true), f: sub(e, 0, -d / 2, e.a, d / 2) }
+}
+
+/** 前廊：木地板、一排廊柱、柱头的横枋与单坡的廊顶；y0 为埋脚的高度，g 为廊下的楼面，hi、lo 为廊顶靠墙与檐口处的高度 */
+export function porch(w: Writer, f: Frame, y0: number, g: number, hi: number, lo: number, roof: RGB, wood: RGB, deck: RGB, deckFace: number) {
+  w.c = deck
+  w.face = deckFace
+  block(w, rectOf(f), y0, g)
+  w.c = wood
+  w.face = MAT.plain
+  const n = Math.max(2, Math.round((f.a * 2) / 2.5))
+  for (let i = 0; i <= n; i++) walls(w, rectOf(sub(f, -f.a + 0.12 + ((f.a * 2 - 0.24) * i) / n, f.b - 0.12, 0.08, 0.08)), g, lo)
+  block(w, rectOf(sub(f, 0, f.b - 0.12, f.a, 0.06)), lo - 0.24, lo - 0.02)
+  const th = w.roofTh
+  w.roofTh = Math.min(th, 0.16)
+  leanTo(w, f, hi, lo, 0.35, roof, 0.12)
+  w.roofTh = th
 }
 
 // —————————————————————— 山墙的剖面（gableWall 的 pts） ——————————————————————

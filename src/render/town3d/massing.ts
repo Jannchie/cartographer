@@ -9,8 +9,9 @@ import { buildingPalette, dioramaOf, type SettleStyleId } from '../../settlement
 import type { Settlement, Wall } from '../../settlement/types'
 import { NEVER, Writer, type TownChunk } from './mesh'
 import { facades } from './facade'
+import { yards } from './yards'
 import { building } from './buildings'
-import { cityWall, enclosure, roadIndex, type WCtx } from './works'
+import { builtIndex, cityWall, enclosure, roadIndex, type WCtx } from './works'
 import { crossing, moatBridge } from './bridges'
 import { boat, pier } from './harbor'
 import { fieldProps, landmarkProp, propBuilding, propIndex, rock, wonder } from './props'
@@ -79,6 +80,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     st,
     water: waterSampler(st.terrain),
     road: roadIndex(st),
+    built: builtIndex(st.buildings.filter((b) => b.kind !== 'torii' && (life.get(b)?.died ?? Infinity) === Infinity).map((b) => b.poly)),
   }
   const setLife = (x: object) => {
     const l = life.get(x)
@@ -155,6 +157,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     setLife(f)
     fieldProps(c, f)
   }
+  yards(c, life, within, setLife)
   const chunks = w.finish()
   const trees = treeInstances(st, life, c.H)
   return { chunks, trees, detail: detail.finish(), terrain: terrainMesh(st, life), tris: chunks.reduce((s, k) => s + k.ids.length, 0), ms: performance.now() - t0 }

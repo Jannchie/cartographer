@@ -6,7 +6,7 @@
  * 转角斜接，墙顶随地形起伏，墙脚埋入地下，不留缝。墙圈统一成"左手法线朝外"的走向，截面的正偏移就是城外一侧。
  */
 import { addTo } from '../../gen/util'
-import { signedArea, type P } from '../../settlement/geom'
+import { BoxGrid, type BBox, bboxOf, lerpP, pointInPoly, segDist, signedArea, type P } from '../../settlement/geom'
 import type { Settlement, Wall } from '../../settlement/types'
 import { MAT, hip, mixRGB, shade, type Frame, type RGB } from './mesh'
 import { STONE, TILE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx, type Height } from './shared'
@@ -23,6 +23,8 @@ export interface WCtx extends Ctx {
   water: Height
   /** 离 p 最近的道路：距离（到中线）、垂足、路宽与走向；reach 米内没有路返回 null */
   road: (p: P, reach: number) => { d: number; q: P; width: number; dir: P } | null
+  /** 离 p 不到 m 米（不超过 2.4 米）的（如今还在的）房子：屋墙上离 p 最近的点，没有返回 null */
+  built: (p: P, m: number) => P | null
 }
 
 /** 路网的一段：起点、走向向量与长度平方、包围盒 */
@@ -77,6 +79,35 @@ export function roadIndex(st: Settlement): WCtx['road'] {
     const { a, dx, dz, L2, width } = best
     const L = Math.sqrt(L2)
     return { d: bd, q: [a[0] + dx * bt, a[1] + dz * bt], width, dir: [dx / L, dz / L] }
+  }
+}
+
+/** 占地查询最远看多远（米） */
+const NEAR = 2.4
+
+/** 房子的占地查询（m 不超过 NEAR） */
+export function builtIndex(list: P[][]): WCtx['built'] {
+  const grid = new BoxGrid<{ q: P[]; b: BBox }>(12)
+  for (const q of list) {
+    const b = bboxOf(q)
+    grid.add([b[0] - NEAR, b[1] - NEAR, b[2] + NEAR, b[3] + NEAR], { q, b })
+  }
+  return (p, m) => {
+    for (const { q, b } of grid.at(p)) {
+      if (p[0] < b[0] - m || p[0] > b[2] + m || p[1] < b[1] - m || p[1] > b[3] + m) continue
+      let bd = Infinity
+      let k = 0
+      let t = 0
+      for (let i = 0; i < q.length; i++) {
+        const s = segDist(p, q[i], q[(i + 1) % q.length])
+        if (s.d >= bd) continue
+        bd = s.d
+        k = i
+        t = s.t
+      }
+      if (bd < m || pointInPoly(p, q)) return lerpP(q[k], q[(k + 1) % q.length], t)
+    }
+    return null
   }
 }
 

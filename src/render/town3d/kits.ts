@@ -16,6 +16,7 @@ import type { ShipEnv } from './harbor'
 import type { TreeHabitat, TreeKind, TreeMix } from './vegetation'
 import type { StoneWall, WCtx, WallLook } from './works'
 import type { ArchShape, Ax } from './worksMesh'
+import type { YardKit } from './yards'
 
 /** 棚屋、仓房的做法 */
 export type ShedLook =
@@ -177,6 +178,8 @@ export interface TownKit {
   harbor: HarborKit
   props: PropsKit
   flora: FloraKit
+  /** 院子、屋后的园地与天井里摆的东西（见 yards.ts）；不给时空着 */
+  yard?: YardKit
   /** 世界沙盘上的微缩城镇；不给时用通用的样子 */
   mini?: MiniKit
 }

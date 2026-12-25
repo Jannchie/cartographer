@@ -16,8 +16,8 @@ type RGB = readonly [number, number, number]
 
 /** 实例的形状：长方体（缺朝下的一面）、半圆筒（沿局部 x，圆面朝局部 y） */
 export const SHAPE = { box: 0, roll: 1 } as const
-/** 细节的纹样（detailLayer.ts 的片元按它画） */
-export const GRAIN = { plain: 0, clay: 1, kawara: 2, slate: 3, shingle: 4, wood: 5, louver: 6, stone: 7, leaf: 8, straw: 9 } as const
+/** 细节的纹样（detailLayer.ts 的片元按它画）：leaf 是开着花的花箱，crop 是只有叶子的菜垄、藤叶与灌木 */
+export const GRAIN = { plain: 0, clay: 1, kawara: 2, slate: 3, shingle: 4, wood: 5, louver: 6, stone: 7, leaf: 8, straw: 9, crop: 10 } as const
 
 /** 每个实例的三段数据：位置与生卒（Float32 × 6）、四元数 + 半尺寸 + 可见距离（Int16 × 8）、颜色 + 纹样 + 种子（Uint8 × 8） */
 export const DET_F = 6

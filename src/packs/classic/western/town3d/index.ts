@@ -8,6 +8,7 @@ import { western } from './buildings'
 import { flora } from './flora'
 import { gravePlot, ship } from './props'
 import { wall } from './works'
+import { yard } from './yard'
 
 export const kit: TownKit = {
   storey: 3.1,
@@ -27,5 +28,6 @@ export const kit: TownKit = {
     well: { square: false, col: STONE, face: MAT.stone, roof: hex('#7a4a38'), roofFace: MAT.tile },
   },
   flora,
+  yard,
   mini: { roof: 'gable', plan: 'organic', walls: ['#e3d6bb', '#d9c6a3', '#cdbb9c'], roofs: ['#b1573b', '#a14a34', '#bd6a47'], landmark: 'spire', landmarkRoof: '#5d6a78', rampart: '#a8a094', size: [0.064, 0.05, 0.066] },
 }

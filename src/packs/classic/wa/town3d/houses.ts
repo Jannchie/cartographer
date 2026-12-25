@@ -1,13 +1,14 @@
 /**
  * 和式的民居：京町家（通面的格子、虫笼窗、卯建、暖帘）、土藏造的商家（黑漆喰或海鼠壁）、压石的板葺、
  * 茅葺的农家（寄栋、入母屋、合掌造、兜造）、武家屋敷，旅笼的二层回廊、酿酒屋的大仓与烟囱。
+ * 农家有的伸出一翼成曲家，平房有的在正面留出缘侧，近方的町屋一半山面临街（妻入），少数起二层。
  * 一座城以一两种为主，由气候与种子定。纯函数，在 Worker 中运行
  */
 import { clamp } from '../../../../gen/util'
 import { DOOR, MAT, STYLE, WIN, at, block, dome, frameOf, gable, gableWall, halfHip, hip, irimoya, lathe, leanTo, prism, rectOf, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { GRAIN, SHAPE } from '../../../../render/town3d/detail'
 import { hashOf, pent, type Site } from '../../../../render/town3d/kit'
-import { banner, coped, curtain, edgeFrame, gallery, split, stack } from '../../../../render/town3d/parts'
+import { banner, coped, curtain, edgeFrame, ell, gallery, knee, onEaves, opened, partOf, porch, recess, split, stack, wingRoof } from '../../../../render/town3d/parts'
 import { PLASTER, ROOF, STONE, TIMBER_DARK, WOOD_DARK, WOOD_WA, hex, pick, weigh, type Ctx, type TownLook } from '../../../../render/town3d/shared'
 
 /** 町家的墙色：白壁、土壁（聚乐、浅葱）与素木的板壁 */
@@ -16,10 +17,10 @@ const BOARD = ['#6f5640', '#5d4a3a', '#7d6249', '#4a4039'].map(hex)
 const NOREN: RGB[] = ['#2c4a72', '#7a2f2a', '#3f5a45', '#5a4632', '#d9d1bd'].map(hex)
 const BLACK = hex('#35322f')
 
-type Kind = 'machiya' | 'kura' | 'board' | 'farm' | 'gassho' | 'kabuto' | 'plain'
+type Town = 'machiya' | 'kura' | 'board' | 'plain'
 
 interface Dialect {
-  town: Partial<Record<Kind, number>>
+  town: Record<Town, number>
   /** 瓦顶的比例（其余是板葺） */
   tile: number
   steep: number
@@ -31,17 +32,53 @@ function dialect(t: TownLook): Dialect {
   return { town: { machiya: 3, kura: 3, plain: 3, board: 1.4 }, tile: 0.7, steep: 1 }
 }
 
-export function house(c: Ctx, s: Site) {
-  const { b, f, tone, t4, use } = s
-  const D = dialect(c.town)
-  const large = b.kind === 'large'
-  const floors = Math.max(1, s.floors)
-  const h = (k: number) => hashOf(tone, k)
+/** 形制：酿酒的仓、武家屋敷、茅葺的农家，其余按土地的习惯 */
+type Form = 'brewery' | 'yashiki' | 'thatch' | Town
+function formOf(c: Ctx, { b, f, floors, tone, t4, use }: Site): Form {
   const rural = use.trade === 'farmer' || use.ward === 'farm' || use.ward === 'wild' || use.ward === 'suburb'
-  if (use.trade === 'brewer' && f.b > 2.4) return kura(c, s, true)
-  if (large) return yashiki(c, s)
-  if (floors === 1 && f.b > 2.4 && t4 > (rural ? 0.35 : 0.84)) return thatch(c, s, D.steep > 1.1)
-  switch (weigh(D.town, h(30))) {
+  if (use.trade === 'brewer' && f.b > 2.4) return 'brewery'
+  if (b.kind === 'large') return 'yashiki'
+  if (floors <= 1 && f.b > 2.4 && t4 > (rural ? 0.35 : 0.84)) return 'thatch'
+  return weigh(dialect(c.town).town, hashOf(tone, 30))
+}
+/** 主体的墙顶（TownKit.eave） */
+export function eave(c: Ctx, s: Site, form = formOf(c, s)): number {
+  const floors = Math.max(1, s.floors)
+  const { storey } = c.kit
+  const k = knee(s.tone)
+  switch (form) {
+    case 'brewery':
+      return s.g1 + 6 + k * 0.7
+    case 'yashiki':
+      return s.g1 + floors * storey * 0.95
+    case 'thatch':
+      return s.g1 + 2.6
+    case 'machiya':
+      // 平房也做成"厨子二阶"：二层只有半人高
+      return s.g1 + (floors > 1 ? floors * storey * 0.86 : 4.35) + k * 0.5
+    case 'kura':
+      return s.g1 + (floors > 1 ? floors * storey * 0.9 : 4.6) + k * 0.7
+    case 'board':
+      return s.g1 + floors * storey * 0.84 + k * 0.5
+    case 'plain':
+      return s.g1 + floors * storey * 0.86 + k * 0.5
+  }
+}
+
+export function house(c: Ctx, s: Site) {
+  const { b, f, fac, tone } = s
+  const D = dialect(c.town)
+  const h = (k: number) => hashOf(tone, k)
+  const form = formOf(c, s)
+  // 妻入：山面临街。近方的平面才转得过来
+  if (form !== 'brewery' && form !== 'yashiki' && form !== 'thatch' && fac.door >= 0 && b.poly.length === 4 && f.a < f.b * 1.45 && h(72) < 0.5 && onEaves(edgeFrame(b.poly, fac.door), f)) s = { ...s, f: turned(f) }
+  switch (form) {
+    case 'brewery':
+      return kura(c, s, true)
+    case 'yashiki':
+      return yashiki(c, s)
+    case 'thatch':
+      return magariya(c, s, D.steep > 1.1)
     case 'machiya':
       return machiya(c, s, D)
     case 'kura':
@@ -98,8 +135,7 @@ function machiya(c: Ctx, s: Site, D: Dialect) {
   const floors = Math.max(1, s.floors)
   const tile = h(34) < D.tile
   const roof = tile ? pick(ROOF.kawara, tone) : pick(ROOF.shingle, tone)
-  // 平房也做成"厨子二阶"：二层只有半人高
-  const top = g1 + (floors > 1 ? floors * c.kit.storey * 0.86 : 3.4 + 0.95)
+  const top = eave(c, s, 'machiya')
   const wall = pick(WALL, t3)
   w.c = wall
   w.face = MAT.wa | WIN
@@ -133,9 +169,8 @@ function kura(c: Ctx, s: Site, brewery: boolean) {
   const { w } = c
   const { b, f, fac, g1, base, tone, t2 } = s
   const h = (k: number) => hashOf(tone, k)
-  const floors = Math.max(1, s.floors)
   const roof = pick(ROOF.kawara, tone)
-  const top = g1 + (brewery ? 6 : floors > 1 ? floors * c.kit.storey * 0.9 : 4.6)
+  const top = eave(c, s, brewery ? 'brewery' : 'kura')
   const v = h(36)
   const namako = v < 0.45
   const wall = !namako && v < 0.68 ? BLACK : PLASTER
@@ -186,8 +221,7 @@ function kura(c: Ctx, s: Site, brewery: boolean) {
 function board(c: Ctx, s: Site) {
   const { w } = c
   const { b, f, fac, g1, base, tone, t3 } = s
-  const floors = Math.max(1, s.floors)
-  const top = g1 + floors * c.kit.storey * 0.84
+  const top = eave(c, s, 'board')
   const wall = pick(BOARD, t3)
   const roof = shade(pick(ROOF.shingle, tone), 1.15)
   w.c = wall
@@ -223,17 +257,20 @@ function board(c: Ctx, s: Site) {
 /** 平常的町屋：真壁的白墙或板壁，瓦顶或板葺，主屋一侧常带一间矮屋 */
 function plain(c: Ctx, s: Site, D: Dialect) {
   const { w } = c
+  const h = (k: number) => hashOf(s.tone, k)
+  const long = s.fac.door >= 0 && onEaves(edgeFrame(s.b.poly, s.fac.door), s.f)
+  const engawa = s.floors <= 1 && long && s.f.b > 2.7 && s.g1 - s.g0 < 0.9 && h(73) < 0.5 ? recess({ poly: s.b.poly, fac: s.fac }, 1.2) : null
+  if (engawa) s = partOf(s, engawa.main)
   const { b, f, fac, g1, base, tone, t2, t3 } = s
-  const h = (k: number) => hashOf(tone, k)
   const floors = Math.max(1, s.floors)
   const tile = h(34) < D.tile
   const roof = tile ? pick(ROOF.kawara, tone) : pick(ROOF.shingle, tone)
   const clap = h(38) > 0.6
   const wall = clap ? pick(BOARD, t3) : pick(WALL, t3)
   const wm = clap ? MAT.clap : MAT.wa
-  const top = g1 + floors * c.kit.storey * 0.86
+  const top = eave(c, s, 'plain')
   const mass = (poly: Site['b']['poly'], fc: Site['fac'], y: number, fl: number) => {
-    const q = frameOf(poly, b.ridge)
+    const q = poly === b.poly ? f : frameOf(poly, b.ridge)
     const front = (i: number) => (i === fc.door ? (fl > 1 ? { face: MAT.wa | WIN | DOOR, style: STYLE.shop } : { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD_WA }) : null)
     w.c = wall
     w.face = wm | WIN
@@ -256,18 +293,46 @@ function plain(c: Ctx, s: Site, D: Dialect) {
     mass(parts[0].poly, parts[0].fac, top, floors)
     mass(parts[1].poly, parts[1].fac, top - (floors > 1 ? c.kit.storey * 0.8 : 0.6), Math.max(1, floors - 1))
   } else mass(b.poly, fac, top, floors)
+  // 缘侧：正面一道木地板的外廊
+  if (engawa) {
+    w.roofFace = tile ? MAT.tileEast : MAT.shingle
+    w.soffit = MAT.rafter
+    porch(w, engawa.f, s.base, g1 + 0.42, top - 0.05, top - 0.5, roof, WOOD_WA, shade(WOOD_WA, 1.2), MAT.board)
+    return
+  }
   if (!parts && (floors > 1 || t3 > 0.35)) hisashi(c, s, g1 + 2.75, roof, tile)
   trim(c, s, g1 + 2.3)
+}
+
+/** 曲家：茅葺的主屋一头向前伸出一翼（马厩、土间），两顶草顶相交；进深不够的只有主屋 */
+function magariya(c: Ctx, s: Site, snow: boolean) {
+  const { w } = c
+  const { b, f, fac, g1, base, tone } = s
+  const h = (k: number) => hashOf(tone, k)
+  const e = fac.door >= 0 ? edgeFrame(b.poly, fac.door) : null
+  const depth = e && onEaves(e, f) ? f.b : f.a
+  const parts = e && b.poly.length === 4 && depth > 3.6 && e.a > 3.2 && h(74) < 0.6 ? ell({ poly: b.poly, fac }, e.v, Math.min(0.64, 5.4 / (2 * depth)), Math.min(0.48, 3.7 / (2 * e.a)), h(75) > 0.5 ? 1 : -1) : null
+  if (!e || !parts) return thatch(c, s, snow)
+  const { main, wing } = parts
+  thatch(c, partOf(s, opened(main, e.v, true)), snow)
+  const y = g1 + 2.35
+  w.c = pick(BOARD, h(76))
+  w.face = MAT.clap | WIN
+  walls(w, wing.poly, base, y, wing.fac)
+  w.gableFace = MAT.board
+  w.roofFace = MAT.thatch
+  w.roofTh = 0.5
+  halfHip(w, wingRoof(frameOf(wing.poly, b.ridge), e.v, 0.9), y, 1, 0.5, pick(ROOF.thatch, tone), WOOD_WA, 0.45)
 }
 
 /** 茅葺的农家：寄栋、入母屋；雪国是合掌造（极陡的两坡，山面几层窗）与兜造（山面切开开窗） */
 function thatch(c: Ctx, s: Site, snow: boolean) {
   const { w } = c
-  const { b, f, fac, g1, base, tone, t3 } = s
+  const { b, f, fac, base, tone, t3 } = s
   const h = hashOf(tone, 41)
   const wall = h > 0.5 ? pick(BOARD, t3) : pick(WALL, t3)
   const wm = h > 0.5 ? MAT.clap : MAT.wa
-  const top = g1 + 2.6
+  const top = eave(c, s, 'thatch')
   w.c = wall
   w.face = wm | WIN
   walls(w, b.poly, base, top, { win: fac.win, door: fac.door, alt: (i) => (i === fac.door ? { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD_DARK } : null) })
@@ -310,7 +375,7 @@ function yashiki(c: Ctx, s: Site) {
   const floors = Math.max(1, s.floors)
   const roof = pick(ROOF.kawara, tone)
   const wall = pick(WALL, t3 * 0.5)
-  const top = g1 + floors * c.kit.storey * 0.95
+  const top = eave(c, s, 'yashiki')
   w.c = wall
   w.face = MAT.wa | WIN
   walls(w, b.poly, base, top, { win: fac.win, door: fac.door, alt: (i) => (i === fac.door ? { face: MAT.hall | WIN, style: STYLE.lattice, c: WOOD_WA } : null) })
