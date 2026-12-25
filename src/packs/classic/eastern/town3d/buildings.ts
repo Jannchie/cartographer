@@ -7,7 +7,7 @@
 import { clamp } from '../../../../gen/util'
 import { centroid } from '../../../../settlement/geom'
 import { MAT, STYLE, WIN, annulus, at, block, cap, circle, crenels, gable, hip, irimoya, lathe, parapet, prism, rectOf, ridgeBar, shade, skirt, sub, taper, tent, tube, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
-import { house } from './houses'
+import { house, region } from './houses'
 import { finial, hashOf, peristyle, terrace, type Site } from '../../../../render/town3d/kit'
 import { type Group } from '../../../../render/town3d/groups'
 import { GILT, GREY_BRICK, LACQUER, MARBLE, PALACE_RED, ROOF, STONE_EAST, hex, pick, type Ctx } from '../../../../render/town3d/shared'
@@ -15,7 +15,7 @@ import { GILT, GREY_BRICK, LACQUER, MARBLE, PALACE_RED, ROOF, STONE_EAST, hex, p
 /** 一般厅堂的木色（门窗、柱） */
 const WOOD = hex('#5e4334')
 /** 寺观的黄墙 */
-const OCHRE = hex('#c79b4d')
+const OCHRE = hex('#cfa866')
 
 export function eastern(c: Ctx, s: Site, _g: Group | null) {
   // 部件名：族.角色（palace.gate、temple.gallery……），宫城里的一律黄琉璃、朱墙
@@ -30,11 +30,11 @@ export function eastern(c: Ctx, s: Site, _g: Group | null) {
     case 'tower':
       return gateTower(c, s, false, 9)
     case 'keep':
-      return palaceHall(c, s, family === 'yamen' ? ROOF.glazeGreen : ROOF.glazeYellow)
+      return palaceHall(c, s, family !== 'yamen' ? ROOF.glazeYellow : c.capital ? ROOF.glazeGreen : pick(ROOF.grey, s.tone))
     case 'temple':
-      return temple(c, s, palace)
+      return role === 'library' ? library(c, s) : temple(c, s, palace, role === 'main')
     case 'hall':
-      return hallKind(c, s, palace, role)
+      return hallKind(c, s, palace, role, family)
     default:
       return civic(c, s, palace, role)
   }
@@ -69,6 +69,8 @@ export interface HallOpt {
   open?: boolean[]
   /** 山花与山墙的颜色 */
   gableCol?: RGB
+  /** 不开槅扇的几面墙的颜色（寺观的黄墙、红墙）；不给时同柱色 */
+  wallCol?: RGB
 }
 
 /** 一座殿：墙（或柱廊加退进的墙）、斗拱、屋顶；返回脊高 */
@@ -88,7 +90,8 @@ export function hallEA(c: Ctx, o: HallOpt): number {
   w.roofTh = 0.34
   w.gableFace = MAT.plaster
   const opt = { upturn: o.upturn, ribs: o.ribs }
-  const lattice: WallFac = { win: open, door: -1 }
+  const solid = o.wallCol
+  const lattice: WallFac = { win: open, door: -1, alt: solid && ((i) => (open[i] ? null : { face: MAT.plaster, style: 0, c: solid })) }
   const blind: WallFac = { win: [false, false, false, false], door: -1 }
   const body = (fw: Frame, ya: number, yb: number, fac: WallFac) => {
     w.c = o.col
@@ -165,13 +168,82 @@ export function podium(c: Ctx, f: Frame, d: number, base: number, y: number, col
 
 // —————————————————————— 寺观的殿、祠庙 ——————————————————————
 
-function temple(c: Ctx, s: Site, palace: boolean) {
+/**
+ * 寺观的墙色随一地的做法，全城一致：江南、徽州的佛寺黄墙，闽地、岭南红砖，其余朱墙。
+ */
+const templeWall = (c: Ctx): RGB => {
+  const r = region(c.town)
+  return r === 'jiangnan' || r === 'hui' ? OCHRE : LACQUER
+}
+
+/** 山门、院门：砖墙上三道（小的一道）券门，歇山顶；墙色随寺观 */
+function gateHall(c: Ctx, s: Site, col: RGB, roof: RGB) {
   const { w } = c
-  const { f, g1, base, tone, t3 } = s
+  const { f, g1, base } = s
+  const y0 = g1 + 0.35
+  podium(c, f, 0.45, base, y0)
+  const top = y0 + clamp(3 + f.b * 0.3, 3.3, 4.6)
+  w.c = col
+  w.face = MAT.plaster | WIN
+  w.style = STYLE.arcade
+  walls(w, rectOf(f), y0, top, { win: [true, false, true, false], door: -1 })
+  w.style = 0
+  // 檐下一道朱漆的额枋与斗拱
+  w.c = LACQUER
+  w.face = MAT.dougong
+  w.style = 3
+  walls(w, rectOf(f, 0.22), top, top + 0.45)
+  w.style = 0
+  w.roofFace = MAT.tileEast
+  w.roofTh = 0.28
+  w.soffit = MAT.rafter
+  w.gableFace = MAT.plaster
+  const up = clamp(f.b * 0.12, 0.25, 0.6)
+  if (f.b < 1.8) {
+    const r = gable(w, f, top + 0.45, 0.6, 0.8, roof, col, 'curved', 0.45)
+    ridgeBar(w, f, f.a + 0.25, r.yr, 0.3, shade(roof, 0.78))
+    return
+  }
+  const r = irimoya(w, f, top + 0.45, 0.62, 1.2, roof, LACQUER, 'curved', { upturn: up, ribs: 0.13 })
+  ridgeBar(w, f, r.r, r.yr, 0.36, shade(roof, 0.78))
+}
+
+/** 藏经阁：两层的楼，下层一圈腰檐，上层退进，四周平坐栏杆，歇山顶 */
+function library(c: Ctx, s: Site) {
+  const { w } = c
+  const { f, g1, base, tone } = s
+  const roof = pick(ROOF.grey, tone)
+  const col = LACQUER
+  const wallCol = templeWall(c)
+  const y0 = g1 + 0.7
+  podium(c, f, 0.8, base, y0)
+  const step = Math.min(1.1, f.b * 0.2)
+  const y1 = y0 + 3.9
+  w.c = col
+  w.face = MAT.hall | WIN
+  w.style = STYLE.lattice
+  walls(w, rectOf(f), y0, y1, { win: [true, false, true, false], door: -1, alt: (i) => (i % 2 ? { face: MAT.plaster, style: 0, c: wallCol } : null) })
+  w.style = 0
+  w.roofFace = MAT.tileEast
+  w.roofTh = 0.26
+  w.soffit = MAT.rafter
+  skirt(w, f, y1, 1.2, step, y1 + 0.75, roof, 'curved', { upturn: 0.4, ribs: 0.13 })
+  const t: Frame = { ...f, a: f.a - step, b: f.b - step }
+  w.c = shade(LACQUER, 0.95)
+  w.face = MAT.lattice
+  const r = rectOf(t, 0.45)
+  walls(w, r, y1 + 0.5, y1 + 1.5)
+  walls(w, [...r].reverse(), y1 + 0.5, y1 + 1.5)
+  hallEA(c, { f: t, y0: y1 + 0.6, col, wallCol, roof, roofFace: MAT.tileEast, form: 'irimoya', wallH: 3.3, k: 0.64, over: 1.5, dg: 0.55, upturn: 0.5, ribs: 0.15 })
+}
+
+function temple(c: Ctx, s: Site, palace: boolean, main: boolean) {
+  const { w } = c
+  const { f, g1, base, tone } = s
   if (Math.max(f.a, f.b) < 2.6) return miniShrine(c, s)
   const big = f.b >= 5.5
-  const glazed = palace || (c.capital && hashOf(tone, 4) > 0.55)
-  const roof = palace ? ROOF.glazeYellow : glazed ? (hashOf(tone, 5) > 0.5 ? ROOF.glazeGreen : ROOF.glazeYellow) : pick(ROOF.grey, tone)
+  // 屋面依等级：黄琉璃限于宫城，都城敕建大寺的正殿用绿琉璃，其余寺观祠庙一律青瓦
+  const roof = palace ? ROOF.glazeYellow : c.capital && main && big ? ROOF.glazeGreen : pick(ROOF.grey, tone)
   const ph = clamp(0.4 + f.b * 0.1, 0.5, 1.9)
   const y0 = g1 + ph
   if (big) terrace(w, f, 1.2 + f.b * 0.08, base, y0, g1, { rails: true, stairs: Math.min(f.a * 0.3, 4.5) })
@@ -181,7 +253,8 @@ function temple(c: Ctx, s: Site, palace: boolean) {
   hallEA(c, {
     f,
     y0,
-    col: palace ? PALACE_RED : t3 > 0.6 ? OCHRE : LACQUER,
+    col: palace ? PALACE_RED : LACQUER,
+    wallCol: palace ? PALACE_RED : templeWall(c),
     roof,
     roofFace: MAT.tileEast,
     form: f.a > f.b * 2.4 && big ? 'hip' : f.b < 3 ? 'gable' : 'irimoya',
@@ -191,7 +264,7 @@ function temple(c: Ctx, s: Site, palace: boolean) {
     dg: big ? 1.05 : f.b >= 3 ? 0.6 : 0,
     upturn: clamp(f.b * 0.09, 0.3, 0.9),
     ribs: f.b >= 3 ? clamp(f.b * 0.03, 0.13, 0.26) : 0,
-    double: f.b >= 8.5,
+    double: f.b >= (main ? 6 : 8.5),
     porch: f.b >= 6.5 ? 2.4 : 0,
     gableCol: palace ? PALACE_RED : LACQUER,
   })
@@ -216,18 +289,20 @@ function miniShrine(c: Ctx, s: Site) {
 
 // —————————————————————— 厅、廊、门、影壁 ——————————————————————
 
-function hallKind(c: Ctx, s: Site, palace: boolean, role: string | undefined) {
+function hallKind(c: Ctx, s: Site, palace: boolean, role: string | undefined, family: string) {
   const { f, g1, base, tone } = s
   if (role === 'screen' || f.b < 1.15) return screenWall(c, s, palace)
+  if (role === 'gate' && family !== 'yamen') return gateHall(c, s, palace ? PALACE_RED : templeWall(c), palace ? ROOF.glazeYellow : pick(ROOF.grey, tone))
   if (role === 'gallery' || (f.b < 2.5 && f.a > f.b * 2.6)) return gallery(c, f, base, g1, palace, tone)
   const roof = palace ? ROOF.glazeYellow : pick(ROOF.grey, tone)
-  const col = palace ? PALACE_RED : hashOf(tone, 3) > 0.5 ? LACQUER : shade(WOOD, 1.15)
+  const col = palace ? PALACE_RED : family || hashOf(tone, 3) > 0.5 ? LACQUER : shade(WOOD, 1.15)
   const ph = clamp(0.3 + f.b * 0.05, 0.35, 0.9)
   podium(c, f, 0.5, base, g1 + ph)
   hallEA(c, {
     f,
     y0: g1 + ph,
     col,
+    wallCol: family === 'temple' || family === 'sect' ? templeWall(c) : undefined,
     roof,
     roofFace: MAT.tileEast,
     form: f.b < 2.8 ? 'gable' : 'irimoya',
@@ -453,7 +528,7 @@ function civic(c: Ctx, s: Site, palace: boolean, role: string | undefined) {
 function tavern(c: Ctx, s: Site) {
   const { w } = c
   const { f, g1, base, tone } = s
-  const roof = hashOf(tone, 5) > 0.7 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
+  const roof = pick(ROOF.grey, tone)
   const col = hashOf(tone, 3) > 0.35 ? LACQUER : shade(WOOD, 1.2)
   podium(c, f, 0.4, base, g1 + 0.45)
   const opt = { upturn: 0.35, ribs: 0.12 }
@@ -515,7 +590,7 @@ export function stage(c: Ctx, s: Site, f: Frame) {
   block(w, rectOf({ ...f, a: A, b: B }), top - 0.55, top)
   w.face = MAT.lattice
   for (const x of [-1, 1]) block(w, rectOf(sub(f, x * (A - 0.2), B * 0.4, 0.04, B * 0.58)), y, y + 0.75)
-  const roof = hashOf(tone, 5) > 0.5 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
+  const roof = hashOf(tone, 5) > 0.85 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
   w.roofFace = MAT.tileEast
   w.roofTh = 0.28
   w.soffit = MAT.rafter
@@ -588,7 +663,7 @@ function pavilion(c: Ctx, s: Site, n: number, palace: boolean) {
   const ct = centroid(b.poly)
   const r = Math.min(f.a, f.b) / (n === 4 ? Math.SQRT1_2 : 1)
   const ph = n === 4 ? Math.atan2(f.u[1] + f.v[1], f.u[0] + f.v[0]) : Math.PI / n
-  const roof = palace ? ROOF.glazeYellow : hashOf(tone, 2) > 0.6 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
+  const roof = palace ? ROOF.glazeYellow : hashOf(tone, 2) > 0.9 ? ROOF.glazeGreen : pick(ROOF.grey, tone)
   const col = palace ? PALACE_RED : LACQUER
   w.c = palace ? MARBLE : STONE_EAST
   w.face = palace ? MAT.marble : MAT.stone
