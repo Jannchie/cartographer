@@ -1,0 +1,11 @@
+import puppeteer from 'puppeteer-core'
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const b = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--lang=zh-CN'] })
+const p = await b.newPage()
+await p.setViewport({ width: 1440, height: 900 })
+await p.goto('http://localhost:5190/#/settlement?seed=birch&population=6000&culture=western')
+await wait(8000)
+await p.evaluate(`(() => { window.__first = null; [...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[2].click(); const h = () => { const T = window.__town; if (!T) return setTimeout(h, 1); const post = T.post; const f = post.render; post.render = function (...a) { if (!window.__first) window.__first = T.renderer.info.programs.map((x) => x.id); return f.apply(this, a) } }; h() })()`)
+await wait(20000)
+console.log(await p.evaluate(`(() => { const s = new Set(window.__first); return window.__town.renderer.info.programs.map((x) => (s.has(x.id) ? '预 ' : '晚 ') + x.id + ' ' + x.name + ' ' + x.type + ' 用' + x.usedTimes + ' ' + (window.__town.renderer.getContext().getShaderSource(x.fragmentShader) ?? '').length) })()`))
+await b.close()

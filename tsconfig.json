@@ -11,5 +11,6 @@
     "isolatedModules": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "video", "scripts"]
+  "include": ["src", "video", "scripts"],
+  "exclude": ["scripts/_*"]
 }

@@ -1,0 +1,16 @@
+import puppeteer from 'puppeteer-core'
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const b = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--lang=zh-CN'] })
+const p = await b.newPage()
+p.on('pageerror', (e) => console.log('PAGEERR', String(e).slice(0, 300)))
+p.on('console', (m) => m.type() === 'error' && console.log('ERR', m.text().slice(0, 300)))
+await p.setViewport({ width: 1440, height: 900 })
+await p.goto('http://localhost:5190/#/world?seed=saffron&settlements=1')
+await wait(10000)
+const tab = (i: number) => p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
+const st = async (n: string) => console.log(n, await p.evaluate(`({ 加载层: !!document.querySelector('.stage .loading'), warming: window.__scene.warming, 帧: window.__scene.post.samples, 程序: window.__scene.renderer.info.programs.length })`))
+await tab(1); await wait(60); await tab(0); await wait(3000); await st('进去立刻切走')
+await tab(1); await wait(6000); await st('再进沙盘')
+for (let i = 0; i < 2; i++) { await p.evaluate(`[...document.querySelectorAll('button')].find((e) => e.offsetParent && e.innerText.trim() === '随机').click()`); await wait(500); await tab(0); await wait(300); await tab(1); await wait(16000); await st('换世界 ' + i) }
+await p.screenshot({ path: process.argv[2] })
+await b.close()
