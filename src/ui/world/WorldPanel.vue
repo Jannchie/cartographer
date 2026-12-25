@@ -128,14 +128,19 @@ const lookBase = computed(() => LOOKS.find((l) => l.id === ws.lookId)?.look ?? L
 const atlasSwatches = atlasStyles.all().map((th) => ({ id: th.id, name: th.name, desc: th.desc, paper: `rgb(${th.paper.join(',')})`, ink: th.ink }))
 // 晕滃线只在能画它的风格（航海图）里出现
 const hasHachure = computed(() => !!themeById(ws.atlasStyle).hachure)
-const atlasToggles = computed(() => [
-  { label: '注记', on: ws.atlasOpts.labels },
-  { label: '等高线', on: ws.atlasOpts.contours },
-  { label: '经纬网', on: ws.atlasOpts.graticule },
-  ...(hasHachure.value ? [{ label: '晕滃线', on: ws.atlasOpts.hachures, title: '用短线顺坡排出山体，晕渲随之减淡' }] : []),
+/** key 是图面选项；图饰单独存，没有 key */
+const atlasToggles = computed((): { label: string; on: boolean; title?: string; key?: keyof typeof ws.atlasOpts }[] => [
+  { label: '注记', on: ws.atlasOpts.labels, key: 'labels' },
+  { label: '等高线', on: ws.atlasOpts.contours, key: 'contours' },
+  { label: '经纬网', on: ws.atlasOpts.graticule, key: 'graticule' },
+  ...(hasHachure.value ? [{ label: '晕滃线', on: ws.atlasOpts.hachures, title: '用短线顺坡排出山体，晕渲随之减淡', key: 'hachures' as const }] : []),
   { label: '图饰', on: ws.ornaments, title: '标题框、指北针与图例（导出的图总是带着）' },
 ])
-const atlasKeys = computed(() => (hasHachure.value ? (['labels', 'contours', 'graticule', 'hachures'] as const) : (['labels', 'contours', 'graticule'] as const)))
+function toggleAtlas(i: number) {
+  const { key } = atlasToggles.value[i]
+  if (key) W.setAtlasOpt(key, !ws.atlasOpts[key])
+  else W.setOrnaments(!ws.ornaments)
+}
 const POLITICAL_OPTS = [
   { value: 'off', label: '无' },
   { value: 'realms', label: '国家' },
@@ -507,7 +512,7 @@ const found = computed(() => {
 
     <Section v-if="ws.mode === '2d'" v-show="ws.tab === 'look'">
       <Swatches :items="atlasSwatches" :model-value="ws.atlasStyle" @update:model-value="W.setAtlasStyle" />
-      <Legend :items="atlasToggles" @toggle="(i) => (i < atlasKeys.length ? W.setAtlasOpt(atlasKeys[i], !ws.atlasOpts[atlasKeys[i]]) : W.setOrnaments(!ws.ornaments))" />
+      <Legend :items="atlasToggles" @toggle="toggleAtlas" />
       <Field label="字体" title="地图注记的字体（导出的 SVG 同样引用）">
         <Seg :cols="3" :options="fontOpts" :model-value="ws.atlasFont" @update:model-value="W.setAtlasFont" />
       </Field>
