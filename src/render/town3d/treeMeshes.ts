@@ -1,25 +1,28 @@
 /**
  * 树的近景网格：每种树形三级（近、中、低），程序化搭出树干、枝与分团的树冠。不依赖 three.js。
  *
- * 做法取自建筑沙盘上的模型树：一根带分枝的树干，树冠是二三十个大小不一、表面起伏的团块（植绒海绵），
- * 大枝的梢头各一簇（一个大团带几个小团）。三级用同一套团块，只是细分不同（二十面体细分 2、1、0 次），轮廓一致。
+ * 一根带分枝的树干；树冠是二三十个大小不一、表面起伏的团块，大枝的梢头各一簇（一个大团带几个小团）。
+ * 团块（与针叶的一层层枝）只是暗的内芯，表面撒一层叶簇卡片：树冠的轮廓是参差的叶，不是光滑的球面。
+ * 三级用同一套团块，细分与卡片的大小、疏密不同，轮廓一致。
  * - 团块：细分二十面体按三维噪声起伏；整团埋在别的团块里的三角形剔掉
+ * - 卡片：贴着团块的表面、各歪一点的方片，片元按叶簇贴图（leafCards.ts）镂空；法线用所在处树冠面的，不用卡片自己的
  * - 法线：团块自身的法线向"自冠心向外"的方向靠拢，整棵树冠的明暗是一个体积而不是一堆小球
  * - 遮蔽：每个顶点向外打一组射线，被别的团块挡住的比例烘进顶点（团块之间的缝、冠底、内侧压暗）
- * 每顶点 8 字节：颜色 RGB 与是否自带颜色（树皮、叶鞘、果穗用顶点色，叶簇用实例的叶色）| 遮蔽、变化量、部位、梢度
+ * 每顶点 8 字节：颜色 RGB 与是否自带颜色（树皮、叶鞘、果穗用顶点色，叶簇用实例的叶色；卡片放贴图坐标与簇号）| 遮蔽、变化量、部位、梢度
  *（见 KIND 与 treeShader.ts）。
  * 尺寸以冠径为 1，外形与 treeSpecies.ts 的远景轮廓一致。
  */
 import { hash3, mulberry32 } from '../../gen/rng'
 import { lerp, smoothstep } from '../../gen/util'
 import { hex } from '../palette'
+import { FOLIAGE, LEAF_GRID, type Foliage } from './leafCards'
 import { SP, SPECIES } from './treeSpecies'
 
 type V3 = [number, number, number]
 type RGB = [number, number, number]
 
-/** 部位（顶点字节）：树皮、条形叶（芦苇）、羽状叶（椰枣，片元里镂出小叶）、叶簇 */
-export const KIND = { bark: 0, blade: 64, frond: 128, leaf: 255 } as const
+/** 部位（顶点字节）：树皮、条形叶（芦苇）、羽状叶（椰枣，片元里镂出小叶）、叶簇卡片、树冠的内芯 */
+export const KIND = { bark: 0, blade: 64, frond: 128, card: 200, leaf: 255 } as const
 
 /** 细节级：0 近、1 中、2 低 */
 export type TreeLod = 0 | 1 | 2
@@ -133,7 +136,7 @@ interface Group {
 
 interface LumpOpt {
   amp?: number
-  /** 各细节级的细分次数的偏移（缺省 0：近 2、中 1、低 0） */
+  /** 各细节级的细分次数的偏移（缺省 0：近 1，中、低 0） */
   level?: number
   round?: number
   up?: number
@@ -141,8 +144,6 @@ interface LumpOpt {
   /** 下半截向内收（垂柳的枝条：上圆下尖） */
   taper?: number
   col?: RGB
-  /** 卫星小团（低模一级不细分） */
-  minor?: boolean
   /** 法线靠拢用的冠心（缺省为整棵树的） */
   origin?: V3
 }
@@ -161,6 +162,7 @@ class Builder {
   constructor(
     seed: number,
     readonly lod: TreeLod,
+    readonly foliage: Foliage,
   ) {
     this.rnd = mulberry32(seed)
   }
@@ -186,15 +188,12 @@ class Builder {
     const off = [this.r(0, 50), this.r(0, 50), this.r(0, 50)]
     const tone = o.tone ?? this.rnd()
     if (skip) return
-    // 低模一级的大团仍细分一次：不细分的二十面体在 90 ~ 260 米处看得出棱面；小团与本就降过级的（垂柳枝条、竹叶团）不加
-    const level = Math.max(0, 2 - this.lod + (o.level ?? 0) + (this.lod === 2 && !o.minor && !o.level ? 1 : 0))
+    const level = Math.max(0, 1 - this.lod + (o.level ?? 0))
     const ico = icosphere(level)
     const amp = o.amp ?? 0.22
     const v0 = this.nv
     for (const d of ico.v) {
-      // 两个倍频：大的定团块的不规则外形，小的是表面的疙瘩（只有近景的细分够得着）
-      let s = 1 + amp * (noise3(d[0] * 1.4 + off[0], d[1] * 1.4 + off[1], d[2] * 1.4 + off[2]) * 2 - 1)
-      if (level >= 2) s += amp * 0.5 * (noise3(d[0] * 3.7 + off[1], d[1] * 3.7 + off[2], d[2] * 3.7 + off[0]) * 2 - 1)
+      const s = 1 + amp * (noise3(d[0] * 1.4 + off[0], d[1] * 1.4 + off[1], d[2] * 1.4 + off[2]) * 2 - 1)
       let x = d[0] * r[0] * s
       const y = d[1] * r[1] * s
       let z = d[2] * r[2] * s
@@ -223,7 +222,7 @@ class Builder {
       const e = this.r(-0.5, 0.9)
       const d = norm([Math.cos(a) * Math.cos(e) + out[0] * 0.8, Math.sin(e) * flat + out[1] * 0.8 + 0.1, Math.sin(a) * Math.cos(e) + out[2] * 0.8])
       const rr = r * this.r(0.48, 0.7)
-      this.lump(add(c, d, r * this.r(0.6, 0.85)), [rr, rr * flat, rr], { ...o, amp: (o.amp ?? 0.22) * 1.15, minor: true }, this.lod === 2 && k % 2 === 1)
+      this.lump(add(c, d, r * this.r(0.6, 0.85)), [rr, rr * flat, rr], { ...o, amp: (o.amp ?? 0.22) * 1.15 }, this.lod === 2 && k % 2 === 1)
     }
   }
 
@@ -387,6 +386,82 @@ class Builder {
   }
 
   /**
+   * 在团块与针叶枝层的表面撒叶簇卡片，按面积均匀分布，埋在别的团块里的不撒；原来的面收进去、压暗，当内芯。
+   * 在求完法线与遮蔽之后调用：卡片的取自所在的面
+   */
+  private cards(lumps: Group[]) {
+    const { P, N, A, I, groups } = this
+    const rnd = mulberry32(8123)
+    const jit = (k: number) => (rnd() - 0.5) * 2 * k
+    // 越远的一级卡片越大、叠得越薄
+    const size = this.by(0.3, 0.38, 0.5)
+    const cover = this.by(2.7, 2.1, 1.7)
+    const least = this.by(0.4, 0.62, 0.7)
+    const needle = this.foliage === 'needle'
+    const row = FOLIAGE[this.foliage]
+    const at = (v: number): V3 => [P[v * 3], P[v * 3 + 1], P[v * 3 + 2]]
+    const buried = (p: V3, L: Group) => lumps.some((M) => M !== L && ((p[0] - M.c[0]) / M.r[0]) ** 2 + ((p[1] - M.c[1]) / M.r[1]) ** 2 + ((p[2] - M.c[2]) / M.r[2]) ** 2 < 0.55)
+    for (const L of groups) {
+      // 自带颜色的（叶鞘、果穗）不是叶
+      if (A[L.v0 * 8 + 3] > 0) continue
+      // 各三角形的面法线与累计面积
+      const tris: { v: [number, number, number]; g: V3; to: number }[] = []
+      let area = 0
+      for (let i = L.i0; i < L.i1; i += 3) {
+        const a = at(I[i])
+        const n = cross(sub(at(I[i + 1]), a), sub(at(I[i + 2]), a))
+        area += Math.hypot(n[0], n[1], n[2]) / 2
+        tris.push({ v: [I[i], I[i + 1], I[i + 2]], g: norm(n), to: area })
+      }
+      // 小团与树梢的枝层上，卡片跟着小：大过所在的面就盖住了外形
+      const s0 = Math.min(size, Math.max(size * least, Math.min(L.r[0], L.r[2]) * (L.lump ? 1 : 0.6)))
+      const n = Math.max(3, Math.round((area * cover) / (s0 * s0)))
+      const b0 = this.nv
+      let ti = 0
+      for (let c = 0; c < n; c++) {
+        const t = ((c + rnd()) / n) * area
+        while (ti < tris.length - 1 && tris[ti].to < t) ti++
+        const T = tris[ti]
+        let u = rnd()
+        let v = rnd()
+        if (u + v > 1) {
+          u = 1 - u
+          v = 1 - v
+        }
+        const mix = (Q: number[], st: number, k: number) => Q[T.v[0] * st + k] * (1 - u - v) + Q[T.v[1] * st + k] * u + Q[T.v[2] * st + k] * v
+        const p: V3 = [mix(P, 3, 0), mix(P, 3, 1), mix(P, 3, 2)]
+        if (L.lump && buried(p, L)) continue
+        const nn = norm([mix(N, 3, 0), mix(N, 3, 1), mix(N, 3, 2)])
+        const flat = needle ? 0.35 : 0.75
+        const f = norm([T.g[0] + jit(flat), T.g[1] + jit(flat), T.g[2] + jit(flat)])
+        // 卡片的竖边：针叶顺着枝的走向（枝层向外向下，团块向上），别的随意转
+        const to: V3 = !needle ? [jit(1), jit(1), jit(1)] : L.lump ? [jit(0.5), 1, jit(0.5)] : [p[0] - L.c[0] + jit(0.3) * L.r[0], -0.5 * L.r[0], p[2] - L.c[2] + jit(0.3) * L.r[0]]
+        const uy = norm(add(to, f, -dot(to, f)))
+        const ux = cross(uy, f)
+        const h = s0 * (0.8 + 0.45 * rnd()) * 0.5
+        const tone = clamp01((A[T.v[0] * 8 + 5] / 255) * 0.6 + 0.4 * rnd())
+        // 簇号：低 4 位是贴图的格，高 4 位是这一簇的随机数
+        const id = Math.floor(rnd() * 16) * 16 + row * LEAF_GRID + Math.floor(rnd() * LEAF_GRID)
+        const ao = mix(A, 8, 4) / 255
+        const tip = mix(A, 8, 7) / 255
+        const b = this.nv
+        for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+          const d = add([ux[0] * x, ux[1] * x, ux[2] * x], uy, y)
+          // 四角的法线向外张一点：一簇不是一块平板
+          this.vert(add(p, d, h), norm(add(nn, d, 0.25)), [x > 0 ? 255 : 0, y > 0 ? 255 : 0, id], ao, tone, KIND.card, tip)
+        }
+        I.push(b, b + 1, b + 2, b, b + 2, b + 3)
+      }
+      if (this.nv === b0) continue
+      for (let v = L.v0; v < L.v1; v++) {
+        for (let c = 0; c < 3; c++) if (L.lump || c !== 1) P[v * 3 + c] = L.c[c] + (P[v * 3 + c] - L.c[c]) * 0.87
+        A[v * 8 + 4] = Math.round(A[v * 8 + 4] * 0.55)
+        A[v * 8 + 7] = 0
+      }
+    }
+  }
+
+  /**
    * 收尾：各组的平滑法线（由三角形求，再向外、向上靠拢）；团块的遮蔽与梢度；剔掉埋在别的团块里的三角形
    */
   finish(): TreeMeshData {
@@ -455,6 +530,7 @@ class Builder {
         A[v * 8 + 7] = Math.round(255 * clamp01(1 - 1.25 * occ))
       }
     }
+    this.cards(lumps)
     // 剔掉整个埋在别的团块里的三角形
     const keep: number[] = []
     const inside = (v: number, M: Group) => {
@@ -777,8 +853,8 @@ export function treeMesh(species: number, lod: TreeLod): TreeMeshData {
   const key = species * 3 + lod
   let m = CACHE.get(key)
   if (!m) {
-    // 各级用同一个种子：团块的位置、大小一致，只是细分不同
-    const b = new Builder(977 + species * 131, lod)
+    // 各级用同一个种子：团块的位置、大小一致，只是细分与卡片不同
+    const b = new Builder(977 + species * 131, lod, SPECIES[species].leaf.foliage)
     MAKERS[species](b, hex(SPECIES[species].bark))
     m = b.finish()
     CACHE.set(key, m)

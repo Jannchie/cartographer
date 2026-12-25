@@ -6,6 +6,8 @@
  * 叶色、花果的点缀、个体大小由 vegetation.ts 按树种（槐、椴、樱、橄榄……）写进实例。
  */
 
+import type { Foliage } from './leafCards'
+
 export const SP = {
   /** 阔叶大乔木：树干分叉，多团树冠（橡、椴、槐、樟） */
   oak: 0,
@@ -58,8 +60,8 @@ export interface SpeciesSpec {
   lean: number
   /** 个体形变：树冠顶点按低频场错动的幅度 */
   warp: number
-  /** 叶簇纹理：一簇的大小（米）、竖向拉伸（垂柳、柏的叶簇是竖长的）、轮廓的镂空程度、表面零星透空的比例、粗糙度 */
-  leaf: { cell: number; stretch: number; erode: number; hole: number; rough: number }
+  /** 叶簇：内芯上一簇的大小（米）、竖向拉伸（垂柳、柏的叶簇是竖长的）、粗糙度、叶的种类（leafCards.ts） */
+  leaf: { cell: number; stretch: number; rough: number; foliage: Foliage }
   /** 朝向随实例给定（绿篱、藤架沿线排布），不按随机数转；也不做个体形变与高宽变化 */
   aligned?: boolean
   /** 分层针叶的层数：远景回转体按它画出一层层明暗（与近景网格的层大致对上） */
@@ -75,7 +77,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.32,
     lean: 0.012,
     warp: 0.07,
-    leaf: { cell: 0.26, stretch: 1, erode: 0.75, hole: 0.12, rough: 0.82 },
+    leaf: { cell: 0.26, stretch: 1, rough: 0.82, foliage: 'broad' },
   },
   // poplar
   {
@@ -85,7 +87,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.22,
     lean: 0.006,
     warp: 0.05,
-    leaf: { cell: 0.22, stretch: 1.3, erode: 0.75, hole: 0.14, rough: 0.78 },
+    leaf: { cell: 0.22, stretch: 1.3, rough: 0.78, foliage: 'broad' },
   },
   // cypress
   {
@@ -95,7 +97,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.1,
     lean: 0.003,
     warp: 0.03,
-    leaf: { cell: 0.15, stretch: 2.2, erode: 0.5, hole: 0.04, rough: 0.88 },
+    leaf: { cell: 0.15, stretch: 2.2, rough: 0.88, foliage: 'needle' },
   },
   // spruce
   {
@@ -105,7 +107,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.2,
     lean: 0.003,
     warp: 0.03,
-    leaf: { cell: 0.16, stretch: 0.8, erode: 0.8, hole: 0.08, rough: 0.9 },
+    leaf: { cell: 0.16, stretch: 0.8, rough: 0.9, foliage: 'needle' },
     tiers: 5,
   },
   // pine
@@ -116,7 +118,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.3,
     lean: 0.035,
     warp: 0.05,
-    leaf: { cell: 0.17, stretch: 0.7, erode: 0.8, hole: 0.12, rough: 0.9 },
+    leaf: { cell: 0.17, stretch: 0.7, rough: 0.9, foliage: 'needle' },
   },
   // willow
   {
@@ -126,7 +128,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.2,
     lean: 0.02,
     warp: 0.05,
-    leaf: { cell: 0.16, stretch: 4, erode: 0.85, hole: 0.3, rough: 0.8 },
+    leaf: { cell: 0.16, stretch: 4, rough: 0.8, foliage: 'narrow' },
   },
   // palm
   {
@@ -136,7 +138,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.45,
     lean: 0.02,
     warp: 0,
-    leaf: { cell: 0.2, stretch: 1, erode: 0, hole: 0, rough: 0.7 },
+    leaf: { cell: 0.2, stretch: 1, rough: 0.7, foliage: 'narrow' },
   },
   // fruit
   {
@@ -146,7 +148,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.25,
     lean: 0.02,
     warp: 0.06,
-    leaf: { cell: 0.2, stretch: 1, erode: 0.7, hole: 0.1, rough: 0.8 },
+    leaf: { cell: 0.2, stretch: 1, rough: 0.8, foliage: 'broad' },
   },
   // ornamental
   {
@@ -156,7 +158,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.34,
     lean: 0.025,
     warp: 0.07,
-    leaf: { cell: 0.17, stretch: 1, erode: 0.85, hole: 0.2, rough: 0.82 },
+    leaf: { cell: 0.17, stretch: 1, rough: 0.82, foliage: 'small' },
   },
   // bamboo
   {
@@ -166,7 +168,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.35,
     lean: 0.01,
     warp: 0.03,
-    leaf: { cell: 0.16, stretch: 1, erode: 0.9, hole: 0.2, rough: 0.75 },
+    leaf: { cell: 0.16, stretch: 1, rough: 0.75, foliage: 'narrow' },
   },
   // shrub
   {
@@ -176,7 +178,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.3,
     lean: 0,
     warp: 0.08,
-    leaf: { cell: 0.14, stretch: 1, erode: 0.7, hole: 0.1, rough: 0.85 },
+    leaf: { cell: 0.14, stretch: 1, rough: 0.85, foliage: 'small' },
   },
   // reed
   {
@@ -186,7 +188,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.4,
     lean: 0,
     warp: 0,
-    leaf: { cell: 0.2, stretch: 1, erode: 0, hole: 0, rough: 0.8 },
+    leaf: { cell: 0.2, stretch: 1, rough: 0.8, foliage: 'narrow' },
   },
   // hedge
   {
@@ -196,7 +198,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.05,
     lean: 0,
     warp: 0,
-    leaf: { cell: 0.1, stretch: 1, erode: 0.35, hole: 0, rough: 0.88 },
+    leaf: { cell: 0.1, stretch: 1, rough: 0.88, foliage: 'small' },
     aligned: true,
   },
   // vine
@@ -207,7 +209,7 @@ export const SPECIES: SpeciesSpec[] = [
     lump: 0.2,
     lean: 0,
     warp: 0,
-    leaf: { cell: 0.16, stretch: 1, erode: 0.8, hole: 0.2, rough: 0.82 },
+    leaf: { cell: 0.16, stretch: 1, rough: 0.82, foliage: 'broad' },
     aligned: true,
   },
 ]

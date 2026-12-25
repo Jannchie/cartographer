@@ -1,14 +1,15 @@
 import * as THREE from 'three'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
-import { HEIGHT_SCALE, SP, SPECIES, SPECIES_COUNT } from './treeSpecies'
+import { LEAF_GRID, leafAtlas } from './leafCards'
+import { HEIGHT_SCALE, SPECIES, SPECIES_COUNT } from './treeSpecies'
 
 /**
  * 树的材质：在 MeshStandardMaterial / MeshDepthMaterial 上补实例的摆放、细节层级的淡入淡出与树冠的着色。
  *
  * 两套顶点程序，片元的光照部分共用：
- * - 近景（near）：各树形的网格（treeMeshes.ts）。片元里按树冠表面的三维蜂窝画出一簇簇的叶——簇与簇的明暗、
- *   法线的错动，贴近轮廓处按簇镂空（轮廓是参差的叶缘而不是光滑的球面）；簇小于像素时全部淡出到平均色
+ * - 近景（near）：各树形的网格（treeMeshes.ts）。叶簇卡片按贴图镂出一片片叶；卡片缝里露出的内芯按表面的
+ *   三维蜂窝画出一簇簇的明暗，簇小于像素时淡出到平均色
  * - 远景（far）：所有树形共用一个回转体，轮廓、法线与遮蔽由顶点程序按树形表（treeSpecies.ts）给出
  *
  * 细节层级：每一级只画镜头距离落在 uLodRange 里的实例，两级交界处用抖动（屏幕空间噪声，逐帧换相位）交叉淡入淡出，
@@ -120,7 +121,7 @@ const FADE_FRAG = /* glsl */ `
   if (tDn >= vFade.x || tDn < vFade.y) discard;
 `
 
-/** 片元：遮蔽与透光（接在光照之后）。用到 tAo、tLeafM（叶为 1）、tInner（团块的里侧为 1）、tTip（梢度）与 tTree（郁闭度, 高度比） */
+/** 片元：遮蔽与透光（接在光照之后）。用到 tAo、tLeafM（叶为 1）、tInner（埋在深处的面为 1）、tTip（梢度）与 tTree（郁闭度, 高度比） */
 const LIGHT_FRAG = /* glsl */ `
   {
     // 密林里树冠的下半截照不到天光
@@ -152,7 +153,7 @@ const LIGHT_FRAG = /* glsl */ `
       // 叶层里的多次透射与散射：整棵树晒得到太阳时，背阴、落在别的团块影子里的叶也被透过来的光照着，
       // 不是死黑（深色的叶在浅色的地面旁，只靠天光会被后期压成纯黑）
       reflectedLight.indirectDiffuse += directionalLights[ 0 ].color * lit * diffuseColor.rgb * (0.12 * (0.2 + 0.8 * saturate(-nl * 1.5 + 0.3)) * (0.4 + 0.6 * ao) * tLeafM);
-      // 从透空处看见的里侧：法线朝里或四面被挡、又在自己的影子里，直射与天光都算不到；四周的叶把光漫射进来，是暗绿而不是黑洞
+      // 从叶缝里看见的深处：四面被挡、又在自己的影子里，直射与天光都算不到；四周的叶把光漫射进来，是暗绿而不是黑洞
       reflectedLight.indirectDiffuse += directionalLights[ 0 ].color * mix(0.35, 1.0, lit) * diffuseColor.rgb * (0.3 * tInner);
       // 地面的反光：晒着的地面把光反上来，照亮树干与冠底（场景里没有全局光照，树下不该是死黑）
       vec3 up = normalize(viewMatrix[1].xyz);
@@ -206,13 +207,28 @@ const FRAG_COMMON = /* glsl */ `
   #endif
 `
 
+/** 片元：叶簇卡片。vCard 为 (贴图坐标, 簇号, 部位)；cardTexel 取这个像素的 (明暗, 叶的随机数, -, 覆盖)，镂空处丢弃 */
+const CARD_FRAG_PARS = /* glsl */ `
+  uniform sampler2D uCard;
+  varying vec4 vCard;
+  bool isCard(float kind) { return kind > 0.65 && kind < 0.9; }
+  vec4 cardTexel(out float seed) {
+    float id = floor(vCard.z * 255.0 + 0.5);
+    seed = floor(id / 16.0) / 15.0;
+    float cell = mod(id, 16.0);
+    vec2 at = vec2(mod(cell, ${LEAF_GRID.toFixed(1)}), floor(cell / ${LEAF_GRID.toFixed(1)}));
+    vec4 t = texture2D(uCard, (at + clamp(vCard.xy, 0.004, 0.996)) / ${LEAF_GRID.toFixed(1)});
+    if (t.a < 0.5) discard;
+    return t;
+  }
+`
+
 const NEAR_FRAG_PARS = /* glsl */ `
   ${FRAG_COMMON}
   ${HASH3_GLSL}
-  /** 叶簇的大小（米）、竖向拉伸、轮廓的镂空、粗糙度 */
-  uniform vec4 uLeaf;
-  /** 树冠表面零星透空的比例（透过去看到的是团块背面的暗处） */
-  uniform float uHole;
+  /** 内芯上叶簇的大小（米）、竖向拉伸、粗糙度 */
+  uniform vec3 uLeaf;
+  ${CARD_FRAG_PARS}
   varying vec3 vObj;
   varying vec4 vVtx;
   varying vec4 vCol;
@@ -230,13 +246,29 @@ const NEAR_FRAG_COLOR = /* glsl */ `
   float tLeafM = step(0.12, tKind);
   float tTip = 0.0;
   float tInner = 0.0;
+  bool tCard = isCard(tKind);
   float tRough = 0.95;
   vec3 tBump = vec3(0.0);
   {
     // 一个像素对应的米数：叶簇、小叶、树皮的纹理按它淡出
     float aa = max(length(fwidth(vObj)), 1e-4);
-    if (tKind > 0.75) {
-      // 簇的尺度：近处是一簇叶的大小；远了成倍放大，始终有几个像素大（轮廓的参差不随距离消失）。
+    if (tCard) {
+      float seed;
+      vec4 cs = cardTexel(seed);
+      vec3 leaf = vLeaf * (0.84 + 0.32 * tVtx.y) * (0.42 + 1.02 * cs.r) * (0.9 + 0.2 * cs.g);
+      leaf *= mix(vec3(0.93, 1.0, 0.95), vec3(1.1, 1.03, 0.86), 0.6 * seed + 0.4 * cs.g);
+      // 外层的叶偏黄、偏亮
+      leaf = mix(leaf, leaf * vec3(1.14, 1.08, 0.82), tVtx.w * 0.6);
+      // 花果：零星的叶换成异色；远了平均成一点色
+      if (tTree.z > 0.5) {
+        vec3 ac = tTree.z < 1.5 ? vec3(0.5, 0.05, 0.035) : tTree.z < 2.5 ? vec3(0.72, 0.27, 0.02) : vec3(0.85, 0.76, 0.78);
+        leaf = mix(leaf, ac, 0.05 + 0.8 * smoothstep(0.88, 0.92, cs.g));
+      }
+      diffuseColor.rgb = leaf;
+      tRough = uLeaf.z;
+      tTip = tVtx.w;
+    } else if (tKind > 0.9) {
+      // 簇的尺度：近处是一簇叶的大小；远了成倍放大，始终有几个像素大。
       // 相邻两档之间按抖动过渡
       float lv = clamp(log2(aa / (uLeaf.x * 0.2)), 0.0, 3.6);
       float oc = floor(lv) + step(tDn, smoothstep(0.7, 1.0, fract(lv)));
@@ -247,47 +279,17 @@ const NEAR_FRAG_COLOR = /* glsl */ `
       q += 0.2 * sin(q.yzx * 3.1 + q.zxy * 1.7);
       vec3 to = tLeafCells(q, id);
       float dist = length(to);
-      // 贴近看：簇里再分出一片片小叶（几厘米一片），叶缝暗、叶面各有深浅；冠缘也跟着小叶参差
-      float sub = 1.0 - smoothstep(uLeaf.x * 0.05, uLeaf.x * 0.13, aa);
-      vec3 id2 = vec3(0.5), to2 = vec3(0.0);
-      float d2 = 0.4;
-      if (sub > 0.01) {
-        to2 = tLeafCells(q * vec3(2.6, 3.6, 2.6) + 11.0, id2);
-        d2 = length(to2);
-        dist = max(0.0, dist + (d2 - 0.42) * 0.42 * sub);
-      }
-      // 每簇是一个小圆团（半径各不相同）：贴近轮廓处只留簇心的一团，簇与簇之间透空；
-      // 正面簇间的缝隙也零星透空，露出团块的里侧
       float rad = 0.36 + 0.3 * id.x;
-      float ndv = abs(dot(normalize(vNormal), normalize(vViewPosition)));
-      float edge = 1.0 - smoothstep(0.0, 0.55, ndv);
-      float own = step(0.5, tCol.a);
-      #ifdef TREE_HOLES
-      float open = gl_FrontFacing ? mix(1.0, 0.52, min(1.0, uHole * 2.0)) * (0.82 + 0.4 * id.y) : 9.0;
-      #else
-      float open = 9.0;
-      #endif
-      if (dist > mix(open, rad * (1.2 - 0.62 * uLeaf.z), edge) + own * 9.0) discard;
-      if (own < 0.5 && uLeaf.z > 0.0 && d2 > mix(1.4, 0.36 + 0.16 * id2.z, smoothstep(0.25, 0.85, edge) * sub)) discard;
       vec3 leaf = mix(vLeaf, tCol.rgb, tCol.a);
-      // 团块的里侧：从透空处看见的背面，或别的团块埋得深的面（烘焙的遮蔽近于 0）。略暗，光照另补（见 LIGHT_FRAG）
+      // 埋得深的面（烘焙的遮蔽近于 0）：光照另补（见 LIGHT_FRAG）
       tInner = 0.9 * (1.0 - smoothstep(0.05, 0.4, tVtx.x));
-      if (!gl_FrontFacing) { leaf *= 0.8; tAo *= 0.85; tInner = 1.0; }
       // 团与团的色差；簇与簇的明暗，簇心亮、簇缘暗
       float tone = (0.86 + 0.3 * id.z) * (1.0 - 0.42 * smoothstep(rad * 0.35, rad * 1.25, dist));
       leaf *= (0.84 + 0.32 * tVtx.y) * mix(1.0, tone * 1.16, detail);
-      leaf *= mix(vec3(1.0), (0.72 + 0.56 * id2.x) * (1.14 - 0.6 * smoothstep(0.32, 0.6, d2)) * mix(vec3(0.94, 1.0, 0.94), vec3(1.12, 1.03, 0.86), id2.y), sub);
-      // 外层的叶偏黄、偏亮
-      leaf = mix(leaf, leaf * vec3(1.1, 1.06, 0.84), tVtx.w * 0.5);
-      if (tTree.z > 0.5 && own < 0.5) {
-        // 花果：零星的簇换成异色；远看只给整棵树带一点色
-        vec3 ac = tTree.z < 1.5 ? vec3(0.5, 0.05, 0.035) : tTree.z < 2.5 ? vec3(0.72, 0.27, 0.02) : vec3(0.85, 0.76, 0.78);
-        leaf = mix(leaf, ac, oc < 0.5 ? step(0.86, id.y) * smoothstep(rad * 0.7, rad * 0.4, dist) : 0.05);
-      }
       diffuseColor.rgb = leaf;
       // 每簇鼓成一个小圆包，各自再歪一点
-      tBump = (to / max(dist, 1e-3) * smoothstep(0.0, rad, dist) * 0.85 + (id - 0.5) * 0.45) * detail * (1.0 - 0.45 * sub) + (id2 - 0.5) * 1.1 * sub;
-      tRough = uLeaf.w;
+      tBump = (to / max(dist, 1e-3) * smoothstep(0.0, rad, dist) * 0.85 + (id - 0.5) * 0.45) * detail;
+      tRough = uLeaf.z;
       tTip = tVtx.w;
     } else if (tKind > 0.375) {
       // 羽状叶：沿程 u、横向 v（中肋为 0），镂出两排斜伸的小叶
@@ -297,13 +299,13 @@ const NEAR_FRAG_COLOR = /* glsl */ `
       if (v > 0.14 && comb > mix(1.01, 0.56, fine)) discard;
       vec3 leaf = vLeaf * (0.78 + 0.34 * u) * (0.9 + 0.2 * tHash33(vec3(floor(u * 34.0 - v * 1.3), tTree.x, 1.0)).x * fine);
       diffuseColor.rgb = mix(leaf, vec3(0.42, 0.4, 0.2), (1.0 - smoothstep(0.05, 0.16, v)) * 0.6);
-      tRough = uLeaf.w;
+      tRough = uLeaf.z;
       tTip = 0.8;
     } else if (tKind > 0.12) {
       // 条形叶：根部深、梢部枯黄
       float u = tVtx.y;
       diffuseColor.rgb = mix(vLeaf * vec3(0.55, 0.7, 0.5), vLeaf * 1.1, smoothstep(0.0, 0.8, u));
-      tRough = uLeaf.w;
+      tRough = uLeaf.z;
       tTip = 0.8;
     } else {
       // 树皮：竖向的裂纹
@@ -413,6 +415,20 @@ const FAR_FRAG_COLOR = /* glsl */ `
   }
 `
 
+let CARD: THREE.DataTexture | null = null
+/** 叶簇贴图：各树形、各级共用一张 */
+function cardTexture() {
+  if (CARD) return CARD
+  const { size, mips } = leafAtlas()
+  CARD = new THREE.DataTexture(mips[0].data, size, size, THREE.RGBAFormat)
+  CARD.mipmaps = mips
+  CARD.minFilter = THREE.LinearMipmapLinearFilter
+  CARD.magFilter = THREE.LinearFilter
+  CARD.anisotropy = 4
+  CARD.needsUpdate = true
+  return CARD
+}
+
 export interface TreeMaterials {
   mat: THREE.MeshStandardMaterial
   depth: THREE.MeshDepthMaterial
@@ -429,7 +445,7 @@ export type LodRange = [number, number, number, number]
 /**
  * 近景材质：一种树形一对（颜色、深度）。shared 为各级共享的 uniform（成长、镜头位置、抖动相位）
  */
-export function nearMaterials(species: number, shared: Uniforms, range: LodRange, lod: number): TreeMaterials {
+export function nearMaterials(species: number, shared: Uniforms, range: LodRange): TreeMaterials {
   const s = SPECIES[species]
   const top = s.profile[4][1]
   const crown = Math.max(...s.profile.map((p) => p[0]))
@@ -437,20 +453,17 @@ export function nearMaterials(species: number, shared: Uniforms, range: LodRange
     uLodRange: { value: new THREE.Vector4(...range) },
     uForm: { value: new THREE.Vector4(s.lean, s.warp, s.aligned ? 1 : 0, top) },
     uCrown: { value: crown },
-    uLeaf: { value: new THREE.Vector4(s.leaf.cell, s.leaf.stretch, s.leaf.erode, s.leaf.rough) },
-    uHole: { value: s.leaf.hole },
+    uLeaf: { value: new THREE.Vector3(s.leaf.cell, s.leaf.stretch, s.leaf.rough) },
+    uCard: { value: cardTexture() },
   }
-  // 近景两面都画：透空处露出团块的里侧。中、低两级不在树冠表面开洞（洞小到只剩几个像素，徒增片元：
-  // 带 discard 的着色器没有提前深度测试，团块层层叠着全要算），只画正面；羽状叶与条形叶本来就是薄片，各级都两面画
-  const sheet = species === SP.palm || species === SP.reed
-  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, side: lod === 0 || sheet ? THREE.DoubleSide : THREE.FrontSide })
-  if (lod === 0) mat.defines = { TREE_HOLES: '' }
-  hook(mat, `town-tree-near-${lod === 0 ? 'holes' : 'solid'}`, (sh) => {
+  // 卡片、羽状叶与条形叶都是薄片：两面都画
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, side: THREE.DoubleSide })
+  hook(mat, 'town-tree-near', (sh) => {
     Object.assign(sh.uniforms, shared, own)
     sh.vertexShader = sh.vertexShader
       .replace(
         '#include <common>',
-        `#include <common>\n${NEAR_VERT_PARS}\n${SHADOW_FAR_PARS}\nvarying vec2 vFade;\nvarying vec3 vLeaf;\nvarying vec3 vTree;\nvarying vec3 vObj;\nvarying vec4 vVtx;\nvarying vec4 vCol;`,
+        `#include <common>\n${NEAR_VERT_PARS}\n${SHADOW_FAR_PARS}\nvarying vec2 vFade;\nvarying vec3 vLeaf;\nvarying vec3 vTree;\nvarying vec3 vObj;\nvarying vec4 vVtx;\nvarying vec4 vCol;\nvarying vec4 vCard;`,
       )
       .replace('#include <beginnormal_vertex>', `${NEAR_PLACE}\nvec3 objectNormal = treeNormal(normal);`)
       .replace(
@@ -462,6 +475,7 @@ export function nearMaterials(species: number, shared: Uniforms, range: LodRange
         // 叶簇纹理的坐标：树自身的米坐标（不随个体的拉伸变形），各棵错开
         vObj = tp * aTree.w + vec3(aTreeA.w, aTreeC.w, aTreeA.w * 0.37) * 40.0;
         vVtx = aVtx;
+        vCard = vec4(aCol.rgb, aVtx.z);
         vCol = vec4(pow(aCol.rgb, vec3(2.2)), aCol.a);
         vTree = vec3(aTreeA.z, position.y / uForm.w, floor(floor(aTreeA.x * 255.0 + 0.5) / 16.0));`,
       )
@@ -470,15 +484,18 @@ export function nearMaterials(species: number, shared: Uniforms, range: LodRange
       .replace('#include <common>', `#include <common>\n${NEAR_FRAG_PARS}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${NEAR_FRAG_COLOR}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = tRough;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + (viewMatrix * vec4(tBump, 0.0)).xyz);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n// 卡片的法线是树冠面的：背面朝镜头时不翻转\nif (tCard) normal *= faceDirection;\nnormal = normalize(normal + (viewMatrix * vec4(tBump, 0.0)).xyz);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   hook(depth, 'town-tree-near-depth', (sh) => {
     Object.assign(sh.uniforms, shared, own)
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${CARD_FRAG_PARS}`)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (isCard(vCard.w)) { float seed; cardTexel(seed); }')
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\n${NEAR_VERT_PARS}`)
-      .replace('#include <begin_vertex>', `${NEAR_PLACE}\nvec3 transformed = tPos;\nif (lk <= 0.0 || tFade.x <= 0.5 || tFade.y > 0.5) transformed = vec3(0.0);`)
+      .replace('#include <common>', `#include <common>\n${NEAR_VERT_PARS}\nvarying vec4 vCard;`)
+      .replace('#include <begin_vertex>', `${NEAR_PLACE}\nvCard = vec4(aCol.rgb, aVtx.z);\nvec3 transformed = tPos;\nif (lk <= 0.0 || tFade.x <= 0.5 || tFade.y > 0.5) transformed = vec3(0.0);`)
   })
   return { mat, depth }
 }

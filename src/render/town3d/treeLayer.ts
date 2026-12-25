@@ -220,7 +220,7 @@ export class TreeLayer {
       ]
       this.near.push(
         ranges.map((r, lod) => {
-          const m = own(nearMaterials(sp, this.shared, r, lod))
+          const m = own(nearMaterials(sp, this.shared, r))
           const b = new Batch(meshGeometry(treeMesh(sp, lod as TreeLod)), m.mat, CAPS[lod])
           add(b.mesh, m.depth)
           return b
