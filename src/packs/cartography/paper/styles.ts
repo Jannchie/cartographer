@@ -1,14 +1,15 @@
 import { hex } from '../../../render/palette'
 import { BRUSH, CORMORANT, FELL, FELL_SC, SANS, SONG, type Theme } from '../../../render/atlas/styles'
-import { POL_ATLAS, POL_FANTASY, POL_INK, POL_NAUTICAL, POL_PHYSICAL, POL_STRATEGY, POL_TEYVAT, POL_TOPO } from './looks'
+import { POL_ATLAS, POL_FANTASY, POL_INK, POL_NAUTICAL, POL_PHYSICAL, POL_STRATEGY, POL_TEYVAT, POL_TOPO, POL_YUTU } from './looks'
 import { FANTASY_GLYPHS, HYPSO, TEYVAT, fantasyPixel, inkPixel, nauticalPixel, physicalPixel, politicalPixel, strategyPixel, teyvatPixel, topoPixel } from './pixel'
+import { YUTU_GLYPHS, yutuPixel } from './yutu'
 
 /** 矢量底图的画法在 ./vector.ts，用到时才载入 */
 const vector = () => import('./vector')
 
 /**
- * 八种内置的纸图风格（由 ../paper.ts 按这里的顺序登记，界面上的色块也按这个顺序）：
- * 自然地理、奇幻羊皮、航海图、提瓦特、水墨、等高线、政区地图集、战略图。
+ * 内置的九种纸图风格（由 ../paper.ts 按这里的顺序登记，界面上的色块也按这个顺序）：
+ * 自然地理、奇幻羊皮、航海图、提瓦特、水墨、古舆图、等高线、政区地图集、战略图。
  * 第一种（physical）登记为默认风格。
  */
 export const ATLAS_STYLES: Theme[] = [
@@ -164,6 +165,36 @@ export const ATLAS_STYLES: Theme[] = [
       halo: 'rgba(237, 230, 211, 0.8)',
       vertical: [],
       noHalo: ['ocean', 'sea', 'bay', 'continent'],
+      caps: false,
+      city_marker: 'square',
+    },
+  },
+  {
+    id: 'yutu',
+    name: '古舆图',
+    desc: '笔架山形 · 青绿设色',
+    paper: hex('#d9c595'),
+    ink: '#2e2a24',
+    political: POL_YUTU,
+    pixel: yutuPixel,
+    vector: () => import('./yutuVector').then((m) => (L, world, F, { S }) => m.yutu(L, world, F, S)),
+    river: { color: 'rgba(58, 92, 96, 0.9)', width: 1.25, minFlow: 2 },
+    roads: { color: 'rgba(150, 52, 38, 0.85)', width: 1.1, dash: [4, 2.5], sea: 'rgba(46, 42, 36, 0.4)', seaDash: [2, 4] },
+    frame: 'ink',
+    compass: 'none',
+    cartouche: 'ink',
+    graticule: null,
+    glyphs: YUTU_GLYPHS,
+    labels: {
+      display: BRUSH,
+      text: SONG,
+      water: '#3c5450',
+      land: '#2e2a24',
+      range: '#2e2a24',
+      region: '#5a4630',
+      city: '#2e2a24',
+      halo: 'rgba(232, 218, 180, 0.85)',
+      vertical: ['continent', 'ocean', 'sea', 'range', 'realm'],
       caps: false,
       city_marker: 'square',
     },

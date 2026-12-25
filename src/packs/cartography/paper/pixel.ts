@@ -6,13 +6,13 @@ import type { AtlasOpts, PoliticalLook } from '../../../render/atlas/styles'
 import { POL_ATLAS, POL_STRATEGY } from './looks'
 
 /**
- * 八种内置纸图风格的位图着色（Theme.pixel，逐像素算底色、晕渲与线划）以及它们的配色。
+ * 内置纸图风格的位图着色（Theme.pixel，逐像素算底色、晕渲与线划）以及它们的配色（古舆图在 ./yutu.ts）。
  * 配色与 ./vector.ts 的矢量底图共用。
  */
 
-const FOREST = new Set<number>([Biome.Taiga, Biome.TemperateForest, Biome.TemperateRainforest, Biome.TropicalRainforest, Biome.TropicalSeasonalForest])
+export const FOREST = new Set<number>([Biome.Taiga, Biome.TemperateForest, Biome.TemperateRainforest, Biome.TropicalRainforest, Biome.TropicalSeasonalForest])
 
-function coastInk(p: Px, o: Float32Array, c: RGB, w: number, a = 0.92) {
+export function coastInk(p: Px, o: Float32Array, c: RGB, w: number, a = 0.92) {
   mixc(o, c, line(p.coastSd, w) * a)
 }
 
@@ -65,7 +65,7 @@ export function physicalPixel(p: Px, o: Float32Array, f: Fields, opts: AtlasOpts
   paperGrain(o, p.px, p.py)
 }
 
-function seaIce(p: Px, o: Float32Array, c: RGB) {
+export function seaIce(p: Px, o: Float32Array, c: RGB) {
   const t = p.T + (hash(p.px >> 3, p.py >> 3) - 0.5) * 2.5
   mixc(o, c, smoothstep(-6.5, -9.5, t))
 }

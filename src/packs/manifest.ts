@@ -28,9 +28,9 @@ const cartography: PluginManifest = {
   id: 'cartography',
   name: { zh: '制图风格', en: 'Map styles', ja: '地図のスタイル' },
   desc: {
-    zh: '内置的八种纸图风格（自然地理、奇幻羊皮、航海图、提瓦特、水墨、等高线、政区地图集、战略图）与八种聚落图主题',
-    en: 'The eight built-in map styles (Physical, Fantasy parchment, Nautical chart, Teyvat, Ink wash, Contours, Political atlas, Strategy) and the eight town-map themes',
-    ja: '組み込みの紙地図スタイル八種（自然地理・ファンタジー羊皮紙・海図・テイワット・水墨・等高線・政区地図帳・戦略図）と、集落図のテーマ八種',
+    zh: '内置的九种纸图风格（自然地理、奇幻羊皮、航海图、提瓦特、水墨、古舆图、等高线、政区地图集、战略图）与八种聚落图主题',
+    en: 'The nine built-in map styles (Physical, Fantasy parchment, Nautical chart, Teyvat, Ink wash, Old Chinese map, Contours, Political atlas, Strategy) and the eight town-map themes',
+    ja: '組み込みの紙地図スタイル九種（自然地理・ファンタジー羊皮紙・海図・テイワット・水墨・古輿図・等高線・政区地図帳・戦略図）と、集落図のテーマ八種',
   },
 }
 

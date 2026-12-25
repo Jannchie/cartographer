@@ -18,6 +18,15 @@ export interface GlyphColors {
   pineDark: string
   /** 草丛、沙丘等平铺笔触 */
   grass: string
+  /**
+   * 山形符号的形制（默认 sketch）：
+   * - sketch：欧洲手绘地图式的斜照山形（受光面留白、背光面排线），配草丛、沙丘等平铺笔触；
+   * - bijia：中国古舆图的笔架山——圆润的三峰并列，峰内勾叠嶂皴线，青绿设色、赭石山脚，不画光影；林地只点几丛树示意。
+   */
+  form?: 'sketch' | 'bijia'
+  /** 笔架山：峰顶的石青石绿、山脚的赭石 */
+  top?: string
+  base?: string
 }
 
 type P = [number, number]
@@ -73,6 +82,7 @@ export function drawGlyphs(ctx: CanvasRenderingContext2D, f: Fields, o: GlyphCol
   const occ = new Occupancy(14 * k)
   const thr = riverThreshold(W)
   const glyphs: G[] = []
+  const pens = o.form === 'bijia'
 
   const cell = (x: number, y: number) => {
     const gx = Math.round(x / S)
@@ -161,12 +171,13 @@ export function drawGlyphs(ctx: CanvasRenderingContext2D, f: Fields, o: GlyphCol
     if (b === Biome.TropicalRainforest) return 'jungle'
     return null
   }
+  const treeKeep = pens ? 0.22 : 1
   for (let y = 1; y < H - 1; y++) {
     for (let x = 1; x < W - 1; x++) {
       if ((x + y * 2) % 2) continue
       const i = y * W + x
       const kind = treeKind(bio[i], x, y)
-      if (!kind || e[i] <= 0.01 || wet(i)) continue
+      if (!kind || e[i] <= 0.01 || wet(i) || hash(x * 11, y * 13) > treeKeep) continue
       const px = (x + (hash(x, y) - 0.5) * 1.6) * S
       const py = (y + (hash(y, x) - 0.5) * 1.6) * S
       const s = (kind === 'jungle' ? 3.6 : 3.1 + hash(x * 3, y) * 0.7) * k
@@ -193,11 +204,13 @@ export function drawGlyphs(ctx: CanvasRenderingContext2D, f: Fields, o: GlyphCol
   }
 
   // —— 平铺笔触（底层，不参与遮挡） ——
-  ctx.save()
-  ctx.lineCap = 'round'
-  ctx.lineJoin = 'round'
-  flatMarks(ctx, f, o, k, wet)
-  ctx.restore()
+  if (!pens) {
+    ctx.save()
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    flatMarks(ctx, f, o, k, wet)
+    ctx.restore()
+  }
 
   // —— 按纵坐标绘制遮挡符号：先逐个录下笔画，再按遮叠分层合批（见 GlyphBatch） ——
   glyphs.sort((a, b) => a.y - b.y)
@@ -209,10 +222,12 @@ export function drawGlyphs(ctx: CanvasRenderingContext2D, f: Fields, o: GlyphCol
     pen.begin()
     switch (g.kind) {
       case 'mountain':
-        mountain(pen, g, o, k)
+        if (pens) bijia(pen, g, o, k)
+        else mountain(pen, g, o, k)
         break
       case 'hill':
-        hill(pen, g, o, k)
+        if (pens) bijia(pen, g, o, k)
+        else hill(pen, g, o, k)
         break
       case 'conifer':
         conifer(pen, g, o, k)
@@ -513,6 +528,120 @@ function hill(ctx: Pen, g: G, o: GlyphColors, k: number) {
   ctx.moveTo(P[0], P[1])
   ctx.quadraticCurveTo(P[0] + w * 0.06, P[1] + h * 0.3, P[0] + w * 0.08, P[1] + h * 0.55)
   ctx.lineWidth = 0.6 * k
+  ctx.stroke()
+}
+
+/**
+ * 笔架山：几座圆润的峰并列，峰与峰之间是尖的谷口（各峰轮廓取最大值），像笔架、像"山"字。
+ * 设色按古舆图的青绿法：峰顶石青石绿，往下过渡到赭石山脚；每座峰里勾一两道与轮廓同形的叠嶂皴线，
+ * 峰顶点几粒苔点。不分受光、背光，整组山靠前后叠压读出层次。丘陵是两峰的矮笔架。
+ */
+function bijia(ctx: Pen, g: G, o: GlyphColors, k: number) {
+  const { x, y, s, seed } = g
+  const t = g.t ?? 0
+  const r = (i: number) => hash(seed, i)
+  const hill = g.kind === 'hill'
+  const w = s * (hill ? 1.05 + r(1) * 0.2 : 0.93 + r(1) * 0.28)
+  const H = s * (hill ? 0.5 + 0.22 * t + r(2) * 0.1 : 0.85 + 0.4 * t + r(2) * 0.18)
+  // 高峰两旁再添一对矮峰
+  const tall = t > 0.7
+  // 峰：[中心偏移, 高, 半宽]
+  const peaks: [number, number, number][] = hill
+    ? [
+        [-w * 0.3, H, w * 0.62],
+        [w * 0.42, H * (0.7 + r(3) * 0.12), w * 0.5],
+      ]
+    : [
+        [0, H, w * 0.5],
+        [-w * 0.5, H * (0.56 + r(3) * 0.14), w * 0.42],
+        [w * 0.5, H * (0.56 + r(4) * 0.14), w * 0.42],
+      ]
+  if (tall) peaks.push([-w * 0.86, H * 0.34, w * 0.3], [w * 0.86, H * 0.36, w * 0.3])
+  const bump = (d: number) => Math.pow(Math.cos((d * Math.PI) / 2), 0.85)
+  const top = (u: number) => {
+    let m = 0
+    for (const [c, h, rr] of peaks) {
+      const d = Math.abs(u - c) / rr
+      if (d < 1) m = Math.max(m, h * bump(d))
+    }
+    return m
+  }
+  let u0 = Infinity
+  let u1 = -Infinity
+  for (const [c, , rr] of peaks) {
+    u0 = Math.min(u0, c - rr)
+    u1 = Math.max(u1, c + rr)
+  }
+  const n = 18
+  const sil: P[] = []
+  for (let j = 0; j <= n; j++) {
+    const u = u0 + ((u1 - u0) * j) / n
+    sil.push([x + u, y - top(u)])
+  }
+  const sag = H * 0.07
+  const outline = () => {
+    poly(ctx, sil, false)
+    ctx.quadraticCurveTo(x + (u0 + u1) / 2, y + sag, sil[0][0], sil[0][1])
+    ctx.closePath()
+  }
+  // 青绿峰身
+  outline()
+  ctx.fillStyle = o.top ?? o.paper
+  ctx.fill()
+  // 赭石山脚：两档，下浓上淡，像晕开的颜料
+  for (const [frac, a] of [
+    [0.48, 0.4],
+    [0.3, 0.85],
+  ] as const) {
+    const cap = H * frac
+    poly(
+      ctx,
+      sil.map(([px, py]): P => [px, Math.max(py, y - cap)]),
+      false,
+    )
+    ctx.quadraticCurveTo(x + (u0 + u1) / 2, y + sag, sil[0][0], Math.max(sil[0][1], y - cap))
+    ctx.closePath()
+    ctx.fillStyle = o.base ?? o.shadow
+    ctx.globalAlpha = a
+    ctx.fill()
+  }
+  ctx.globalAlpha = 1
+  // 叠嶂皴线：每座峰里一道（高峰两道）与轮廓同形、缩小的弧
+  ctx.strokeStyle = o.ink
+  ctx.lineWidth = 0.6 * k
+  ctx.beginPath()
+  for (const [c, h, rr] of peaks) {
+    for (const sc of h > 9 * k ? [0.66, 0.36] : [0.6]) {
+      const m = 8
+      for (let j = 0; j <= m; j++) {
+        const d = (j / m) * 2 - 1
+        const px = x + c + d * rr * 0.58 * (0.55 + sc * 0.6)
+        const py = y - h * (sc * bump(Math.abs(d)) + 0.08)
+        if (j) ctx.lineTo(px, py)
+        else ctx.moveTo(px, py)
+      }
+    }
+  }
+  ctx.globalAlpha = 0.75
+  ctx.stroke()
+  ctx.globalAlpha = 1
+  // 苔点：峰顶两侧几粒墨点
+  ctx.lineWidth = 1.1 * k
+  ctx.beginPath()
+  for (let j = 0; j < peaks.length; j++) {
+    const [c, h, rr] = peaks[j]
+    if (h < 6 * k || r(30 + j) > 0.7) continue
+    for (const side of [-1, 1]) {
+      const u = c + side * rr * (0.22 + r(40 + j) * 0.12)
+      const py = y - top(u) + 0.9 * k
+      ctx.moveTo(x + u, py)
+      ctx.lineTo(x + u + 0.15 * k, py + 0.1 * k)
+    }
+  }
+  ctx.stroke()
+  // 墨线勾边：只勾峰的轮廓，山脚不封口，靠赭石色收住
+  ctx.lineWidth = (tall ? 1.25 : 1) * k
+  poly(ctx, sil, false)
   ctx.stroke()
 }
 

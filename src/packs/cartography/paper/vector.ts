@@ -8,7 +8,7 @@ import { rgb } from '../../../render/palette'
 import { FANTASY_COLORS, FANTASY_TINT, HYPSO, POLITICAL_LAND, POLITICAL_SEA, STRATEGY_SEA, STRATEGY_SHALLOW, TEYVAT, TEYVAT_STEP, TEYVAT_TINT, tanakaColor, teyvatReach } from './pixel'
 
 /**
- * 八种内置纸图风格的矢量底图（Theme.vector）：与 ./pixel.ts 的位图着色一一对应，用图层工具（render/atlas/svg/layers.ts）
+ * 内置纸图风格的矢量底图（Theme.vector，古舆图在 ./yutuVector.ts）：与 ./pixel.ts 的位图着色一一对应，用图层工具（render/atlas/svg/layers.ts）
  * 把同样的底色、色带、晕渲与线划画成矢量图层。政区地图集与战略图返回一个函数，留到政区着色之后再画晕渲、湖泊与海岸线。
  */
 

@@ -2,7 +2,7 @@ import { hex, type RGB } from '../../../render/palette'
 import type { PoliticalLook } from '../../../render/atlas/styles'
 
 /**
- * 八种内置纸图风格各自的政区画法（Theme.political）：八色调色板、着色浓淡、国界内侧的色带与各级界线。
+ * 内置纸图风格各自的政区画法（Theme.political）：八色调色板、着色浓淡、国界内侧的色带与各级界线。
  */
 
 export const REALM_COLORS: RGB[] = ['#e8c7a3', '#c7d8ab', '#d6c0da', '#eedd9c', '#b6d2d4', '#e4b5ad', '#cdc4a3', '#b8c5df'].map(hex)
@@ -57,6 +57,16 @@ export const POL_INK: PoliticalLook = {
   culture: { color: '#2b2a27', width: 1, alpha: 0.45, dash: [4, 3] },
   realm: { color: '#7a5a48', width: 1.2, alpha: 0.6, dash: [6, 3] },
   label: () => '#3b3833',
+}
+/** 古舆图：淡彩分省，界线是朱砂的虚线 */
+export const POL_YUTU: PoliticalLook = {
+  palette: ['#d9b08a', '#b9c295', '#cdb0a8', '#dcc684', '#a9bfae', '#cf9f8c', '#c6b58a', '#aab4b4'].map(hex),
+  fill: 0.32,
+  band: { width: 7, alpha: 0.4, tone: 0.8 },
+  county: { color: '#2e2a24', width: 0.4, alpha: 0.18, dash: [1, 2.2] },
+  culture: { color: '#2e2a24', width: 1, alpha: 0.5, dash: [4, 3] },
+  realm: { color: '#963426', width: 1.5, alpha: 0.8, dash: [7, 3] },
+  label: () => '#2e2a24',
 }
 /** 地形图：不着色块，国界用品红点划线，沿内侧一道淡紫色带 */
 export const POL_TOPO: PoliticalLook = {

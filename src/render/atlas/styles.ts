@@ -12,10 +12,10 @@ import type { Layers, VectorFields } from './svg/layers'
  * 纸图风格的类型、扩展点与字体方案。风格（Theme）由插件的 paper 层入口登记（扩展点 AtlasStyles）：
  * 一种风格给出位图着色（pixel）与矢量底图（vector）两套画法，以及河流、道路、图框、指北针、图名、注记的样式；
  * 渲染引擎（./index.ts 的位图、./svg/vector.ts 的矢量）只读这些字段，不按风格的 id 分支。
- * 内置的八种在 packs/cartography/paper/。
+ * 内置的在 packs/cartography/paper/。
  */
 
-/** 纸图风格的 id（注册表里的）。内置的有 physical、fantasy、nautical、teyvat、ink、topo、political、strategy */
+/** 纸图风格的 id（注册表里的）。内置的有 physical、fantasy、nautical、teyvat、ink、yutu、topo、political、strategy */
 export type StyleId = string
 
 export interface LabelTheme {

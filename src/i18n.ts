@@ -761,6 +761,8 @@ const EN: Record<string, string> = {
   '原神风 · 平涂台地 · 星空边界': 'Genshin-style · flat terraces · starry edge',
   水墨: 'Ink wash',
   '青绿山水 · 中文注记': 'Blue-green landscape · brush lettering',
+  古舆图: 'Old Chinese map',
+  '笔架山形 · 青绿设色': 'Pen-rack mountains · blue-green mineral colours',
   '现代地形图': 'Modern topographic',
   // 提示
   '左键绘制 / 选取 · 右键或 Shift 拖动平移 · 滚轮缩放 · Alt+滚轮 画笔大小 · Ctrl+Z 撤销':
@@ -1541,6 +1543,8 @@ const JA: Record<string, string> = {
   '原神风 · 平涂台地 · 星空边界': '原神風 · ベタ塗りの台地 · 星空の境界',
   水墨: '水墨',
   '青绿山水 · 中文注记': '青緑山水 · 毛筆の注記',
+  古舆图: '古輿図',
+  '笔架山形 · 青绿设色': '筆架形の山 · 青緑の彩色',
   '现代地形图': '現代の地形図',
   '左键绘制 / 选取 · 右键或 Shift 拖动平移 · 滚轮缩放 · Alt+滚轮 画笔大小 · Ctrl+Z 撤销':
     '左クリックで描画 / 選択 · 右か Shift ドラッグで移動 · ホイールでズーム · Alt+ホイールでブラシサイズ · Ctrl+Z 元に戻す',
