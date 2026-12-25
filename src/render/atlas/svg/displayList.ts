@@ -692,9 +692,16 @@ export class DisplayList {
           }
           mid = m
         }
-        const q = polylineOf(a.line).at(mid + (a.at - a.c) * s)
-        const p = q.p
+        const path = polylineOf(a.line)
+        const q = path.at(mid + (a.at - a.c) * s)
+        let p = q.p
         const angle = a.up ? 0 : q.angle
+        if (a.up && mid === a.c) {
+          // 正立的字按横、竖错开的距离排（见 labelLayout.ts 的 walkUpright），弧长间隔并不相等：没有滑动时以中点整体缩放，字距保持原样
+          const o = path.at(a.c).p
+          const g = path.at(a.at).p
+          p = [o[0] + (g[0] - o[0]) * s, o[1] + (g[1] - o[1]) * s]
+        }
         const hw = ((b[2] - b[0]) / 2) * s
         const hh = ((b[3] - b[1]) / 2) * s
         const r = fs * 0.55 * s
@@ -1178,7 +1185,7 @@ export class Polyline {
   get length() {
     return this.cum[this.cum.length - 1] ?? 0
   }
-  /** 弧长 s 处的点与切线方向（夹到两端） */
+  /** 弧长 s 处的点与切线方向。超出两端时沿端点的切线外推：缩小显示时注记放大，可能比路径长，夹在端点上会叠成一团 */
   at(s: number): { p: [number, number]; angle: number } {
     const { line, cum } = this
     if (line.length < 2) return { p: line[0], angle: 0 }
@@ -1191,7 +1198,7 @@ export class Polyline {
     }
     const a = line[lo - 1]
     const b = line[lo]
-    const t = Math.max(0, Math.min(1, (s - cum[lo - 1]) / (cum[lo] - cum[lo - 1] || 1)))
+    const t = (s - cum[lo - 1]) / (cum[lo] - cum[lo - 1] || 1)
     return { p: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], angle: Math.atan2(b[1] - a[1], b[0] - a[0]) }
   }
 }
