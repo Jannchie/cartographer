@@ -5,6 +5,7 @@ import type { Settlement } from '../../settlement/types'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
 import { WATER_LEVEL, type TerrainMesh } from './relief'
+import type { TreeBuild } from './vegetation'
 
 /**
  * 聚落沙盘的地面与水：
@@ -27,8 +28,8 @@ const LEVEL = 2048
 
 // —————————————————————— 着色器 ——————————————————————
 
-/** 地面与水面共用：像素足迹、按足迹淡出、凹凸法线、蜂窝 */
-const SURFACE_GLSL = /* glsl */ `
+/** 地面、水面与草（grass.ts，在顶点着色器里用）共用：噪声、水岸贴图与掩膜的解码、草地的色调 */
+export const LAND_GLSL = /* glsl */ `
   ${NOISE_GLSL}
   vec2 hash22(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -48,17 +49,45 @@ const SURFACE_GLSL = /* glsl */ `
     for (int i = 0; i < 3; i++) { s += a * vnoise2(p); p = r * p * 2.03 + 17.1; a *= 0.5; }
     return s / 0.875;
   }
+  /** 水岸贴图 R 通道解成到水的距离（米，水中为负；编码见 relief.ts 的 TerrainMesh.shore） */
+  float gShoreDist(float r) {
+    float v = r * 255.0;
+    return v <= 192.0 ? (128.0 - v) / 4.0 : -16.0 - (v - 192.0) / 0.6;
+  }
+  /** 掩膜的一个像素 → 材质编号（认不出为 0），ang 为方向（见 settlementMap.ts 的 matColor） */
+  int gMatOf(vec4 mk, out float ang) {
+    float idB = floor(mk.b * 255.0 / 8.0);
+    float idG = floor(mk.g * 255.0 / 8.0);
+    bool known = abs(mod(idB * 13.0 + 5.0, 32.0) - idG) < 0.5 && abs(fract(mk.b * 255.0 / 8.0) - 0.5) < 0.3;
+    ang = mk.r * 255.0 > 0.5 && known ? (mk.r * 255.0 - 1.0) / 253.0 * 3.14159265 : 0.0;
+    return known ? int(idB + 0.5) : 0;
+  }
+  /** 百米、十米两级起伏（各两个互不相关的）：地面的斑驳与草的疏密、高矮、枯荣用同一份 */
+  vec2 gBig(vec2 p) { return fbm3v(p * 0.011 + 3.1); }
+  vec2 gMid(vec2 p) { return fbm3v(p * 0.085 + 9.7); }
+  /** 野地：成片的枯黄与深绿，零星露土 */
+  vec3 gWildTone(vec3 col, vec2 big, vec2 mid) {
+    float dry = smoothstep(0.5, 0.75, big.y * 0.6 + mid.y * 0.4);
+    float lush = smoothstep(0.45, 0.75, (1.0 - big.y) * 0.5 + mid.y * 0.5);
+    col = mix(col, col * vec3(1.2, 1.07, 0.8), dry * 0.8);
+    col = mix(col, col * vec3(0.74, 0.9, 0.68), lush * 0.7);
+    return mix(col, vec3(0.3, 0.24, 0.16), smoothstep(0.68, 0.78, mid.x) * 0.4);
+  }
+  /** 草：十米级的黄绿斑驳 */
+  vec3 gGrassTint(float m2) { return mix(vec3(0.8, 0.94, 0.74), vec3(1.18, 1.07, 0.9), m2); }
+  /** 林下（k 为树冠盖住的程度）：落叶与阴湿的深色 */
+  vec3 gFloorTone(vec3 col, float k) { return mix(col, mix(col * vec3(0.62, 0.66, 0.55), vec3(0.13, 0.105, 0.06), 0.45), k); }
+`
+
+/** 地面与水面共用：像素足迹、按足迹淡出、凹凸法线、蜂窝 */
+const SURFACE_GLSL = /* glsl */ `
+  ${LAND_GLSL}
   /** 周期为 period（米）的花纹在像素足迹 px（米）下还剩多少：足迹到周期的三分之一起淡出，到四分之三全无 */
   float gFade(float period, float px) { return 1.0 - smoothstep(0.3, 0.75, px / period); }
   /** 一个像素盖住的地面（米）：斜看时取长短两向的几何平均 */
   float gFootprint(vec2 p) {
     float a = length(dFdx(p)), b = length(dFdy(p));
     return sqrt(max(a, b) * max(min(a, b), 1e-5));
-  }
-  /** 水岸贴图 R 通道解成到水的距离（米，水中为负；编码见 relief.ts 的 TerrainMesh.shore） */
-  float gShoreDist(float r) {
-    float v = r * 255.0;
-    return v <= 192.0 ? (128.0 - v) / 4.0 : -16.0 - (v - 192.0) / 0.6;
   }
   /** 最近特征点的距离与该点的随机数 */
   vec2 gCell(vec2 p) {
@@ -153,6 +182,8 @@ const GROUND_FRAG_HEAD = /* glsl */ `
   uniform float uReal;
   uniform float uMeter;
   uniform float uPaved;
+  uniform sampler2D uFloor;
+  uniform float uGrassR;
   ${SURFACE_GLSL}
   float gRough = 0.94;
   float gBump = 0.0;
@@ -238,11 +269,8 @@ const GROUND_FRAG_BODY = /* glsl */ `
       if (k2 > 0.5) mk = textureLod(uLv2Mask, vec2((mp.x - uRect2.x) * uRect2.z, 1.0 - (mp.y - uRect2.y) * uRect2.w), 0.0);
       else if (k1 > 0.5) mk = textureLod(uLv1Mask, vec2((mp.x - uRect1.x) * uRect1.z, 1.0 - (mp.y - uRect1.y) * uRect1.w), 0.0);
       else mk = textureLod(uBaseMask, vec2(mp.x / uSize.x, 1.0 - mp.y / uSize.y), 0.0);
-      float idB = floor(mk.b * 255.0 / 8.0);
-      float idG = floor(mk.g * 255.0 / 8.0);
-      bool known = abs(mod(idB * 13.0 + 5.0, 32.0) - idG) < 0.5 && abs(fract(mk.b * 255.0 / 8.0) - 0.5) < 0.3;
-      int cls = known ? int(idB + 0.5) : 0;
-      float ang = mk.r * 255.0 > 0.5 && known ? (mk.r * 255.0 - 1.0) / 253.0 * 3.14159265 : 0.0;
+      float ang;
+      int cls = gMatOf(mk, ang);
       vec2 du = vec2(cos(ang), sin(ang));
       // 顺垄向与跨垄向的坐标（米）；一个像素跨过多少米的垄（条纹按它淡出，斜看也不出摩尔纹）
       float ta = dot(gp, du);
@@ -250,8 +278,8 @@ const GROUND_FRAG_BODY = /* glsl */ `
       float wn = fwidth(tn);
 
       // —— 各级噪声：百米、十米（各两个互不相关的）、米、分米 ——
-      vec2 big = fbm3v(gp * 0.011 + 3.1);
-      vec2 mid = mix(vec2(0.5), fbm3v(gp * 0.085 + 9.7), gFade(6.0, px));
+      vec2 big = gBig(gp);
+      vec2 mid = mix(vec2(0.5), gMid(gp), gFade(6.0, px));
       vec2 fine = vnoise2(gp * 1.1 + 5.0);
       float n1 = mix(0.5, fine.x, gFade(0.9, px));
       // 分米级的颗粒：两层转了不同角度、格距不成整数比的值噪声相加。只有一层的话格点排成横平竖直的方阵，
@@ -269,26 +297,14 @@ const GROUND_FRAG_BODY = /* glsl */ `
       float grass = 0.0;
       float dirt = 0.0;
       float natural = 0.0;
+      // 草丛的浓淡
+      float tufty = 0.0;
 
       if (cls == 1) {
-        // 野地：成片的枯黄与深绿，零星露土，一丛丛深色的灌草
+        // 野地：枯荣的斑驳之上，一丛丛深色的灌草
         grass = 1.0; natural = 1.0;
-        float dry = smoothstep(0.5, 0.75, big.y * 0.6 + mid.y * 0.4);
-        float lush = smoothstep(0.45, 0.75, (1.0 - big.y) * 0.5 + mid.y * 0.5);
-        col = mix(col, col * vec3(1.2, 1.07, 0.8), dry * 0.8);
-        col = mix(col, col * vec3(0.74, 0.9, 0.68), lush * 0.7);
-        col = mix(col, vec3(0.3, 0.24, 0.16), smoothstep(0.68, 0.78, m2) * 0.4);
-        // 草丛：大小两档，成片地疏密不匀；取样点按噪声错动，边缘是蓬乱的而不是正圆（错动的幅度要小于噪声的波长，否则纹理打褶，草地上一道道细痕）
-        float tuft = 0.0;
-        float tuftK = gFade(1.6, px);
-        if (tuftK > 0.0) {
-          vec2 tw = gp + (vec2(vnoise(gp * 1.5), vnoise(gp * 1.5 + 23.7)) - 0.5) * 0.6 + (vec2(vnoise(gp * 5.0 + 5.1), vnoise(gp * 5.0 + 61.3)) - 0.5) * 0.13;
-          float patchy = smoothstep(0.34, 0.68, vnoise(gp * 0.085 + 3.7));
-          tuft = max(gDots(tw / 2.3 + 40.0, 0.66, 0.02, 0.4) * patchy, 0.75 * gDots(tw / 1.05 + 11.0, 0.74, 0.02, 0.42) * (0.25 + 0.75 * patchy)) * tuftK;
-        }
-        col = mix(col, col * vec3(0.6, 0.73, 0.52), tuft);
-        // 草丛只略高出一点：凸得多了，斜阳下一个个成了带影子的小坑
-        bump += tuft * 0.05;
+        col = gWildTone(col, big, mid);
+        tufty = 1.0;
       } else if (cls == 2) {
         // 庄稼：顺垄向的一行行，行间露土；行略有弯，疏密不匀，几垄一带深浅不同
         natural = 1.0;
@@ -327,13 +343,13 @@ const GROUND_FRAG_BODY = /* glsl */ `
         bump += row * can * 0.35 * f;
       } else if (cls == 4) {
         // 草甸：高草里点点野花
-        grass = 1.0; natural = 1.0;
+        grass = 1.0; natural = 1.0; tufty = 0.7;
         vec2 fc = gCell(gp / 0.5);
         float fl = step(0.8, fc.y) * (1.0 - smoothstep(0.1, 0.17, fc.x)) * gFade(0.5, px);
         col = mix(col, fc.y > 0.9 ? vec3(0.72, 0.7, 0.6) : vec3(0.7, 0.55, 0.1), fl);
       } else if (cls == 5 || cls == 6) {
-        // 牧场、果园的草地
-        grass = 0.9; natural = 1.0;
+        // 牧场、果园的草地：牲口不吃的草丛留着
+        grass = 0.9; natural = 1.0; tufty = cls == 5 ? 0.6 : 0.4;
       } else if (cls == 7) {
         // 水田：泥水映着天，秧苗成行
         float P = 0.5;
@@ -404,9 +420,24 @@ const GROUND_FRAG_BODY = /* glsl */ `
         rough = 0.8;
       }
 
+      if (tufty > 0.0) {
+        // 草丛：大小两档，成片地疏密不匀；取样点按噪声错动，边缘是蓬乱的而不是正圆（错动的幅度要小于噪声的波长，否则纹理打褶，草地上一道道细痕）
+        float tuft = 0.0;
+        float tuftK = gFade(1.6, px);
+        if (tuftK > 0.0) {
+          vec2 tw = gp + (vec2(vnoise(gp * 1.5), vnoise(gp * 1.5 + 23.7)) - 0.5) * 0.6 + (vec2(vnoise(gp * 5.0 + 5.1), vnoise(gp * 5.0 + 61.3)) - 0.5) * 0.13;
+          float patchy = smoothstep(0.34, 0.68, vnoise(gp * 0.085 + 3.7));
+          tuft = max(gDots(tw / 2.3 + 40.0, 0.66, 0.02, 0.4) * patchy, 0.75 * gDots(tw / 1.05 + 11.0, 0.74, 0.02, 0.42) * (0.25 + 0.75 * patchy)) * tuftK;
+        }
+        col = mix(col, col * vec3(0.6, 0.73, 0.52), tuft * tufty);
+        // 草丛只略高出一点：凸得多了，斜阳下一个个成了带影子的小坑
+        bump += tuft * 0.05 * tufty;
+      }
       if (grass > 0.0) {
         // 草：十米级的黄绿斑驳、几米一团的深浅、米级的草丛、近看的草叶颗粒
-        vec3 tint = mix(vec3(0.8, 0.94, 0.74), vec3(1.18, 1.07, 0.9), m2);
+        vec3 tint = gGrassTint(m2);
+        // 立体的草（grass.ts）盖着的近处：草根间的地面更暗，草尖才亮得出来
+        col *= 1.0 - 0.3 * grass * (1.0 - smoothstep(0.2, 0.75, length(vViewPosition) / (uMeter * max(uGrassR, 1e-3))));
         float g = 1.0 + (fine.y - 0.5) * 0.14 * gFade(0.9, px) + (n1 - 0.5) * 0.3 + (n2 - 0.5) * 0.36;
         col *= mix(vec3(1.0), tint * g, grass);
         bump += (n1 * 0.12 + n2 * 0.05) * grass;
@@ -417,6 +448,15 @@ const GROUND_FRAG_BODY = /* glsl */ `
         col *= mix(1.0, 1.0 + (m2 - 0.5) * 0.22 + (n1 - 0.5) * 0.16 + (n2 - 0.5) * 0.2, dirt);
         col = mix(col, col * 1.22 + 0.02, peb * dirt);
         bump += (n2 * 0.03 + peb * 0.028) * dirt;
+      }
+      // —— 林下：落叶与阴湿的土，边缘犬牙交错 ——
+      float shade = texture2D(uFloor, gp / uSize).r * max(grass, dirt * 0.35);
+      if (shade > 0.0) {
+        shade *= smoothstep(0.1, 0.65, shade + (fine.y - 0.5) * 0.5 + (m2 - 0.5) * 0.3);
+        col = gFloorTone(col, shade * 0.85);
+        // 落叶的碎点
+        float leaf = gDots(gp / 0.26 + 3.0, 0.62, 0.1, 0.36) * gFade(0.26, px);
+        col = mix(col, vec3(0.23, 0.15, 0.065) * (0.7 + 0.6 * n1), leaf * shade * 0.6);
       }
       // 百米级的明暗：整片地面不是一个色
       col *= 0.88 + 0.24 * big.x;
@@ -507,7 +547,7 @@ function createGroundMaterial(u: Uniforms) {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (gBump != 0.0) normal = gBumpNormal(-vViewPosition, normal, gBump * uMeter);')
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${GLOSS_GLSL}`)
   }
-  mat.customProgramCacheKey = () => 'town-ground-4'
+  mat.customProgramCacheKey = () => 'town-ground-6'
   return mat
 }
 
@@ -787,14 +827,27 @@ export class TownGround {
       uReal: { value: 1 },
       uMeter: { value: 1 },
       uPaved: { value: 0 },
+      uFloor: { value: null },
+      uGrassR: { value: 0 },
+      uHgt: { value: null },
+      uHgtGrid: { value: new THREE.Vector3(2, 2, 1) },
     }
   }
 
+  /** 贴图、掩膜、水岸、林下与高程（uHgt、uHgtGrid）的 uniform：草（grass.ts）照着它们长。uGrassR 由草那边写 */
+  get uniforms(): Readonly<Uniforms> {
+    return this.u
+  }
+  /** 正在用写实地景的地面（有材质掩膜） */
+  get real() {
+    return this.u.uReal.value > 0.5
+  }
+
   /**
-   * 换一座城：地形与水面网格（加进城市组；几何、材质随网格释放，水岸贴图与深度材质挂在 userData.field / depth 上）。
+   * 换一座城：地形与水面网格（加进城市组；几何、材质随网格释放，水岸、林下、高程贴图与深度材质挂在 userData.fields / depth 上）。
    * life：成长的 uniform（uPop、uPrev、uT），K：场景单位 / 米
    */
-  build(st: Settlement, t: TerrainMesh, life: Uniforms, K: number): THREE.Mesh[] {
+  build(st: Settlement, t: TerrainMesh, floor: TreeBuild['floor'], life: Uniforms, K: number): THREE.Mesh[] {
     this.forget()
     clearGroundTiles()
     const shore = new THREE.DataTexture(t.shore, st.terrain.W, st.terrain.H, THREE.RGBAFormat, THREE.UnsignedByteType)
@@ -802,6 +855,18 @@ export class TownGround {
     shore.needsUpdate = true
     this.u.uShore.value = shore
     this.u.uSize.value.set(st.width, st.height)
+    const under = new THREE.DataTexture(floor.data, floor.nx, floor.nz, THREE.RedFormat, THREE.UnsignedByteType)
+    under.magFilter = under.minFilter = THREE.LinearFilter
+    under.unpackAlignment = 1
+    under.needsUpdate = true
+    this.u.uFloor.value = under
+    const { nx, nz, step } = t.grid
+    const hs = new Float32Array(nx * nz)
+    for (let k = 0; k < hs.length; k++) hs[k] = t.pos[k * 3 + 1]
+    const hgt = new THREE.DataTexture(hs, nx, nz, THREE.RedFormat, THREE.FloatType)
+    hgt.needsUpdate = true
+    this.u.uHgt.value = hgt
+    this.u.uHgtGrid.value.set(nx, nz, step)
     this.u.uMeter.value = K
     this.u.uPaved.value = dioramaGround(st.params.culture).paved ? 1 : 0
     const u = { ...this.u, ...life }
@@ -820,7 +885,7 @@ export class TownGround {
     const depth = createGroundDepth(life)
     ground.customDepthMaterial = depth
     ground.userData.depth = depth
-    ground.userData.field = shore
+    ground.userData.fields = [shore, under, hgt]
 
     const wg = new THREE.BufferGeometry()
     wg.setAttribute('position', pos)

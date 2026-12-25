@@ -8,12 +8,13 @@
  *
  * 实例化时再做一道剔除：落进房子、路面、水里的不要（与它们的生卒对照：后来才盖的房子只截短树的寿命），
  * 贴着房子的树收小树冠或换成窄冠的树种，免得枝叶穿墙。
- * 另外补上生成器里没有的矮植被（见 lowPlants）：林下与院角的灌木、水边的芦苇、田埂与园圃的绿篱、葡萄园的藤架。
+ * 另外补上生成器里没有的矮植被（见 lowPlants）：林下与院角的灌木、开阔地上成片的灌丛、水边的芦苇、田埂与园圃的绿篱、葡萄园的藤架。
  */
 import { hash3 } from '../../gen/rng'
 import { smoothstep } from '../../gen/util'
 import { hex } from '../palette'
 import type { Life } from '../../settlement/history'
+import { flock } from '../../settlement/flock'
 import type { Settlement } from '../../settlement/types'
 import { NEVER } from './mesh'
 import { townKits } from './kits'
@@ -49,6 +50,8 @@ export interface TreeBuild {
   low: TreeSet
   /** 各树形的棵数（调试与截图工具的概况） */
   species: [string, number][]
+  /** 林下：树冠盖住的地方（0 ~ 255，树脚最深、冠缘淡出），按行排，格距 cell 米。地面据此压暗、铺落叶，草长得稀 */
+  floor: { data: Uint8Array<ArrayBuffer>; nx: number; nz: number; cell: number }
 }
 
 type Season = 'spring' | 'summer' | 'autumn'
@@ -561,13 +564,40 @@ export function treeInstances(st: Settlement, life: Map<object, Life>, H: (x: nu
     kept.push({ x, z, r: r * CROWN[v.sp], ctx, life: lf, crowd })
   }
 
-  lowPlants(st, low, { H, water, span, kept, season, seed, temp, bGrid, rGrid, wGrid })
+  lowPlants(st, low, { H, water, span, kept, season, seed, temp, bGrid, rGrid, wGrid, fGrid, gGrid, pGrid })
   const species: [string, number][] = []
   SPECIES_NAMES.forEach((n, i) => {
     const c = bag.counts[i] + low.counts[i]
     if (c) species.push([n, c])
   })
-  return { trees: bag.finish(W, D), low: low.finish(W, D), species }
+  return { trees: bag.finish(W, D), low: low.finish(W, D), species, floor: canopyFloor(kept, W, D) }
+}
+
+/** 林下（见 TreeBuild.floor）：只收一直都在的树——贴图不随人口变，后来被砍、后来才栽的树脚下不留痕迹 */
+function canopyFloor(kept: { x: number; z: number; r: number; life: Span }[], W: number, D: number): TreeBuild['floor'] {
+  const cell = Math.max(1.25, Math.max(W, D) / 2048)
+  const nx = Math.ceil(W / cell)
+  const nz = Math.ceil(D / cell)
+  const data = new Uint8Array(nx * nz)
+  for (const t of kept) {
+    if (t.life.born > 0 || t.life.died !== Infinity) continue
+    const R = t.r * 1.25 + 0.4
+    const i0 = Math.max(0, Math.ceil((t.x - R) / cell - 0.5))
+    const i1 = Math.min(nx - 1, Math.floor((t.x + R) / cell - 0.5))
+    const j0 = Math.max(0, Math.ceil((t.z - R) / cell - 0.5))
+    const j1 = Math.min(nz - 1, Math.floor((t.z + R) / cell - 0.5))
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const dx = (i + 0.5) * cell - t.x
+        const dz = (j + 0.5) * cell - t.z
+        const k = 1 - Math.sqrt(dx * dx + dz * dz) / R
+        if (k <= 0) continue
+        const o = j * nx + i
+        // 几棵树的冠连成一片时叠加
+        data[o] = Math.min(255, data[o] + 255 * k * (2 - k) * 0.85)
+      }
+  }
+  return { data, nx, nz, cell }
 }
 
 /**
@@ -592,7 +622,7 @@ export function treeSpecimens(st: Settlement, H: (x: number, z: number) => numbe
       ;(tall ? bag : low).push(x, H(x, z), z, r, ALWAYS, v.sp, v.accent ?? 0, v.h[0] + (v.h[1] - v.h[0]) * h, i === 4 ? 0.8 : 0, hashAt(x, z, 3), [0, 1, 2].map((c) => Math.round(a[c] + (b[c] - a[c]) * h)) as [number, number, number], hashAt(x, z, 4), 0, 0)
     }
   })
-  return { trees: bag.finish(st.width, st.height), low: low.finish(st.width, st.height), species: keys.map((k) => [k, 5]) }
+  return { trees: bag.finish(st.width, st.height), low: low.finish(st.width, st.height), species: keys.map((k) => [k, 5]), floor: canopyFloor([], st.width, st.height) }
 }
 
 interface LowEnv {
@@ -606,6 +636,9 @@ interface LowEnv {
   bGrid: Grid<{ poly: Pt[]; life: Span }>
   rGrid: Grid<{ a: Pt; b: Pt; hw: number; id: number; main: boolean; life: Span }>
   wGrid: Grid<{ poly: Pt[]; type: string }>
+  fGrid: Grid<{ poly: Pt[]; kind: string; id: number }>
+  gGrid: Grid<{ poly: Pt[]; kind: string }>
+  pGrid: Grid<{ poly: Pt[]; life: Span }>
 }
 
 /** 一条直线（方向 angle，法向坐标 t）穿过多边形的各段：沿方向的 [起, 止] 参数（奇偶规则，凹多边形也对） */
@@ -633,7 +666,7 @@ function scan(poly: Pt[], ux: number, uz: number, t: number): [number, number][]
  * 都要离房子、路面、水留出空隙：房子后来才盖的只截短寿命
  */
 function lowPlants(st: Settlement, low: Bag, env: LowEnv) {
-  const { H, water, span, season, seed, temp, bGrid, rGrid, wGrid } = env
+  const { H, water, span, season, seed, temp, bGrid, rGrid, wGrid, fGrid, gGrid } = env
   const flora = townKits.get(st.params.culture).flora
   const W = st.width
   const D = st.height
@@ -690,6 +723,59 @@ function lowPlants(st: Settlement, low: Bag, env: LowEnv) {
       if (l) put(x, z, r, l, v, hashAt(x, z, 5))
     }
   }
+
+  // 街区的院地：树下之外再零星几丛（街道、广场上不长）
+  const blocks = new Grid<{ poly: Pt[]; life: Span }>(W, D, 32)
+  for (const b of st.blocks) blocks.addPoly(b, 0, { poly: b, life: span(b) })
+  const YG = 7
+  for (let j = 0; j * YG < D; j++)
+    for (let i = 0; i * YG < W; i++) {
+      if (hash3(i, j, 71) > 0.2) continue
+      const x = (i + hash3(i, j, 72)) * YG
+      const z = (j + hash3(i, j, 73)) * YG
+      const b = blocks.at(x, z)?.find((q) => inPoly(x, z, q.poly))
+      if (!b || env.pGrid.at(x, z)?.some((p) => inPoly(x, z, p.poly))) continue
+      const r = 0.4 + 0.5 * hashAt(x, z, 3)
+      const l = fit(x, z, r, b.life)
+      if (l) put(x, z, r, l, V[shrubOf('yard', hashAt(x, z, 1))], hashAt(x, z, 5))
+    }
+
+  // —— 开阔地上的灌木：不依附哪棵树，按低频噪声成片——野地里一片片的灌丛，牧场、草甸上零星几丛 ——
+  const SG = 9
+  const herds = new Map<number, Pt[]>()
+  const herdOf = (id: number) => {
+    let h = herds.get(id)
+    if (!h) herds.set(id, (h = flock(st.fields[id])))
+    return h
+  }
+  for (let j = 0; j * SG < D; j++)
+    for (let i = 0; i * SG < W; i++) {
+      const x = (i + hash3(i, j, 51)) * SG
+      const z = (j + hash3(i, j, 52)) * SG
+      const thicket = vnoise(x / 52, z / 52, seed + 131) * 0.7 + vnoise(x / 17, z / 17, seed + 137) * 0.3
+      // 先过一遍随机数（开阔野地的概率最大），多边形的判断留到最后
+      const dense = smoothstep(0.5, 0.72, thicket)
+      const h = hash3(i, j, 53)
+      if (h >= dense * 0.9) continue
+      if (wGrid.at(x, z)?.some((w) => w.type !== 'wild' && w.type !== 'farm' && w.type !== 'water' && inPoly(x, z, w.poly))) continue
+      if (gGrid.at(x, z)?.some((g) => inPoly(x, z, g.poly))) continue
+      const f = fGrid.at(x, z)?.find((q) => inPoly(x, z, q.poly))
+      if (f && f.kind !== 'pasture' && f.kind !== 'meadow') continue
+      if (f && h > dense * 0.55) continue
+      // 牲口站着的地方不长
+      if (f && herdOf(f.id).some((q) => Math.hypot(q[0] - x, q[1] - z) < 3.4)) continue
+      const l = f ? span(st.fields[f.id]) : ALWAYS
+      const n = 1 + Math.floor(hash3(i, j, 54) * 3.4)
+      for (let k = 0; k < n; k++) {
+        // 一丛里头一株最大，其余挨着它
+        const a = hash3(i, j, 55 + k) * Math.PI * 2
+        const px = k ? x + Math.cos(a) * (0.9 + k * 0.55) : x
+        const pz = k ? z + Math.sin(a) * (0.9 + k * 0.55) : z
+        const r = (k ? 0.45 : 0.8) + 0.7 * hashAt(px, pz, 3) * (k ? 0.7 : 1)
+        const s = fit(px, pz, r, l)
+        if (s) put(px, pz, r, s, V[shrubOf(f ? 'field' : 'wild', hashAt(px, pz, 1))], hashAt(px, pz, 5))
+      }
+    }
 
   // —— 芦苇：水边一丛丛（城里砌了岸的不长） ——
   const T = st.terrain
@@ -754,6 +840,28 @@ function lowPlants(st: Settlement, low: Bag, env: LowEnv) {
       line(f.poly[j], f.poly[i], r, l, v, 0.96)
     }
   })
+  // 大田的田埂上零星的灌木
+  const banks = new Set<string>()
+  for (const f of st.fields) {
+    if (f.kind !== 'crop' && f.kind !== 'orchard') continue
+    for (let i = 0, j = f.poly.length - 1; i < f.poly.length; j = i++) {
+      const a = f.poly[j]
+      const b = f.poly[i]
+      const k = key(a, b)
+      if (seen.has(k) || banks.has(k)) continue
+      banks.add(k)
+      const n = Math.floor(Math.hypot(b[0] - a[0], b[1] - a[1]) / 7)
+      for (let s = 0; s < n; s++) {
+        const t = (s + 0.5) / n
+        const x = a[0] + (b[0] - a[0]) * t
+        const z = a[1] + (b[1] - a[1]) * t
+        if (hashAt(x, z, 61) > 0.32 * smoothstep(0.35, 0.65, vnoise(x / 60, z / 60, seed + 141))) continue
+        const r = 0.45 + 0.5 * hashAt(x, z, 3)
+        const l = fit(x, z, r, span(f))
+        if (l) put(x, z, r, l, V[shrubOf('field', hashAt(x, z, 1))], hashAt(x, z, 5))
+      }
+    }
+  }
   for (const p of st.parkParts) {
     if (p.kind !== 'bed') continue
     const l = span(p)

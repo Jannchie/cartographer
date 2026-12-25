@@ -20,6 +20,7 @@ import { TownGround, skirtGeometries } from './ground'
 import { WATER_LEVEL } from './relief'
 import { TreeLayer } from './treeLayer'
 import { DetailLayer } from './detailLayer'
+import { GrassLayer } from './grass'
 import { CameraRig } from '../aerial/cameraRig'
 import { HeightField } from './heightField'
 import { SunShadows } from '../aerial/sunShadows'
@@ -113,6 +114,7 @@ export class TownScene {
   private ground: TownGround
   private trees: TreeLayer | null = null
   private detail: DetailLayer | null = null
+  private grass: GrassLayer
   private style: SettleStyleId = ''
   /** 指针按着（拖动中，即使这一帧没动也不算停下） */
   private held = false
@@ -190,6 +192,7 @@ export class TownScene {
     if (this.renderer.extensions.has('EXT_color_buffer_float')) this.probe = new FocusProbe(this.post.sceneRT.depthTexture!)
 
     this.ground = new TownGround(this.renderer)
+    this.grass = new GrassLayer(this.ground)
 
     this.bldMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })
     patchBuilding(this.bldMat, this.u, false)
@@ -354,7 +357,10 @@ export class TownScene {
     this.city.add(this.lights)
 
     // 地面与水
-    this.city.add(...this.ground.build(hist.st, build.terrain, this.u, this.K))
+    this.city.add(...this.ground.build(hist.st, build.terrain, build.trees.floor, this.u, this.K))
+    // 近景的草（跨城复用：网格与材质都不带城里的东西）
+    this.grass.setTown(hist.st.width, hist.st.height, this.H)
+    this.city.add(this.grass.group)
 
     // 剖面与底座：岩层底在最低地表之下约 3 单位
     const base = Math.min(lo * this.K, -0.3) - 3
@@ -461,9 +467,10 @@ export class TownScene {
       this.detail.dispose()
       this.detail = null
     }
+    this.city.remove(this.grass.group)
     for (const c of [...this.city.children]) {
       this.city.remove(c)
-      if (c.userData.field) (c.userData.field as THREE.Texture).dispose()
+      for (const t of (c.userData.fields as THREE.Texture[] | undefined) ?? []) t.dispose()
       if (c.userData.depth) (c.userData.depth as THREE.Material).dispose()
       const m = c as THREE.Mesh
       if (c.userData.shared) m.geometry.dispose()
@@ -584,7 +591,7 @@ export class TownScene {
           inner: { x0: -hx, z0: -hz, x1: hx, z1: hz, level: WATER_LEVEL * this.K },
           cell: 1.5 * this.K,
           stamp: (put) => this.trees?.stamp(put, this.K, this.city.position, this.u.uPop.value),
-          exclude: [this.trees?.group, this.detail?.group].filter((g) => !!g),
+          exclude: [this.trees?.group, this.detail?.group, this.grass.group].filter((g) => !!g),
         })
         .then(() => {
           if (this.hist !== hist) return
@@ -784,6 +791,7 @@ export class TownScene {
     this.lastScale = moved ? scale : 0
     this.trees?.update(cam)
     this.detail?.update(cam, this.renderer.domElement.height, this.quality.detail)
+    this.grass.update(cam, this.renderer.domElement.height, this.quality.detail)
     this.shadows.setFrame(moved ? 0 : this.post.samples)
     if (this.shadows.flush(this.renderer)) this.post.reset()
     this.timer.frameStart()
@@ -1040,6 +1048,7 @@ export class TownScene {
     this.bldDepth.dispose()
     this.bldLite.dispose()
     this.ground.dispose()
+    this.grass.dispose()
     this.rig.dispose()
     this.renderer.dispose()
     this.renderer.domElement.remove()

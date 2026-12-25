@@ -40,6 +40,8 @@ export interface TerrainMesh {
    * G 开阔水面（海、湖）的远近，1 为海边；B、A 水流方向的倍角 (cos 2φ, sin 2φ) × 0.5 + 0.5
    */
   shore: Uint8Array
+  /** 粗网格的边长（格点数）与格距（米）：pos 的前 nx × nz 个顶点就是它，按行排（草地在着色器里按它落地） */
+  grid: { nx: number; nz: number; step: number }
 }
 
 /** 粗网格的顶点上限、细分顶点的上限 */
@@ -633,7 +635,7 @@ export function terrainMesh(st: Settlement, life: Map<object, Life>): TerrainMes
     rim[k * 3 + 2] = pos[v * 3 + 2]
   })
 
-  return { pos: pos.slice(0, nv * 3), nrm, idx: idx.slice(0, ni), carve, nrm2, wet, rim, shore: shoreField(sdf, W, H, cell) }
+  return { pos: pos.slice(0, nv * 3), nrm, idx: idx.slice(0, ni), carve, nrm2, wet, rim, shore: shoreField(sdf, W, H, cell), grid: { nx: GW, nz: GH, step } }
 }
 
 /** 水岸贴图（见 TerrainMesh.shore） */
