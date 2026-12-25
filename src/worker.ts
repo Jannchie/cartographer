@@ -9,17 +9,19 @@ import { earthAreas, earthResOf } from './gen/earth/realWorld'
 import { inferAreas, type Area } from './gen/areas'
 import { smoothRivers, type SmoothRiver } from './render/rivers'
 import type { TexturePixels } from './render/texturePixels'
-import { physicalTexturePixelsParallel, warmTexturePool } from './render/texturePool'
+import { physicalTexturePixelsParallel, textureRowsParallel, warmTexturePool } from './render/texturePool'
+import { copyFields, diffFields, fieldsOf, patchable, textureRowsOf, withoutFields, type Fields, type TextureRows, type WorldPatch } from './render/worldPatch'
 import { bootWorker } from './kernel'
 import { PLUGINS } from './packs/manifest'
 import { WORLD } from './packs/world'
 
 /**
  * ground：主线程已有贴图的地面版本；与这次相同时不再算贴图。
+ * have：主线程手上世界的版本号（done 的 version）；带上时只回传与那一版相比变了的部分（见 render/worldPatch.ts）。
  * world：打开世界库里存的世界——不演算，只补主线程要用的派生数据（平滑河流、贴图、区域）。
  * want 为 stage：只要当前世界侵蚀结束时的地形（定稿用），没有缓存就先演算一遍
  */
-export type WorkerIn = { id: number; params: WorldParams; edits?: WorldEdits; ground?: string; world?: World; want?: 'stage' }
+export type WorkerIn = { id: number; params: WorldParams; edits?: WorldEdits; ground?: string; have?: number; world?: World; want?: 'stage' }
 export type WorkerOut =
   | { id: number; type: 'progress'; stage: string; frac: number }
   | { id: number; type: 'stage'; elev: Float32Array; basins: { x: number; y: number; r: number }[] }
@@ -29,6 +31,10 @@ export type WorkerOut =
       world: World
       cached: boolean
       ground: string
+      /** 这份结果的版本号：主线程下次请求时带回来（have） */
+      version: number
+      /** 有它时 world 里的场是空数组：以主线程手上的那一版为底，贴上变了的段 */
+      patch?: WorldPatch
       /**
        * 平滑后的河流、区域、地表贴图像素（地面没变时省略，主线程沿用旧贴图）。
        * 区域：真实地球随结果一起给；生成的世界省略，发出结果后再推断，由随后的 areas 消息送来
@@ -36,12 +42,17 @@ export type WorkerOut =
       rivers: SmoothRiver[]
       areas?: Area[]
       tex?: TexturePixels
+      /** 只重算了几行贴图：换进主线程手上的像素（与 tex 二选一） */
+      texRows?: TextureRows
     }
   /** done 之后补送的区域（按这次的地名推断）；没有推断（出错，或已经有了更新的请求）时为 null */
   | { id: number; type: 'areas'; areas: Area[] | null }
   | { id: number; type: 'error'; message: string }
 
 const cache: WorldCache = {}
+/** 发出的结果各留一份场，用来算下次的变化：主线程手上的那一版，与最新的一版 */
+let kept: { version: number; fields: Fields }[] = []
+let version = 0
 // 贴图辅助线程先建好，第一次出贴图时模块已经加载完
 warmTexturePool()
 
@@ -58,7 +69,7 @@ const pristine = (e?: WorldEdits) => !e || Object.values(e).every((v) => v === u
 const ready = bootWorker(PLUGINS, { world: WORLD })
 
 self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
-  const { id, params, edits, ground: have, world: opened, want } = ev.data
+  const { id, params, edits, ground: haveGround, have, world: opened, want } = ev.data
   const post = (m: WorkerOut, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer)
   try {
     await ready
@@ -91,26 +102,30 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     // 主线程要用的派生数据也在这里算好（缓存命中时同样现算，不占主线程）
     post({ id, type: 'progress', stage: '绘制地表', frac: 1 })
     const rivers = smoothRivers(world)
-    const tex = ground === have ? undefined : await physicalTexturePixelsParallel(world, 2)
+    const fields = fieldsOf(world)
+    const base = kept.find((k) => k.version === have)
+    const patch = (base && diffFields(base.fields, fields, base.version, world.W)) ?? undefined
+    let tex: TexturePixels | undefined
+    let texRows: TextureRows | undefined
+    if (ground !== haveGround) {
+      const rows = patch && textureRowsOf(patch, world.W, world.H, 2)
+      if (rows) texRows = { py0: rows[0], ...(await textureRowsParallel(world, 2, ...rows)) }
+      else tex = await physicalTexturePixelsParallel(world, 2)
+    }
     if (world.params.earthReal) await loadEarthFeatures()
     const areas = world.params.earthReal ? earthAreas(world) : undefined
-    // 结果里的数组随后转移给主线程：给区域推断留一份它要用的场
-    const areaWorld = areas ? null : { ...world, elevation: world.elevation.slice(), water: world.water.slice(), coastDist: world.coastDist.slice(), biome: world.biome.slice() }
-    const transfer: Transferable[] = [
-      world.elevation.buffer,
-      world.water.buffer,
-      world.temperature.buffer,
-      world.precipitation.buffer,
-      world.flow.buffer,
-      world.biome.buffer,
-      world.coastDist.buffer,
-      world.realm.buffer,
-      ...(world.political ? [world.political.county.buffer] : []),
-      ...new Set(rivers.flatMap((r) => [r.xs.buffer, r.ys.buffer, r.fl.buffer])),
-    ]
-    if (tex) transfer.push(tex.color.buffer, tex.roughness.buffer)
+    // 主线程可能丢弃这份结果（期间又有了新的编辑），所以它手上的那一版要继续留着
+    const copy = patchable(world) || !areas ? copyFields(fields) : null
+    kept = base ? [base] : []
+    if (copy && patchable(world)) kept.push({ version: ++version, fields: copy })
+    // 结果里的数组随后转移给主线程：区域按留底的那份推断
+    const areaWorld = areas ? null : { ...world, ...copy }
+    const sent = patch ? Object.values(patch.fields).map((f) => f.data) : Object.values(fields)
+    const transfer: Transferable[] = [...sent.map((a) => a.buffer), ...new Set(rivers.flatMap((r) => [r.xs.buffer, r.ys.buffer, r.fl.buffer]))]
+    const px = tex ?? texRows
+    if (px) transfer.push(px.color.buffer, px.roughness.buffer)
     // 从持久缓存读出时 Worker 里还没有地形与地面缓存：不预热，等之后的请求真用到时由 generateWorld 按需补算
-    post({ id, type: 'done', world, cached, ground, rivers, areas, tex }, transfer)
+    post({ id, type: 'done', world: patch ? withoutFields(world) : world, cached, ground, version, patch, rivers, areas, tex, texRows }, transfer)
     if (areaWorld) {
       await new Promise((r) => setTimeout(r, AREAS_DELAY))
       let inferred: Area[] | null = null

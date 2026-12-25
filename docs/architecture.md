@@ -67,13 +67,14 @@
 ### 2.4 渲染（render）
 
 - 世界纸图：`render/atlas/`，矢量显示列表（`svg/displayList.ts`）同时用于画布与 SVG 导出；纸图风格经扩展点登记。
+- 字体自托管在 `public/fonts/`，按界面与纸图用到的字裁成子集（`pnpm fonts`，清单在 `render/fontManifest.ts`）；`pnpm fonts:check` 与压力测试核对缺字。SVG 导出内嵌所用的子集（`render/fonts.ts`）。
 - 聚落图：`render/settlementMap.ts` 的 `buildSettlementVector`，同样输出显示列表。
 - 三维：`render/scene3d.ts`（世界鸟瞰）、`render/town3d/townScene.ts`（聚落沙盘）、`render/holo/`（全息）。前两者共用 `render/aerial/stage.ts`（渲染器配置、画布随容器调整、移动中渲染缩放的自适应、性能读数浮层、键盘导航的一步）与 `render/aerial/post.ts` 的后期管线。
 - 两个沙盘的镜头统一由 `render/aerial/cameraRig.ts` 的 `CameraRig` 控制：平滑缩放、地面与建筑避让、双击飞行、全景取景、俯视与指北。场景只提供地形高度与射线求交（`RigWorld`）；界面控件直接调用 `scene.rig`、`town.rig`，朝向经 `onView` 回传。巡览期间镜头交给 `CameraTour`。
 - 昼夜的光照、天色与桌面反光由 `render/aerial/diorama.ts` 的 `setDaylight` 一处设置，数值来自 `render/aerial/daylight.ts`。
 - 世界沙盘近看时的树木、房屋与城墙是 `render/aerial/miniatures.ts` 的实例化微缩模型；各文明的屋形与配色由沙盘套件的 `mini` 字段给出。
 - 世界沙盘的地形高度取自 `render/aerial/lakeShore.ts` 的 `shoreRelief`：只削缓直壁状的湖岸，其余与世界高度一致，世界数据不改。
-- 地表贴图的像素在 `render/texturePixels.ts` 按行段计算，`render/texturePool.ts` 把各段分给辅助线程（`texture.worker.ts`，只算像素，不载入插件）；分段的结果与整张计算逐字节相同。
+- 地表贴图的像素在 `render/texturePixels.ts` 按行段计算，`render/texturePool.ts` 把各段分给辅助线程（`texture.worker.ts`，只算像素，不载入插件）；分段的结果与整张计算逐字节相同。编辑后的重算只回传变了的行（`render/worldPatch.ts`）：主线程按版本号报出手上的世界，生成线程留着那一版的场作比较；拼出的是新的世界对象，按世界缓存的派生数据随之失效。
 - 多机位截图用于人工检查画面：`pnpm world3d:png <目录>`、`pnpm town3d:png <目录>`，脚本自行启动开发服务器。
 
 ### 2.5 界面（ui）

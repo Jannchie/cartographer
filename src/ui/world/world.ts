@@ -28,7 +28,8 @@ import { LOOKS, type Look } from '../../render/aerial/looks'
 import { lowerQuality, softwareQuality, startQuality } from '../quality'
 import { DEFAULT_TIME } from '../../render/aerial/daylight'
 import { textureCanvases } from '../../render/texture'
-import { physicalTexturePixels } from '../../render/texturePixels'
+import { physicalTexturePixels, type TexturePixels } from '../../render/texturePixels'
+import { applyPatch, fieldsOf, patchable, patchTexture } from '../../render/worldPatch'
 import type { WorkerIn, WorkerOut } from '../../worker'
 import { genWorker as worker } from './genWorker'
 import { defineStrings, lang, onLang, placeName, worldTitle } from '../../i18n'
@@ -283,6 +284,8 @@ let edits: WorldEdits = {}
 let editsSize = { W: ws.params.width, H: ws.params.height, seed: ws.params.seed }
 /** 最近一次生成的地表贴图：编辑视图里改完后 3D 延迟到切回时再重建 */
 let lastTex: { color: HTMLCanvasElement; roughness: HTMLCanvasElement } | null = null
+/** 那张贴图的像素（画河谷之前）与它对应的世界版本号：请求时带上版本号，Worker 只回传变了的部分。太大的世界不留 */
+let held: { version: number; px: TexturePixels } | null = null
 let sceneStale = false
 /** 生成当前世界时发给 Worker 的编辑（编辑视图的预览只叠加之后新画的部分） */
 let genEdits: WorldEdits = {}
@@ -889,9 +892,9 @@ export function generate(quiet = false, opened?: World) {
   // 带上现有贴图的地面版本：地面没变时 Worker 不再算贴图
   const msg: WorkerIn = opened
     ? { id, params: { ...toRaw(p) }, edits: workerEdits(), world: opened }
-    : { id, params: { ...toRaw(p) }, edits: workerEdits(), ground: lastTex ? lastGround : undefined }
+    : { id, params: { ...toRaw(p) }, edits: workerEdits(), ground: lastTex ? lastGround : undefined, have: held?.version }
   // 打开的世界不再留在主线程（世界库与文件各有一份）：场数据直接转移给 Worker，不复制
-  worker.postMessage(msg, opened ? [opened.elevation, opened.water, opened.temperature, opened.precipitation, opened.flow, opened.biome, opened.coastDist, opened.realm, ...(opened.political ? [opened.political.county] : [])].map((a) => a.buffer) : [])
+  worker.postMessage(msg, opened ? Object.values(fieldsOf(opened)).map((a) => a.buffer) : [])
 }
 worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   const m = ev.data
@@ -939,7 +942,8 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     endJob(t('生成失败：') + m.message.split('\n')[0])
     return
   }
-  const next = markRaw(m.world)
+  // 只回传了变化：请求时带的就是手上这一版（期间换了世界的结果在前面已经丢弃）
+  const next = markRaw(m.patch ? applyPatch(world!, m.world, m.patch) : m.world)
   const places = placeSig(next)
   // 区域按这次的地名在 Worker 里推断：真实地球随结果一起到，生成的世界随后单独送来
   endAreasWait()
@@ -958,6 +962,7 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     }
     selectPlace(-1)
     showWorld(next, applied)
+    if (held) held.version = m.version
     rivers = m.rivers
     if (!sceneStale) scene?.setNames(next)
     genEdits = sent
@@ -980,8 +985,16 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   showWorld(next, applied)
   rivers = m.rivers
   try {
-    // 贴图像素由 Worker 算好，这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
-    const tex = m.tex ? textureCanvases(next, rivers, m.tex, 2) : m.ground === lastGround && lastTex ? lastTex : textureCanvases(next, rivers, physicalTexturePixels(next, 2), 2)
+    // 贴图像素由 Worker 算好（或只算了变化的几行），这里只写进画布；Worker 省略时（地面没变）沿用旧贴图
+    const prev = held?.px
+    held = null
+    let px = m.tex
+    if (m.texRows) patchTexture((px = prev!), m.texRows)
+    const keep = m.ground === lastGround && lastTex
+    if (!px && !keep) px = physicalTexturePixels(next, 2)
+    const tex = px ? textureCanvases(next, rivers, px, 2) : lastTex!
+    px ??= prev
+    held = px && patchable(next) ? { version: m.version, px } : null
     lastTex = tex
     lastGround = m.ground
     lastPlaces = places
