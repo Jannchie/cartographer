@@ -336,9 +336,9 @@ function jinja(ctx: Ctx, block: Poly, facing: P, isSmall: boolean, key?: string)
   if (a0 + D - 2 < ha + hd + 13 * s) return null
   if (![haiden, heiden, honden].every((p) => inside(p, precinct))) return null
   if (!addGroup(ctx, [
-    [haiden, 'hall'],
-    [heiden, 'hall'],
-    [honden, 'temple'],
+    [haiden, 'hall', 'haiden'],
+    [heiden, 'hall', 'heiden'],
+    [honden, 'temple', 'honden'],
   ], 0))
     return null
   // 参道与鸟居：从街上直通拜殿
@@ -357,7 +357,7 @@ function jinja(ctx: Ctx, block: Poly, facing: P, isSmall: boolean, key?: string)
   if (grand) {
     // 楼门：拜殿前一座两层的门，参道两旁一对对石灯笼
     const romon = box(Fr, ha - 11, ha - 6, bm - 6, bm + 6)
-    if (isFree(ctx, romon)) place(ctx, romon, 'hall', {}, { role: '楼门' })
+    if (isFree(ctx, romon)) place(ctx, romon, 'hall', {}, { role: '楼门', part: 'romon' })
     for (let a = a0 + 8; a < ha - 13; a += 7)
       for (const sd of [-1, 1]) {
         const q = at(Fr, a, bm + sd * (sw / 2 + 1.6))
@@ -369,7 +369,7 @@ function jinja(ctx: Ctx, block: Poly, facing: P, isSmall: boolean, key?: string)
     const sd = hashAt(ctx, Fr.o, 'wa.jinja.side') < 0.5 ? -1 : 1
     // 神乐殿、社务所、手水舍
     const kagura = box(Fr, ha - 14, ha - 6, bm + sd * (hw / 2 + 3), bm + sd * (hw / 2 + 11))
-    if (ok(kagura)) addGroup(ctx, [[kagura, 'hall']], 0)
+    if (ok(kagura)) addGroup(ctx, [[kagura, 'hall', 'kagura']], 0)
     const office = box(Fr, ha + 2, ha + 12, bm - sd * (hw / 2 + 5), bm - sd * (hw / 2 + 17))
     if (ok(office)) addGroup(ctx, [[office, 'hall']], 0)
     const chozu = box(Fr, ha - 9, ha - 5.5, bm - sd * 4.5, bm - sd * 8)
@@ -386,7 +386,7 @@ function jinja(ctx: Ctx, block: Poly, facing: P, isSmall: boolean, key?: string)
       const hall = box({ o: q, f: Fr.f, l: Fr.l }, 0, 3.4, -1.8, 1.8)
       const gate = box({ o: q, f: Fr.f, l: Fr.l }, -3, -2.5, -1.6, 1.6)
       if (!isFree(ctx, hall, { pad: 1.2 }) || !isFree(ctx, gate, { pad: 0.3 })) continue
-      place(ctx, hall, 'temple', {}, { role: '摄社' })
+      place(ctx, hall, 'temple', {}, { role: '摄社', part: 'honden' })
       place(ctx, gate, 'torii')
       made++
     }

@@ -28,6 +28,8 @@ const PLANS: Elem<Plan>[] = [
   { id: 'yakushiji', w: 0.8, min: 70, rank: 1 },
   { id: 'todaiji', w: 0.6, min: 84, rank: 1 },
 ]
+/** 奈良时代的几种配置：堂塔朱柱白壁（部件名的族为 garan）；其余的寺素木（族为 tera） */
+const NARA: ReadonlySet<Plan> = new Set<Plan>(['shitennoji', 'horyuji', 'yakushiji', 'todaiji'])
 /** 山门：二重的楼门、单层的四脚门 / 药医门、仁王门 */
 type Gate = 'romon' | 'yakui' | 'nio'
 const GATES: Elem<Gate>[] = [
@@ -89,13 +91,13 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
   const B = (x0: number, x1: number, y0: number, y1: number) => box(F, Math.min(x0, x1), Math.max(x0, x1), Math.min(y0, y1), Math.max(y0, y1))
   const ok = (p: Poly) => inside(p, precinct) && isFree(ctx, p)
   /** 一座建筑（放不下就不盖） */
-  const mk = (kind: BuildingKind, x0: number, x1: number, y0: number, y1: number) => {
+  const mk = (kind: BuildingKind, x0: number, x1: number, y0: number, y1: number, part?: string) => {
     const p = B(x0, x1, y0, y1)
-    return Math.abs(x1 - x0) > 1 && Math.abs(y1 - y0) > 1 && ok(p) && addGroup(ctx, [[p, kind]], 0)
+    return Math.abs(x1 - x0) > 1 && Math.abs(y1 - y0) > 1 && ok(p) && addGroup(ctx, [[p, kind, part]], 0)
   }
   /** 一组建筑：全部放下或一个都不放 */
-  const group = (parts: [BuildingKind, number, number, number, number][]) => {
-    const ps: [Poly, BuildingKind][] = parts.map(([k, x0, x1, y0, y1]) => [B(x0, x1, y0, y1), k])
+  const group = (parts: [BuildingKind, number, number, number, number, string?][]) => {
+    const ps: [Poly, BuildingKind, string?][] = parts.map(([k, x0, x1, y0, y1, part]) => [B(x0, x1, y0, y1), k, part])
     return ps.every(([p]) => ok(p)) && addGroup(ctx, ps, 0)
   }
   // 白砂的庭（回廊里、堂前）：盖完再登记占地，四周种树时让开
@@ -107,9 +109,9 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
     }
   }
   const fence = (x0: number, x1: number, y0: number, y1: number) => emitArea(ctx, 'enclosures', B(x0, x1, y0, y1))
-  const pagoda = (a: number, b: number, s: number) => mk('pagoda', a - s / 2, a + s / 2, b - s / 2, b + s / 2)
+  const pagoda = (a: number, b: number, s: number) => mk('pagoda', a - s / 2, a + s / 2, b - s / 2, b + s / 2, NARA.has(built) ? 'garan.pagoda' : undefined)
   /** 山门：楼门宽而深，四脚门小，仁王门居中 */
-  const gateAt = (g: Gate, a: number, w: number) => mk('hall', a, a + (g === 'romon' ? 7 : g === 'nio' ? 6 : 4.5), bm - w / 2, bm + w / 2)
+  const gateAt = (g: Gate, a: number, w: number) => mk('hall', a, a + (g === 'romon' ? 6 : g === 'nio' ? 5.5 : 4), bm - w / 2, bm + w / 2, g === 'yakui' ? 'tera.mon' : 'tera.sanmon')
   /**
    * 回廊：前沿 x0、后沿 x1、半宽 hw；前面正中开中门，后面接讲堂时不封（back 为 false）。返回回廊里的范围。
    */
@@ -125,11 +127,13 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
     if (back) parts.push(['hall', x1 - t, x1, bm - hw, bm + hw])
     if (!group(parts)) return null
     // 中门：两层的楼门，骑在回廊上
-    mk('hall', x0 - 1.5, x0 + t + 2.5, bm - gw / 2, bm + gw / 2)
+    mk('hall', x0 - 1.5, x0 + t + 2.5, bm - gw / 2, bm + gw / 2, 'garan.sanmon')
     gravel(x0 + t, back ? x1 - t : x1, bm - hw + t, bm + hw - t)
     return { x0: x0 + t, x1: back ? x1 - t : x1, hw: hw - t }
   }
   const plan = C.pick('plan', PLANS)
+  // 正在盖的配置（塔随它定朱漆还是素木）
+  let built = plan
   const gate = C.pick('gate', GATES)
   const sd = C.side('side')
   // 各伽蓝的主殿（标名字用）与主殿后沿（墓地、方丈从这里往后）
@@ -141,21 +145,21 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
   if (plan === 'kinsei') {
     const hf = a0 + D * C.num('hf', 0.26, 0.34)
     const dd = Math.min(D * 0.22, 20) * k
-    if (group([['temple', hf, hf + dd, bm - hw / 2, bm + hw / 2]])) {
+    if (group([['temple', hf, hf + dd, bm - hw / 2, bm + hw / 2, 'tera.hondo']])) {
       main = [hf, hf + dd]
       rear = hf + dd
       gateAt(gate, a0 + 2, 10)
-      mk('hall', hf + dd * 0.2, hf + dd * 0.2 + Math.min(14, dd * 0.8), bm + sd * (hw / 2 + 4), bm + sd * (hw / 2 + 4 + Math.min(16, W * 0.2)))
-      mk('hall', a0 + D * 0.15, a0 + D * 0.15 + 4.5, bm - sd * (hw / 2), bm - sd * (hw / 2 - 4.5))
+      mk('hall', hf + dd * 0.2, hf + dd * 0.2 + Math.min(14, dd * 0.8), bm + sd * (hw / 2 + 6), bm + sd * (hw / 2 + 6 + Math.min(16, W * 0.2)), 'tera.kuri')
+      mk('hall', a0 + D * 0.15, a0 + D * 0.15 + 4.5, bm - sd * (hw / 2), bm - sd * (hw / 2 - 4.5), 'tera.shoro')
       if (C.chance('pagoda', 0.3)) pagoda(a0 + D * 0.16, bm - sd * (hw / 2 + 8), 8)
     }
   } else if (plan === 'zen') {
     // 佛殿先落地，再是总门、放生池、三门、法堂、方丈
     const bu = a0 + D * 0.36
     const bw = clamp(W * 0.2, 8, 20) * k
-    if (!group([['temple', bu, bu + bw * 1.1, bm - bw / 2, bm + bw / 2]])) return false
+    if (!group([['temple', bu, bu + bw * 1.1, bm - bw / 2, bm + bw / 2, 'tera.butsuden']])) return false
     main = [bu, bu + bw * 1.1]
-    mk('hall', a0 + 1, a0 + 4.5, bm - 4, bm + 4)
+    mk('hall', a0 + 1, a0 + 4.5, bm - 4, bm + 4, 'tera.mon')
     const s = D / 100
     if (C.chance('pond', 0.4)) {
       const pc = at(F, a0 + 9 * s + 3, bm)
@@ -166,16 +170,17 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
         ctx.occ.add(pond)
       }
     }
-    const sm = a0 + D * 0.2
-    group([['hall', sm, sm + 7, bm - clamp(W * 0.16, 7, 16), bm + clamp(W * 0.16, 7, 16)]])
-    const ho = bu + bw * 1.1 + D * 0.07
+    // 三门：与佛殿之间留出两重屋檐的空
+    const sm = Math.min(a0 + D * 0.2, bu - 16)
+    if (sm > a0 + 8) group([['hall', sm, sm + 7, bm - clamp(W * 0.12, 6, 11), bm + clamp(W * 0.12, 6, 11), 'tera.sanmon']])
+    const ho = bu + bw * 1.1 + Math.max(7, D * 0.07)
     const hw2 = clamp(W * 0.26, 10, 26)
-    mk('temple', ho, ho + hw2 * 0.75, bm - hw2 / 2, bm + hw2 / 2)
-    const hj = ho + hw2 * 0.75 + D * 0.05
+    mk('temple', ho, ho + hw2 * 0.75, bm - hw2 / 2, bm + hw2 / 2, 'tera.hondo')
+    const hj = ho + hw2 * 0.75 + Math.max(6, D * 0.05)
     mk('hall', hj, hj + Math.min(D * 0.12, 16), bm - hw2 * 0.55, bm + hw2 * 0.4)
     rear = hj + Math.min(D * 0.12, 16)
     // 庫裏与僧堂分列佛殿两侧
-    mk('hall', bu - 2, bu + bw, bm + sd * (bw / 2 + 5), bm + sd * (bw / 2 + 5 + clamp(W * 0.14, 6, 14)))
+    mk('hall', bu - 2, bu + bw, bm + sd * (bw / 2 + 7), bm + sd * (bw / 2 + 7 + clamp(W * 0.14, 6, 14)), 'tera.kuri')
     mk('hall', bu, bu + bw * 0.9, bm - sd * (bw / 2 + 5), bm - sd * (bw / 2 + 5 + clamp(W * 0.12, 5, 12)))
     // 塔头：地方宽时两旁一溜小院
     if (W > 80 && C.chance('tatchu', 0.6))
@@ -195,14 +200,14 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
     const dBig = Math.min(D * 0.26, wBig * 0.8)
     const yb: [number, number] = sd > 0 ? [bm - wBig + g, bm + g] : [bm - g, bm + wBig - g]
     const ys: [number, number] = sd > 0 ? [bm + g * 2, bm + g * 2 + wSmall] : [bm - g * 2 - wSmall, bm - g * 2]
-    if (group([['temple', hf, hf + dBig, yb[0], yb[1]]])) {
+    if (group([['temple', hf, hf + dBig, yb[0], yb[1], 'tera.hondo']])) {
       main = [hf, hf + dBig]
-      mk('temple', hf + dBig * 0.1, hf + dBig * 0.8, ys[0], ys[1])
-      for (const [y0, y1] of [yb, ys]) mk('hall', a0 + 1.5, a0 + 6, (y0 + y1) / 2 - 5, (y0 + y1) / 2 + 5)
+      mk('temple', hf + dBig * 0.1, hf + dBig * 0.8, ys[0], ys[1], 'tera.hondo')
+      for (const [y0, y1] of [yb, ys]) mk('hall', a0 + 1.5, a0 + 6, (y0 + y1) / 2 - 5, (y0 + y1) / 2 + 5, 'tera.sanmon')
       gravel(a0 + 6, hf, Math.min(yb[0], ys[0]), Math.max(yb[1], ys[1]))
       rear = hf + dBig
       mk('hall', rear + 4, rear + 4 + Math.min(12, D * 0.12), bm - W * 0.3, bm)
-      mk('hall', a0 + D * 0.15, a0 + D * 0.15 + 5, b1 - 8, b1 - 3)
+      mk('hall', a0 + D * 0.15, a0 + D * 0.15 + 5, b1 - 8, b1 - 3, 'tera.shoro')
     }
   } else {
     // 古代伽蓝：南大门、回廊（中门）、塔、金堂、讲堂
@@ -218,19 +223,19 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
       const kw = clamp(K.hw * 0.62, 7, 24)
       if (plan === 'shitennoji') {
         pagoda(K.x0 + kd * 0.3, bm, ps)
-        if (group([['temple', K.x0 + kd * 0.55, K.x0 + kd * 0.85, bm - kw / 2, bm + kw / 2]])) main = [K.x0 + kd * 0.55, K.x0 + kd * 0.85]
+        if (group([['temple', K.x0 + kd * 0.55, K.x0 + kd * 0.85, bm - kw / 2, bm + kw / 2, 'garan.kondo']])) main = [K.x0 + kd * 0.55, K.x0 + kd * 0.85]
       } else if (plan === 'horyuji') {
         // 塔与金堂左右并立：哪边是塔按位置抽签（反过来就是法起寺式）
         const ts = C.side('pagodaSide')
         pagoda(K.x0 + kd * 0.5, bm + ts * K.hw * 0.45, ps)
         const y = bm - ts * K.hw * 0.45
-        if (group([['temple', K.x0 + kd * 0.3, K.x0 + kd * 0.72, y - kw * 0.42, y + kw * 0.42]])) main = [K.x0 + kd * 0.3, K.x0 + kd * 0.72]
+        if (group([['temple', K.x0 + kd * 0.3, K.x0 + kd * 0.72, y - kw * 0.42, y + kw * 0.42, 'garan.kondo']])) main = [K.x0 + kd * 0.3, K.x0 + kd * 0.72]
       } else if (plan === 'yakushiji') {
         for (const s of [-1, 1]) pagoda(K.x0 + kd * 0.28, bm + s * K.hw * 0.52, ps * 0.85)
-        if (group([['temple', K.x0 + kd * 0.52, K.x0 + kd * 0.85, bm - kw / 2, bm + kw / 2]])) main = [K.x0 + kd * 0.52, K.x0 + kd * 0.85]
+        if (group([['temple', K.x0 + kd * 0.52, K.x0 + kd * 0.85, bm - kw / 2, bm + kw / 2, 'garan.kondo']])) main = [K.x0 + kd * 0.52, K.x0 + kd * 0.85]
       } else {
         // 东大寺式：回廊里一座大殿；双塔在回廊外前庭的两角，各围一圈塔院
-        if (group([['temple', K.x0 + kd * 0.3, K.x0 + kd * 0.9, bm - K.hw * 0.62, bm + K.hw * 0.62]])) main = [K.x0 + kd * 0.3, K.x0 + kd * 0.9]
+        if (group([['temple', K.x0 + kd * 0.3, K.x0 + kd * 0.9, bm - K.hw * 0.62, bm + K.hw * 0.62, 'garan.kondo']])) main = [K.x0 + kd * 0.3, K.x0 + kd * 0.9]
         for (const s of [-1, 1]) {
           const y = bm + s * W * 0.36
           const pa = a0 + D * 0.16
@@ -243,10 +248,10 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
       const closed = plan === 'horyuji' || plan === 'todaiji'
       const ko = closed ? k1 + D * 0.05 : k1 - 0.2
       const kw2 = clamp(W * 0.3, 10, 30)
-      mk('temple', ko, ko + Math.min(D * 0.1, kw2 * 0.45), bm - kw2 / 2, bm + kw2 / 2)
+      mk('temple', ko, ko + Math.min(D * 0.1, kw2 * 0.45), bm - kw2 / 2, bm + kw2 / 2, 'garan.kodo')
       rear = ko + Math.min(D * 0.1, kw2 * 0.45)
       // 钟楼、经藏：讲堂前左右（回廊外）或回廊外两角
-      if (C.chance('shoro', 0.7)) for (const s of [-1, 1]) mk('hall', k1 - D * 0.04, k1 + 1, bm + s * (khw + 4), bm + s * (khw + 9))
+      if (C.chance('shoro', 0.7)) for (const s of [-1, 1]) mk('hall', k1 - D * 0.04, k1 + 1, bm + s * (khw + 4), bm + s * (khw + 9), 'garan.shoro')
       // 僧房：讲堂后面一两排
       for (let a = rear + 5; a + 6 < a1 - 3 && a < rear + 30; a += 13) mk('hall', a, a + 6, bm - W * 0.32, bm + W * 0.32)
       if (main === null) main = [k0, k1]
@@ -256,13 +261,14 @@ export function garan(ctx: Ctx, block: Poly, facing: P) {
   }
   // 抽到的配置放不下：先缩小，再退回近世寺院，再不行逐级缩小
   let used = plan
-  let built = false
+  let done = false
   for (const [pl, k] of [[plan, 1], [plan, 0.8], ['kinsei', 1], ['kinsei', 0.75], ['kinsei', 0.55]] as [Plan, number][]) {
-    if (built) break
+    if (done) break
     used = pl
-    built = build(pl, k)
+    built = pl
+    done = build(pl, k)
   }
-  if (used !== plan) C.note('built', built ? used : 'none')
+  if (used !== plan) C.note('built', done ? used : 'none')
   if (!main) {
     scatterTrees(ctx, precinct, 0.004, 2.5, 5)
     C.note('main', 'n')

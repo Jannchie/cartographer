@@ -28,7 +28,7 @@ function miniShrine(ctx: Ctx, c: P, f: P, s: number, o: { torii?: number; role?:
   const honden = box(F, D * 0.7, D * 0.7 + 5.5 * s, -2.8 * s, 2.8 * s)
   if (!free(ctx, precinct, 0.5)) return null
   clear(ctx, precinct)
-  place(ctx, haiden, 'hall', { pad: 0.2 })
+  place(ctx, haiden, 'hall', { pad: 0.2 }, { part: 'haiden' })
   place(ctx, honden, 'temple', { pad: 0.2 }, o.role ? { role: o.role, part: 'honden' } : { part: 'honden' })
   const nt = o.torii ?? 1
   for (let k = 0; k < nt; k++) {
