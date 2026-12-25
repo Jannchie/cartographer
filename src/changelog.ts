@@ -11,6 +11,51 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.5.0',
+    date: '2026-12-25',
+    notes: {
+      zh: [
+        '聚落沙盘的房屋更丰富：同一文明的城镇按气候有各自的地方样式；一户人家可以是曲尺形宅院、双脊深宅、三合院、曲家或错落的平顶，檐口高低不一；近看有瓦垄、椽头、窗台与窗扇',
+        '院落有了陈设：菜畦、柴垛、水井、影壁、荷花缸、石灯笼、枯山水、水池与花圃等，随文明而不同',
+        '寺观、神社、清真寺与城墙塔楼有了各自的形制与等级：东方寺院配门殿、藏经楼与两侧耳房，神社与佛寺不再混用同一种殿堂',
+        '沙盘地面长出草、庄稼与灌丛，牧场里有立体的牛羊',
+        '屋檐、院墙与草木不再伸进相邻的房屋；院墙在门殿处断开',
+        '纸图：新增「古舆图」风格，以笔架形的山与鱼鳞纹的海绘制；地形晕渲与地形图的等高线更有立体感；航海图可以打开晕滃线',
+        '地名排版重做：避开海岸与边界，河名沿河书写，中日文按地形竖排，长的国名分成两行',
+        '字体改为随应用提供，不再从 Google Fonts 加载；导出的 SVG 内嵌所用的字体',
+        '性能：生成世界后更快看到结果，编辑地形与气候后只更新变化的部分',
+        '同一个种子的城镇与旧版本略有不同：寺院、窄长宅地与教堂墓地的布局有调整，东方、和式城镇有更多两层的房屋',
+        '修正：人口少于 30 的聚落没有房屋；缩小时山脉名称的字挤在一起；地标附近的建筑被当作地标的一部分',
+      ],
+      ja: [
+        '集落ジオラマの家屋が多彩になりました：同じ文明の町でも気候に応じた地方様式を持ちます。曲がり家、二つの棟が並ぶ奥行きの深い家、三合院、段違いの平屋根などがあり、軒の高さも一軒ごとに異なります。近づくと瓦の列、垂木、窓台、窓の雨戸が見えます',
+        '庭にしつらえを加えました：畑、薪の山、井戸、影壁、水がめ、石灯籠、枯山水、池、花壇などが文明ごとに異なります',
+        '寺院・神社・モスク・城壁の塔に固有の形式と格を与えました：東方の寺院には門殿・経蔵・脇部屋が付き、神社と寺院が同じ形の建物で描かれることはなくなりました',
+        'ジオラマの地面に草・作物・低木が生え、牧場には立体の牛や羊がいます',
+        '軒・塀・草木が隣の家に食い込まなくなりました。塀は門殿の位置で途切れます',
+        '紙地図：筆架形の山と魚鱗模様の海で描く「古輿図」スタイルを追加しました。地形の陰影と地形図の等高線がより立体的になりました。海図ではケバを表示できます',
+        '地名の配置を作り直しました：海岸や国境を避け、川の名は流れに沿い、日本語・中国語は地形に応じてたて書きになり、長い国名は二行に分かれます',
+        'フォントをアプリに同梱し、Google Fonts からの読み込みをやめました。書き出した SVG には使用したフォントを埋め込みます',
+        'パフォーマンス：世界の生成後に結果が早く表示され、地形や気候の編集後は変化した部分だけを更新します',
+        '同じシードの町は以前のバージョンと少し異なります：寺院・細長い敷地・教会墓地の配置を調整し、東方と和風の町に二階建ての家が増えました',
+        '修正：人口 30 人未満の集落に家屋がなかった問題、縮小時に山脈名の文字が重なる問題、ランドマーク付近の建物がその一部として扱われる問題を直しました',
+      ],
+      en: [
+        'More varied houses in the town diorama: towns of one culture follow regional styles set by climate; homes can be L-shaped, double-ridged, three-sided courtyards or stepped flat roofs, with eaves at different heights; tile rows, rafters, sills and shutters appear up close',
+        'Furnished yards: vegetable beds, woodpiles, wells, screen walls, lotus jars, stone lanterns, dry gardens, pools and flower beds, different for each culture',
+        'Temples, shrines, mosques and wall towers have their own forms and ranks: Eastern temples gain gate halls, libraries and side rooms, and shrines no longer share a hall type with Buddhist temples',
+        'Grass, crops and scrub grow on the diorama ground, and pastures hold modelled livestock',
+        'Eaves, yard walls and plants no longer run into neighbouring houses; courtyard walls open at their gate halls',
+        'Paper maps: a new Old Chinese map style with brush-rest mountains and fish-scale seas; relief shading and topographic contours read with more depth; the nautical chart can show hachures',
+        'Reworked label placement: names keep clear of coasts and borders, river names follow the channel, Chinese and Japanese names turn vertical where the shape calls for it, and long realm names break into two lines',
+        'Fonts ship with the app instead of loading from Google Fonts, and exported SVGs embed the fonts they use',
+        'Performance: a generated world appears sooner, and terrain and climate edits update only what changed',
+        'Towns differ slightly from earlier versions for the same seed: temple, narrow-lot and churchyard layouts are adjusted, and Eastern and Japanese towns have more two-storey houses',
+        'Fixes: settlements under 30 people had no houses; letters of range names piled up when zoomed out; buildings near a landmark were treated as part of it',
+      ],
+    },
+  },
+  {
     version: '0.4.0',
     date: '2026-12-25',
     notes: {
