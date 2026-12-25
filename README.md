@@ -57,6 +57,8 @@ Six paper-map styles are available, each with label placement, scale bar and fra
 
 Two further styles are made for political maps: **Political atlas** (flat pastel realm colours, white county lines and a darker band inside each border) and **Strategy** (heraldic colours over shaded relief with bold borders). In every style, the political switch colours the land by realm or by culture, using borders and colours that match the style: dotted borders on parchment, vermilion brush lines in ink wash, magenta dash-dot lines on the topographic map.
 
+The **Old Chinese map** style follows traditional Chinese cartography, with blue-green pen-rack mountains, a scale-patterned sea and a vertical title slip. The nautical chart can also draw its relief with hachures.
+
 ### Observed data
 
 Besides procedurally generated worlds, two templates are built from observed data:
