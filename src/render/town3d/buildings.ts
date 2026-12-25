@@ -10,14 +10,12 @@ import { MAT, WIN, block, cone, dome, flat, frameOf, gable, halfHip, hip, lathe,
 import type { Facade } from './facade'
 import { groupOf } from './groups'
 import { finial, hashOf, type Site } from './kit'
-import { NO_USE, type Use } from './uses'
+import type { Use } from './uses'
 import { venue } from './venues'
 import { EARTH, GILT, ROOF, STONE, STONE_DARK, TIMBER, frac, hex, pick, type Ctx } from './shared'
 
-/**
- * 一栋建筑。st 用来把带部件名的建筑并成组（见 groups.ts）；不给时各部件各自按尺寸推导
- */
-export function building(c: Ctx, b: Building, fac: Facade, st?: Settlement, use: Use = NO_USE) {
+/** 一栋建筑。st 用来把带部件名的建筑并成组（见 groups.ts） */
+export function building(c: Ctx, b: Building, fac: Facade, st: Settlement, use: Use) {
   const { w, H } = c
   const poly = b.poly
   // 地基：脚下最低处往下埋 0.6 米，墙顶按最高处算（坡地上的房子不悬空）
@@ -51,9 +49,8 @@ export function building(c: Ctx, b: Building, fac: Facade, st?: Settlement, use:
   if (venue(c, s)) return
   if (b.kind === 'shed') return shed(c, s)
   if (b.kind === 'magic') return magic(c, s)
-  const g = st ? groupOf(st, b) : null
   w.closed = b.kind === 'house' || b.kind === 'large'
-  c.kit.building(c, s, g)
+  c.kit.building(c, s, groupOf(st, b))
   w.closed = false
 }
 

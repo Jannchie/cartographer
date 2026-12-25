@@ -733,6 +733,10 @@ export class BoxGrid<T> {
     const [x0, y0, x1, y1] = this.span(b)
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) addTo(this.m, y * 65536 + x, item)
   }
+  /** 可能盖住 p 的（按格子粗查），按登记的先后 */
+  at(p: P): readonly T[] {
+    return this.m.get(Math.floor(p[1] / this.cell) * 65536 + Math.floor(p[0] / this.cell)) ?? []
+  }
   /** 可能与 b 相交的（按格子粗查），每样只给一次 */
   near(b: BBox): T[] {
     const out = new Set<T>()

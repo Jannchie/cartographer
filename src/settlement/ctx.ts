@@ -5,7 +5,7 @@ import type { TerrainResult } from './terrain'
 import type { FeatureEnv, FeatureId } from './features'
 import type { CityPlan, PlanZone } from './plans/types'
 import type { CultureStyle } from './culture'
-import type { Density, Landmark, Settlement, SettlementParams, Tier, Wall, WardType } from './types'
+import type { Building, Density, Landmark, Settlement, SettlementParams, Tier, Wall, WardType } from './types'
 import * as dmath from '../gen/dmath'
 
 /** 各规模的结构参数 */
@@ -748,9 +748,16 @@ export function whereOf(ctx: Ctx, poly: Poly): DistrictWhere {
   return { dir, central: r < 0.35, outer: r > 0.8, river: !!ctx.T.river && ctx.T.waterAt(c) < ctx.cfg.patch }
 }
 
-/** 立一个有名字的地标：名字按 named 的种类取（默认同地标种类，如园里的祠按"园"取名） */
-export function mark(ctx: Ctx, p: P, kind: Landmark['kind'], named = kind as LandmarkNameKind) {
-  ctx.out.landmarks.push({ p, name: ctx.namer.landmark(named, ctx.p.magic), kind })
+/** 立一个地标；own 是属于它的建筑，沙盘按它们的地标选形制（见 Building.mark） */
+export function putLandmark(ctx: Ctx, l: Landmark, own: Building[] = []) {
+  const m = { kind: l.kind, at: l.p }
+  for (const b of own) b.mark = m
+  ctx.out.landmarks.push(l)
+}
+
+/** 立一个有名字的地标：名字按 named 的种类取（默认同地标种类，如园里的祠按"园"取名）；own 见 putLandmark */
+export function mark(ctx: Ctx, p: P, kind: Landmark['kind'], o: { named?: LandmarkNameKind; own?: Building[] } = {}) {
+  putLandmark(ctx, { p, name: ctx.namer.landmark(o.named ?? (kind as LandmarkNameKind), ctx.p.magic), kind }, o.own)
 }
 
 /** 这次生成里按 key 只算一次的状态（见 Ctx.memo） */

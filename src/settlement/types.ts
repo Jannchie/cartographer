@@ -225,9 +225,12 @@ export interface Building {
   role?: string
   /**
    * 组合地标里的部件名（中殿 nave、侧廊 aisle、礼拜殿 prayerHall、天守 tenshu……）：三维沙盘按它定高度与屋顶形式，
-   * 相接的部件并成一组（见 render/town3d/groups.ts）。二维渲染不看这个字段
+   * 相接的部件并成一组（见 render/town3d/groups.ts）。组群里的写成 族.角色[.式样]（temple.gallery、tera.gate.sanmon）；
+   * 角色 gate 是院落的门，院墙在它那里断开。二维渲染不看这个字段
    */
   part?: string
+  /** 所属的地标（酒馆、竞技场、兵营……）与它的位置：放地标时记下，沙盘按它选形制（见 render/town3d/uses.ts） */
+  mark?: { kind: Landmark['kind']; at: P }
 }
 
 /** 一户人家：户主的行当（people.ts 里各文明的行当 id）与口数（连未成年人、学徒、仆役） */

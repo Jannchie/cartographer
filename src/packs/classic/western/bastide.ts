@@ -455,7 +455,7 @@ function square(ctx: Ctx, z: PlanZone, trade: boolean) {
         const u = -a / 2 + (m * a) / n
         for (const v of [-b / 6, b / 6]) ctx.out.buildings.push({ poly: box(z, u - 0.5, u + 0.5, v - 0.5, v + 0.5), kind: 'civic', tone: 0.5, ridge: z.angle })
       }
-      mark(ctx, z.fromUV(0, 0), 'market', 'halle')
+      mark(ctx, z.fromUV(0, 0), 'market', { named: 'halle' })
       break
     }
   }

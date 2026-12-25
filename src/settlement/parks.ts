@@ -198,7 +198,7 @@ export function park(ctx: Ctx, ward: Ward, block: Poly) {
       const palace = sig.some((x) => x === 'island=islePalace' || x === 'hall=goten') || P.id === 'royalbagh'
       const special = P !== LAWN && (P.id === 'deerpark' || P.id === 'hunt' ? 'huntPark' : palace ? 'rikyu' : P.id === 'square' ? 'square' : tier === 'grand' ? 'greatPark' : null)
       if (K.seat && special) ctx.out.landmarks.push({ p: K.seat, name: ctx.namer.sacred(special, `${Math.round(K.seat[0])},${Math.round(K.seat[1])}`), kind: 'shrine', major: tier === 'grand' })
-      else if (K.seat && tier !== 'small' && C.h('name') < 0.6) mark(ctx, K.seat, 'shrine', 'park')
+      else if (K.seat && tier !== 'small' && C.h('name') < 0.6) mark(ctx, K.seat, 'shrine', { named: 'park' })
       trace?.(centroid(g), [`${P.id}:${P.skel}:${tier}:${Math.round(A)}`, ...sig])
       break
     }

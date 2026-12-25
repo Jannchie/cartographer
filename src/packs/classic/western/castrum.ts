@@ -1,6 +1,6 @@
 import { dwelling } from '../../../settlement/undo'
 import { clamp } from '../../../gen/util'
-import { emitArea, hashAt, isFree, placeable, wardRng, memo, type Ctx } from '../../../settlement/ctx'
+import { emitArea, hashAt, isFree, placeable, putLandmark, wardRng, memo, type Ctx } from '../../../settlement/ctx'
 import { FEATURE, type FeatureId } from '../../../settlement/features'
 import { area, centroid, circlePoly, dist, insetConvex, orient, segDist, type P, type Poly } from '../../../settlement/geom'
 import type { Tri, Ward, WardType } from '../../../settlement/types'
@@ -306,8 +306,9 @@ function forum(ctx: Ctx, c: Cell, stalls: boolean): boolean {
   const big = ctx.p.size === 'city'
   const depth = big ? 16 : 12
   const basilica = c.box(a1 - depth - 1, a1 - 1, w0 + 5, w1 - 5)
+  const from = ctx.out.buildings.length
   if (addBuilding(ctx, basilica, 'hall', 0.5)) {
-    ctx.out.landmarks.push({ p: centroid(basilica), name: pick(ctx, centroid(basilica), 'castrum.name.basilica', BASILICA), kind: 'guild' })
+    putLandmark(ctx, { p: centroid(basilica), name: pick(ctx, centroid(basilica), 'castrum.name.basilica', BASILICA), kind: 'guild' }, ctx.out.buildings.slice(from))
     // 会堂前的柱廊
     addBuilding(ctx, c.box(a1 - depth - 5, a1 - depth - 2.5, w0 + 5, w1 - 5), 'civic', 0.3)
   }
@@ -387,12 +388,14 @@ function baths(ctx: Ctx, c: Cell, block: Poly): boolean {
     [c.box(am - W / 2, am - W / 2 + 3, s0, hall0 - 1), 'civic'],
     [c.box(am + W / 2 - 3, am + W / 2, s0, hall0 - 1), 'civic'],
   ]
+  const from = ctx.out.buildings.length
   if (!addGroup(ctx, parts, 0.8)) return false
   const court = c.box(am - W / 2 + 3.5, am + W / 2 - 3.5, s0, hall0 - 1)
   emitArea(ctx, 'plazas', court)
   const foot = c.box(am - W / 2 - 1, am + W / 2 + 1, s0 - 1, s0 + L + 1)
   ctx.occ.add(foot)
-  ctx.out.landmarks.push({ p: centroid(parts[0][0]), name: pick(ctx, centroid(foot), 'castrum.name.baths', BATHS), kind: 'guild' })
+  // 只有浴厅按大厅的形制盖；后殿与运动场的柱廊是普通的厅、廊
+  putLandmark(ctx, { p: centroid(parts[0][0]), name: pick(ctx, centroid(foot), 'castrum.name.baths', BATHS), kind: 'guild' }, ctx.out.buildings.slice(from, from + 1))
   urban(ctx, block, 'merchant', [foot])
   return true
 }

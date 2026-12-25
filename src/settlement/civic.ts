@@ -274,11 +274,12 @@ export function amphitheater(ctx: Ctx, block: Poly): boolean {
       }
       parts.push([[seg(a, e, k), seg(a, e, k + 1), seg(a - t, e - t, k + 1), seg(a - t, e - t, k)], 'civic'])
     }
+    const from = ctx.out.buildings.length
     if (!addGroup(ctx, parts, 0)) continue
     emitArea(ctx, 'plazas', apron)
     emitArea(ctx, 'plazas', ell(a - t - 0.5, e - t - 0.5))
     ctx.occ.add(apron)
-    mark(ctx, c, 'amphitheater')
+    mark(ctx, c, 'amphitheater', { own: ctx.out.buildings.slice(from) })
     // 片区其余的角落照常是街坊
     urban(ctx, block, 'common', [apron])
     return true

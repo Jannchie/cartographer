@@ -380,7 +380,7 @@ export const FEATURES: FeatureDef[] = [
         }
       const east = cultures.get(ctx.p.culture).traits.eastAsian
       if (ch && addBuilding(ctx, ch, east ? 'hall' : 'temple', 1.5))
-        mark(ctx, centroid(ch), 'temple', east ? 'shrine' : 'chapel')
+        mark(ctx, centroid(ch), 'temple', { named: east ? 'shrine' : 'chapel' })
       urban(ctx, block, 'village', ch ? [rect(centroid(ch), b.axis, 26, 16)] : [])
     },
   },
@@ -680,6 +680,7 @@ function barracks(ctx: Ctx, w: Ward, block: Poly) {
   if (yard.length >= 3) emitArea(ctx, 'plazas', yard)
   const inner = insetConvex(zone, 2)
   const c = centroid(inner)
+  const from = ctx.out.buildings.length
   for (let i = 0; i < inner.length; i++) {
     const a = inner[i]
     const e = inner[(i + 1) % inner.length]
@@ -692,7 +693,7 @@ function barracks(ctx: Ctx, w: Ward, block: Poly) {
     const hall = rect(mid, u, L * 0.72, 8)
     if (inside(hall, zone)) addBuilding(ctx, hall, 'hall', 0.5)
   }
-  mark(ctx, c, 'barracks')
+  mark(ctx, c, 'barracks', { own: ctx.out.buildings.slice(from) })
   void w
 }
 
@@ -703,9 +704,10 @@ function guildHall(ctx: Ctx, w: Ward, block: Poly) {
   const b = obb(zone)
   const hall = fit(zone, (q, s) => rect(q, b.axis, 30 * s, 16 * s), (h) => inside(h, zone) && isFree(ctx, h, { pad: 1.5 }), [1, 0.8, 0.65])
   const reserve: Poly[] = []
+  const from = ctx.out.buildings.length
   if (hall && addBuilding(ctx, hall, 'hall', 1.5)) {
     const hc = centroid(hall)
-    mark(ctx, hc, 'guild')
+    mark(ctx, hc, 'guild', { own: ctx.out.buildings.slice(from) })
     reserve.push(rect(hc, b.axis, 44, 28))
     const fore = rect([hc[0] - b.axis[1] * 14, hc[1] + b.axis[0] * 14], b.axis, 26, 8)
     if (isFree(ctx, fore, { tags: ['wall', 'river'] }) && inside(fore, zone)) emitArea(ctx, 'plazas', fore)
@@ -738,9 +740,10 @@ function exchange(ctx: Ctx, w: Ward, block: Poly) {
     [1, 0.8, 0.65],
   )
   const reserve: Poly[] = []
+  const from = ctx.out.buildings.length
   if (got && addGroup(ctx, got.parts, 1)) {
     emitArea(ctx, 'plazas', rect(got.q, b.axis, got.L - got.t * 2, got.D - got.t * 2))
-    mark(ctx, got.q, 'exchange')
+    mark(ctx, got.q, 'exchange', { own: ctx.out.buildings.slice(from) })
     reserve.push(rect(got.q, b.axis, got.L + 10, got.D + 10))
   }
   urban(ctx, block, 'merchant', reserve)

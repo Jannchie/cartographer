@@ -2,7 +2,7 @@ import { generateHistory } from '../../settlement/generate'
 import type { SettlementHistory } from '../../settlement/history'
 import type { SettleStyleId } from '../../settlement/themes'
 import type { SettlementParams } from '../../settlement/types'
-import { buildTown } from '../../render/town3d/massing'
+import { buildTown, townBuffers } from '../../render/town3d/massing'
 import { bootWorker } from '../../kernel'
 import { PLUGINS } from '../../packs/manifest'
 import { SETTLEMENT } from '../../packs/settlement'
@@ -40,14 +40,7 @@ self.onmessage = async (e: MessageEvent<HistoryRequest>) => {
     }
     try {
       const town = buildTown(last.hist.st, last.hist.life, m.ground)
-      const transfer: ArrayBuffer[] = []
-      for (const c of town.chunks) transfer.push(...[c.pos, c.nrm, c.col, c.uv, c.life, c.ids].map((a) => a.buffer as ArrayBuffer))
-      transfer.push(...[town.detail.f, town.detail.q, town.detail.b].map((a) => a.buffer as ArrayBuffer))
-      for (const t of [town.trees.trees, town.trees.low]) transfer.push(...[t.inst, t.attr, t.start, t.yr].map((a) => a.buffer as ArrayBuffer))
-      transfer.push(town.trees.floor.data.buffer)
-      const r = town.terrain
-      transfer.push(...[r.pos, r.nrm, r.idx, r.carve, r.nrm2, r.wet, r.rim, r.shore].map((a) => a.buffer as ArrayBuffer))
-      self.postMessage({ kind: 'town', seq: m.seq, town }, { transfer })
+      self.postMessage({ kind: 'town', seq: m.seq, town }, { transfer: townBuffers(town) })
     } catch (err) {
       console.error(err)
       self.postMessage({ kind: 'town', seq: m.seq, error: err instanceof Error ? err.message : String(err) })

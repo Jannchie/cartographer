@@ -18,7 +18,7 @@ import { heightSampler, hex, waterSampler } from './shared'
 import { treeInstances, type TreeBuild } from './vegetation'
 import { terrainMesh, type TerrainMesh } from './relief'
 import { townKits } from './kits'
-import { useIndex } from './uses'
+import { useOf } from './uses'
 import { DetailSink, type DetailBuild } from './detail'
 
 /** 种子字符串 → 0 ~ 1 的数 */
@@ -40,6 +40,17 @@ export interface TownBuild {
   tris: number
   /** 构建耗时（毫秒） */
   ms: number
+}
+
+/** 构建结果里的全部缓冲（交给别的线程时整块转移，不复制） */
+export function townBuffers(town: TownBuild): ArrayBuffer[] {
+  const out = new Set<ArrayBuffer>()
+  const walk = (v: unknown) => {
+    if (ArrayBuffer.isView(v)) out.add(v.buffer as ArrayBuffer)
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk)
+  }
+  walk(town)
+  return [...out]
 }
 
 /**
@@ -86,7 +97,6 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   const fac = facades(st, life)
   // 墓、摊棚、风车这类"建筑"不按房子盖（见 props.ts）
   const props = propIndex(st)
-  const uses = useIndex(st)
   st.buildings.forEach((b, i) => {
     if (!within(b.poly, 1.6)) return
     setLife(b)
@@ -95,7 +105,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     w.id = i
     const prop = props.of(b)
     if (prop) propBuilding(c, b, prop)
-    else building(c, b, fac[i], st, uses(b))
+    else building(c, b, fac[i], st, useOf(st, b))
   })
   w.id = -1
   for (const wall of st.walls) {
