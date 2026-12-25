@@ -6,6 +6,8 @@ import type { P } from '../../settlement/geom'
 import type { Building } from '../../settlement/types'
 import { DOWN, MAT, STYLE, WIN, annulus, at, block, cap, lathe, leanTo, prism, rectOf, shade, strip, tube, v3, walls, type Frame, type RGB, type V3, type Writer } from './mesh'
 import type { Facade } from './facade'
+import { roofDetail } from './detail'
+import type { Use } from './uses'
 import { BRICK, MARBLE, STONE, frac } from './shared'
 
 /** 一栋建筑落地的基本量：平面的框、脚下地面、几个由色调派生的随机数 */
@@ -25,6 +27,7 @@ export interface Site {
   /** 平面是圆的近似（八边以上） */
   round: boolean
   floors: number
+  use: Use
 }
 
 /** 由一个 0 ~ 1 的数派生第 k 个随机数 */
@@ -74,13 +77,13 @@ export function dormer(w: Writer, f: Frame, s: number, sgn: number, top: number,
   const dz = f.u[1] * sgn
   const uv: [number, number, number] = [0, 2 * hw + 1024 * STYLE.attic, yb - 0.32]
   w.uvOf = (p) => ((uv[0] = (p[0] - a[0]) * dx + (p[2] - a[1]) * dz), uv)
-  w.quadOut(P(-hw, tf, yb - 0.1), P(hw, tf, yb - 0.1), P(hw, tf, yb + wh), P(-hw, tf, yb + wh), out)
+  w.quadOut(P(-hw, tf, yb - 0.45), P(hw, tf, yb - 0.45), P(hw, tf, yb + wh), P(-hw, tf, yb + wh), out)
   w.uvOf = null
   w.style = style
   w.face = face & 63
   w.triOut(P(-hw, tf, yb + wh), P(hw, tf, yb + wh), P(0, tf, yr), out)
   // 两颊
-  for (const e of [-1, 1]) w.triOut(P(hw * e, tf, yb - 0.1), P(hw * e, tf, yb + wh), P(hw * e, tEave, yb + wh), [f.u[0] * e, 0, f.u[1] * e])
+  for (const e of [-1, 1]) w.triOut(P(hw * e, tf, yb - 0.45), P(hw * e, tf, yb + wh), P(hw * e, tEave, yb + wh), [f.u[0] * e, 0, f.u[1] * e])
   // 小屋顶：两坡，前端略出挑
   w.c = roof
   w.face = w.roofFace
@@ -88,7 +91,9 @@ export function dormer(w: Writer, f: Frame, s: number, sgn: number, top: number,
   for (const e of [-1, 1]) {
     const x = (hw + o) * e
     const ye = yb + wh - o * kd
-    w.quadOut(P(x, tf + o, ye), P(0, tf + o, yr), P(0, tRidge, yr), P(x, Math.max(0, tEave - o / k), ye), [f.u[0] * e, 1, f.u[1] * e])
+    const q = [P(x, tf + o, ye), P(0, tf + o, yr), P(0, tRidge, yr), P(x, Math.max(0, tEave - o / k), ye)] as const
+    w.quadOut(q[0], q[1], q[2], q[3], [f.u[0] * e, 1, f.u[1] * e])
+    if (w.detail) roofDetail(w, q, w.face)
     // 前端的底面
     w.c = shade(roof, 0.5)
     w.face = MAT.plain

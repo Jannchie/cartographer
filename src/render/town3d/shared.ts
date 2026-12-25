@@ -98,4 +98,24 @@ export interface Ctx {
   pal: Palette
   H: Height
   capital: boolean
+  town: TownLook
+}
+
+/** 一座城共有的底色：同一座城的房子出自同一方水土，材料与式样的偏好由它定（见各文明的 dialect） */
+export interface TownLook {
+  /** 由种子派生的随机数（0 ~ 1） */
+  seed: number
+  /** 年均温（°C）与年降水（毫米）；聚落没有从世界地图继承气候时为 null */
+  temp: number | null
+  rain: number | null
+}
+
+/** 按权重取一项：t 为 0 ~ 1 的随机数 */
+export function weigh<T extends string>(w: Readonly<Partial<Record<T, number>>>, t: number): T {
+  const keys = Object.keys(w) as T[]
+  let sum = 0
+  for (const k of keys) sum += w[k]!
+  let x = t * sum
+  for (const k of keys) if ((x -= w[k]!) < 0) return k
+  return keys[keys.length - 1]
 }

@@ -13,7 +13,7 @@ import { NOISE_GLSL } from '../aerial/glsl'
  * - 屋面：黏土瓦、石板瓦、东亚筒瓦、茅草、木瓦、金属皮；坐标取屋面自身的顺坡、横坡方向
  * - 凹凸：窗框与窗台外凸、砖石缝、瓦垄，按高度场的屏幕导数扰动法线
  * - 细节按像素足迹淡出：每种图案在一个周期不足两三个像素之前退到它的平均色（远看、移动时不闪、不出摩尔纹）
- * 改 MAT、STYLE 的编号要同步改 mesh.ts
+ * 改 MAT、STYLE 的编号要同步改 mesh.ts；某种材料、样式新用到别的文明时，放宽它外面的 #if BLD_KIND
  */
 
 /** 成长：生卒 (born, died) 在 uPrev 与 uPop 两个时刻的存亡 → 高度比例（新建的随 uT 升起，拆除的随 uT 沉下） */
@@ -34,13 +34,14 @@ const FRAG_HEAD = /* glsl */ `
   varying float vFace;
   varying float vBase;
   varying vec3 vUv;
-  varying float vSeed;
+  flat varying float vSeed;
   varying vec3 vCam;
   uniform float uNight;
   uniform float uStorey;
   uniform float uMeter;
   // 文明是编译期常量（见 patchBuilding）：其余文明的分支在编译时整段折叠，着色器编译快几倍
   const float uCulture = BLD_CULTURE;
+  // 只有某几种文明会用到的材料与样式另用 BLD_KIND 在预处理时剔除，着色器的编译时间约与留下的分支数成正比
   ${NOISE_GLSL}
 
   // 片元的公共量：像素足迹（米）、三档细节的淡出、洞口的视差（每米进深在墙面上的平移）
@@ -368,7 +369,7 @@ const FRAG_BODY = /* glsl */ `
       // 开间：按墙长均分（窗居中、两端留出墙垛）；没有墙长的面按 1.6 米
       float bay = uCulture < 0.5 ? 2.5 : uCulture < 1.5 ? 3.0 : uCulture < 2.5 ? 1.82 : 3.4;
       if (sty == 3.0 || sty == 4.0) bay = 4.4;
-      else if (sty == 7.0) bay = uCulture > 2.5 ? 3.3 : 2.9;
+      else if (sty == 7.0 || sty == 15.0) bay = uCulture > 2.5 ? 3.3 : 2.9;
       else if (sty == 8.0) bay = uCulture < 1.5 ? 3.9 : 2.9;
       else if (sty == 9.0) bay = uCulture > 1.5 && uCulture < 2.5 ? 2.2 : 4.2;
       float nb = hasL ? max(1.0, floor(L / bay + 0.35)) : 0.0;
@@ -473,6 +474,58 @@ const FRAG_BODY = /* glsl */ `
         vec3 a2 = mix(col, vec3(0.86, 0.82, 0.68), 0.75);
         col = mix(col * 0.98, mix(a1, a2, clamp(star, 0.0, 1.0) * fine), k);
         gRough = 0.35;
+      } else if (m == 29.0) {
+        // 木格：西式是一根根直棂，东亚是横竖的方格，伊斯兰是斜交的细格；格后是暗处
+        float gp = uCulture < 0.5 ? 0.2 : uCulture < 2.5 ? 0.17 : 0.2;
+        float k = fadeP(gp);
+        float t = vUv.z - vLocal.y;
+        float bars;
+        if (uCulture < 0.5) bars = edgeMask(gridD(x, gp), 0.04, aa);
+        else if (uCulture < 1.5) bars = max(edgeMask(gridD(x, gp), 0.025, aa), edgeMask(gridD(t, 0.34), 0.025, aa));
+        else if (uCulture < 2.5) bars = edgeMask(gridD(x, gp), 0.035, aa);
+        else bars = edgeMask(min(gridD(x + t, gp), gridD(x - t, gp)) * 0.7, 0.026, aa);
+        // 边框与腰线
+        float fr = edgeMask(t, 0.09, aa);
+        if (hasL) fr = max(fr, edgeMask(min(x, L - x), 0.08, aa));
+        if (uCulture > 2.5) fr = max(fr, edgeMask(gridD(t - 0.35, 0.95), 0.05, aa));
+        bars = max(bars, fr);
+        col = mix(col * 0.62, mix(col * 0.16, col * (0.85 + 0.3 * n1), bars), k);
+        gBump += bars * 0.02 * k;
+#if BLD_KIND == 0 || BLD_KIND == 2
+      } else if (m == 30.0) {
+        // 鱼鳞板、下见板：水平的板一条压一条，每条下沿一道阴影；隔一米多一道压条
+        float ph = 0.22;
+        float k = fadeP(ph);
+        float r = fract(y / ph);
+        float row = floor(y / ph);
+        float jx = edgeMask(gridD(x + hash12(vec2(row, vSeed)) * 3.0, 3.0), 0.008, aa) * fine;
+        float tone = 0.86 + 0.26 * hash12(vec2(row, vSeed * 13.0));
+        col *= mix(0.92, tone * (0.62 + 0.38 * smoothstep(0.0, 0.16, r)) * (1.0 - 0.4 * jx), k);
+        if (uCulture > 1.5) {
+          float bat = edgeMask(gridD(x, 0.91), 0.02, aa);
+          col *= mix(1.0, 1.0 - 0.3 * bat, fadeP(0.91));
+          gBump += bat * 0.015 * mid;
+        }
+        col *= 0.88 + 0.24 * vnoise(vec2(x * 0.5, y * 4.0) + vSeed * 5.0);
+        gBump += (1.0 - r) * 0.018 * k;
+#endif
+#if BLD_KIND == 2
+      } else if (m == 31.0) {
+        // 海鼠壁：深灰的方砖斜铺，缝上是鼓起的白灰；上段（离地 2.1 米以上）是白壁
+        float cut = 2.1;
+        float tp = 0.36;
+        float k = fadeP(tp);
+        vec2 g = vec2(x + y, x - y) * 0.7071;
+        float seamD = min(gridD(g.x, tp), gridD(g.y, tp));
+        float seam = 1.0 - smoothstep(0.035 - aa, 0.035 + aa, seamD);
+        vec3 brickC = vec3(0.062, 0.068, 0.076) * (0.85 + 0.3 * hash12(floor(g / tp + 0.5) + vSeed));
+        vec3 low = mix(mix(brickC, vec3(0.7), 0.3), mix(brickC, vec3(0.72, 0.7, 0.65), seam), k);
+        float lowK = 1.0 - smoothstep(cut - aa, cut + aa, y);
+        float trim = edgeMask(abs(y - cut), 0.06, aa);
+        col = mix(col * (0.92 + 0.14 * n1), low, lowK);
+        col = mix(col, vec3(0.7, 0.68, 0.63), trim);
+        gBump += (seam * lowK * k + trim) * 0.025;
+#endif
       } else if (m == 11.0) {
         // 殿堂的木构立面：在下面的槅扇样式里画；这里只留底色的斑驳
         col *= 0.92 + 0.14 * vnoise(p * 0.9 + vSeed * 9.0);
@@ -484,20 +537,31 @@ const FRAG_BODY = /* glsl */ `
           col = mix(col, col * vec3(0.78, 0.72, 0.66), peel * 0.6);
         }
       }
+#if BLD_KIND == 0 || BLD_KIND == 3
       if (m == 6.0 && fl > 0.5) {
         // 西式露明木骨架：开间两侧立柱、楼层与窗台窗楣的横梁，窗两侧的斜撑
         vec3 wood = vec3(0.13, 0.085, 0.055);
         float k = fadeP(0.5);
         float beam = min(abs(py), abs(py - storey));
+        // 木骨架的花样与木色按户不同：斜撑、窗下的叉形撑、密排的立柱
+        float tv = hash12(vec2(vSeed, 6.6));
+        float tw = hash12(vec2(vSeed, 8.3));
+        wood = tw < 0.5 ? wood : tw < 0.72 ? vec3(0.2, 0.17, 0.14) : tw < 0.88 ? vec3(0.21, 0.055, 0.035) : vec3(0.055, 0.05, 0.048);
         float t = edgeMask(abs(x - bi * bw), 0.09, aa);
         t = max(t, edgeMask(abs(x - (bi + 1.0) * bw), 0.09, aa));
         t = max(t, edgeMask(beam, 0.11, aa));
+        if (tv > 0.4 && tv < 0.72 && py < 0.85) {
+          float ux = fract((px + bw * 0.5) / (bw * 0.5)) * bw * 0.5;
+          float dg = abs(abs(ux - bw * 0.25) / (bw * 0.25) - abs(py - 0.425) / 0.425);
+          t = max(t, edgeMask(dg * 0.3, 0.06, aa));
+        }
+        if (tv >= 0.72 && (abs(px) > 0.7 || py < 0.85)) t = max(t, edgeMask(gridD(px, bw * 0.2), 0.06, aa));
         t = max(t, edgeMask(abs(py - 0.85), 0.07, aa));
         t = max(t, edgeMask(abs(py - 2.32), 0.07, aa));
         // 斜撑：窗外侧的格里，自外下角斜到内上角（一半的开间有）
         float z0 = 0.62;
         float zw = bw * 0.5 - z0;
-        if (zw > 0.25 && abs(px) > z0 && seedW > 0.35) {
+        if (tv < 0.72 && zw > 0.25 && abs(px) > z0 && seedW > 0.35) {
           float u = (abs(px) - z0) / zw;
           float v = clamp(py / storey, 0.0, 1.0);
           t = max(t, edgeMask(abs((1.0 - u) - v) * min(zw, storey) * 0.7, 0.07, aa));
@@ -505,6 +569,23 @@ const FRAG_BODY = /* glsl */ `
         col = mix(mix(col, wood, 0.22), mix(col * (0.95 + 0.1 * n1), wood * (0.8 + 0.4 * n1), t), k);
         gBump += t * 0.03 * k;
       }
+#endif
+#if BLD_KIND == 1
+      if (m == 32.0) {
+        // 穿斗木架：密排的细柱与两三道穿枋，其间粉壁；墙脚是木裙板
+        vec3 wood = vec3(0.13, 0.075, 0.045) * (0.8 + 0.6 * hash12(vec2(vSeed, 8.3)));
+        float k = fadeP(0.45);
+        float pw3 = bw / 3.0;
+        float t = edgeMask(gridD(x, pw3), 0.065, aa);
+        t = max(t, edgeMask(min(abs(py - 0.95), abs(py - 2.2)), 0.055, aa));
+        t = max(t, edgeMask(min(py, storey - py), 0.08, aa));
+        float sk = fl < 0.5 ? 1.0 - smoothstep(0.93, 0.95, py) : 0.0;
+        float bd = edgeMask(gridD(x, 0.2), 0.01, aa) * fadeP(0.2);
+        col = mix(mix(col, wood, 0.25 + 0.4 * sk), mix(col, wood * (1.0 - 0.35 * bd * sk), max(t, sk)), k);
+        gBump += t * 0.025 * k;
+      }
+#endif
+#if BLD_KIND == 2
       if (m == 7.0) {
         // 和式真壁：柱（每开间）、贯（腰、楣）与白壁，底层下段是深色的腰板
         vec3 wood = vec3(0.16, 0.11, 0.075);
@@ -517,6 +598,7 @@ const FRAG_BODY = /* glsl */ `
         col = mix(mix(col, wood, 0.12 + 0.25 * koshi), mix(col, wood * (1.0 - 0.4 * boards), max(t, koshi)), k);
         gBump += t * 0.025 * k;
       }
+#endif
       col *= grime * mix(1.0, 1.0 - 0.22 * rain, mid);
 
       // —— 洞口 ——
@@ -542,7 +624,9 @@ const FRAG_BODY = /* glsl */ `
             bool shop = sty == 2.0 && ground;
             vec2 hw;
             float cy;
-            if (uCulture < 0.5) { hw = vec2(0.46, 0.7); cy = 1.55; }
+            // 西式的窗按户有几种尺寸：常见的十字窗、宽的双联窗、窄高的窗、矮方的窗
+            float wv = hash12(vec2(vSeed, 9.1));
+            if (uCulture < 0.5) { hw = wv < 0.4 ? vec2(0.46, 0.7) : wv < 0.62 ? vec2(0.66, 0.62) : wv < 0.82 ? vec2(0.36, 0.78) : vec2(0.42, 0.5); cy = 1.55; }
             else if (uCulture < 1.5) { hw = vec2(0.62, 0.6); cy = 1.55; }
             else if (uCulture < 2.5) { hw = ground ? vec2(0.72, 0.6) : vec2(0.55, 0.32); cy = ground ? 1.5 : 1.7; }
             else { hw = vec2(0.36, 0.62); cy = 1.75; }
@@ -601,7 +685,8 @@ const FRAG_BODY = /* glsl */ `
             } else if (hasWin) {
               vec2 qw = q - vec2(0.0, cy - hw.y);
               vec2 qi;
-              float arch = uCulture > 2.5 ? 1.0 : 0.0;
+              // 石墙、砖墙的窗一半是半圆券顶
+              float arch = uCulture > 2.5 ? 1.0 : uCulture < 0.5 && (m == 4.0 || m == 5.0) && wv > 0.3 && wv < 0.8 ? 2.0 : 0.0;
               float dep = m == 4.0 ? 0.17 : 0.1;
               vec3 hh = hole(qw, hw.x, hw.y * 2.0, arch, dep, qi);
               float ft = uCulture < 0.5 ? 0.065 : 0.075;
@@ -614,7 +699,7 @@ const FRAG_BODY = /* glsl */ `
               else if (uCulture < 2.5) bars = edgeMask(gridD(g.x, ground ? 0.12 : 0.09), 0.02, aa);
               else bars = edgeMask(min(gridD(g.x + g.y, 0.16), gridD(g.x - g.y, 0.16)) * 0.7, 0.014, aa) * 0.85;
               bars *= fine;
-              vec3 frameC = uCulture < 0.5 ? vec3(0.78, 0.76, 0.7) : uCulture < 1.5 ? vec3(0.33, 0.08, 0.05) : vec3(0.16, 0.11, 0.07);
+              vec3 frameC = uCulture < 0.5 ? vec3(0.78, 0.76, 0.7) : uCulture < 1.5 ? (wv < 0.3 ? vec3(0.33, 0.08, 0.05) : wv < 0.8 ? vec3(0.15, 0.085, 0.05) : vec3(0.08, 0.13, 0.11)) : uCulture < 2.5 || wv < 0.55 ? vec3(0.16, 0.11, 0.07) : wv < 0.8 ? vec3(0.06, 0.2, 0.25) : vec3(0.09, 0.19, 0.12);
               vec3 gc = glassC(qi.y / (hw.y * 2.0), seedW);
               // 内凹的窗洞上沿有一道阴影
               gc *= 1.0 - 0.5 * (1.0 - smoothstep(0.0, 0.28, hw.y * 2.0 - qi.y));
@@ -639,13 +724,15 @@ const FRAG_BODY = /* glsl */ `
                   float topY = cy + hw.y;
                   float lintel = (1.0 - smoothstep(hw.x + 0.1 - aa, hw.x + 0.1, abs(px))) * (1.0 - smoothstep(0.0, aa, abs(py - topY - 0.08) - 0.08));
                   // 木骨架墙的窗楣是梁，不另画石过梁
-                  lintel *= m == 6.0 ? 0.0 : mid;
+                  lintel *= m == 6.0 || arch > 0.5 ? 0.0 : mid;
+                  // 双联窗：当中一根粗的窗间柱
+                  if (hw.x > 0.6) col = mix(col, vec3(0.6, 0.58, 0.52), edgeMask(abs(px), 0.07, aa) * hh.x * mid);
                   col = mix(col, vec3(0.6, 0.58, 0.52), lintel);
                   gBump += lintel * 0.02;
                 }
               }
               // 百叶窗（西式民居一半的人家有，按户上色），窗两侧各一扇
-              if (uCulture < 0.5 && hash12(vec2(vSeed, 2.3)) > 0.45 && m != 4.0) {
+              if (uCulture < 0.5 && hash12(vec2(vSeed, 2.3)) > 0.45 && m != 4.0 && arch < 0.5 && hw.x < 0.6) {
                 float sx = abs(px) - hw.x - 0.02;
                 float sh = step(0.0, sx) * (1.0 - step(hw.x, sx)) * (1.0 - smoothstep(hw.y - aa, hw.y, abs(py - cy)));
                 float hs = hash12(vec2(vSeed, 5.1));
@@ -667,6 +754,80 @@ const FRAG_BODY = /* glsl */ `
           col *= 0.9;
           lit = 0.05;
         }
+#if BLD_KIND == 0 || BLD_KIND == 2
+      } else if (sty == 12.0) {
+        // 山墙尖上的一排排小窗：每层 2.5 米，排得下几扇由山墙在这个高度的宽度定
+        if (win && hasL && coarse > 0.0) {
+          float yy = vLocal.y - vUv.z;
+          float rowI = floor(yy / 2.5);
+          float half_ = L * 0.5 - (rowI * 2.5 + 1.9) * 0.88 - 0.35;
+          float cx = x - L * 0.5;
+          float cw = 1.5;
+          float ci = floor(cx / cw + 0.5);
+          if (yy > 0.0 && abs(ci) * cw + 0.3 < half_) {
+            vec2 q = vec2(cx - ci * cw, yy - rowI * 2.5 - 0.6);
+            vec2 qi;
+            float arch = m == 5.0 || m == 4.0 ? 2.0 : 0.0;
+            vec3 hh = hole(q, 0.32, 1.05, arch, 0.18, qi);
+            float fr = hh.y * smoothstep(-0.05 - aa, -0.05 + aa, holeD(qi, 0.32, 1.05, arch));
+            float bars = max(edgeMask(abs(qi.x), 0.02, aa), edgeMask(abs(qi.y - 0.5), 0.02, aa)) * fine;
+            // 一部分是装了木板门的货口
+            float sh = step(0.68, hash12(vec2(ci, rowI) + vSeed * 17.0));
+            vec3 wc = mix(mix(glassC(qi.y, seedW), vec3(0.7, 0.68, 0.62), max(fr, bars)), vec3(0.17, 0.1, 0.06), sh);
+            col = mix(col, mix(col * hh.z * 0.8, wc, hh.y), hh.x * coarse);
+            gGlass = hh.y * (1.0 - max(fr, bars)) * (1.0 - sh) * coarse;
+            lit = gGlass * step(0.75, hash12(vec2(ci, rowI) + vSeed * 57.0));
+          }
+          float band = edgeMask(abs(yy - (rowI + 1.0) * 2.5 + 0.05), 0.05, aa) * (m == 5.0 || m == 4.0 ? 1.0 : 0.0);
+          col *= 1.0 + 0.12 * band * mid;
+          gBump += band * 0.03 * mid;
+        }
+#endif
+#if BLD_KIND == 2
+      } else if (sty == 13.0) {
+        // 町家的正面：底层通面的细木格与一间敞开的门口，楼上是低矮的虫笼窗（白灰抹的粗竖棂）
+        if (hasL && nb > 0.0 && coarse > 0.0) {
+          vec3 wood = vec3(0.105, 0.065, 0.042);
+          if (fl < 0.5) {
+            bool dr = bi == floor(nb * 0.5);
+            float in_ = step(abs(px), bw * 0.5 - 0.1) * smoothstep(0.32 - aa, 0.32 + aa, py) * (1.0 - smoothstep(2.35 - aa, 2.35 + aa, py));
+            if (dr) in_ = step(abs(px), bw * 0.5 - 0.1) * (1.0 - smoothstep(2.35 - aa, 2.35 + aa, py));
+            float k = fadeP(0.1);
+            float b2 = edgeMask(gridD(px, 0.1), 0.022, aa);
+            float hb = edgeMask(min(abs(py - 0.95), abs(py - 1.9)), 0.03, aa);
+            vec3 dark = vec3(0.022, 0.018, 0.015);
+            vec3 lat = mix(mix(dark, wood, 0.5), mix(dark, wood * 1.2, max(b2, hb)), k);
+            vec3 inner = dr ? mix(dark, vec3(0.1, 0.07, 0.045), smoothstep(0.9, 0.0, py) * 0.6) : lat;
+            col = mix(mix(col, wood, smoothstep(0.0, 1.0, 1.0 - in_) * 0.85), inner, in_ * coarse);
+            gBump += (dr ? 0.0 : max(b2, hb) * 0.02 * k) * in_ * mid;
+            lit = in_ * (dr ? 0.7 : (1.0 - b2) * 0.35) * step(0.45, hash12(vec2(vSeed, 21.0))) * coarse;
+          } else if (win) {
+            float wallTop = H - fl * storey;
+            float wc = min(1.35, wallTop * 0.5);
+            float dW = boxD(vec2(px, py), vec2(0.0, wc), vec2(bw * 0.5 - 0.28, min(0.42, wallTop * 0.28)));
+            float inW = 1.0 - smoothstep(-aa, aa, dW);
+            float b3 = 1.0 - smoothstep(0.042 - aa, 0.042 + aa, gridD(px, 0.17));
+            col = mix(col, mix(col * 0.55, mix(vec3(0.025), col * 0.98, b3), fadeP(0.17)), inW * coarse);
+            gBump += (b3 * inW * 0.02 - inW * 0.03) * mid;
+            lit = inW * (1.0 - b3) * 0.5 * step(0.6, hash12(vec2(bi, vSeed * 57.0))) * coarse;
+          }
+        }
+#endif
+#if BLD_KIND == 0 || BLD_KIND == 3
+      } else if (sty == 14.0) {
+        // 竖向的通风槽：墙顶一段（最多 2.6 米）一道道深槽
+        if (hasL) {
+          float t = vUv.z - vLocal.y;
+          float vh = min(2.6, max(0.5, H * 0.9));
+          float gp = uCulture > 2.5 ? 0.42 : 0.24;
+          float in_ = step(0.18, t) * step(t, vh) * step(0.12, x) * step(x, L - 0.12);
+          float fin = 1.0 - smoothstep(gp * 0.24 - aa, gp * 0.24 + aa, gridD(x - 0.12, gp));
+          float k = fadeP(gp);
+          col = mix(col, mix(col * 0.45, mix(vec3(0.02, 0.017, 0.015), col, fin), k), in_);
+          gBump += (fin - 1.0) * in_ * 0.03 * k;
+        }
+#endif
+#if BLD_KIND == 0 || BLD_KIND == 3
       } else if (sty == 3.0 || sty == 4.0) {
         // 教堂的尖拱长窗（每开间一扇）；高侧窗只占墙顶一段
         if (win && nb > 0.0 && H > 4.5 && uCulture > 2.5) {
@@ -721,6 +882,8 @@ const FRAG_BODY = /* glsl */ `
           lit = hh.y * (1.0 - max(fr, mull)) * 0.5 * coarse;
           col *= mix(0.93, 1.0, coarse);
         }
+#endif
+#if BLD_KIND == 0 || BLD_KIND == 1
       } else if (sty == 5.0) {
         // 正立面：居中的大门洞（层层收进的尖拱门）与其上的玫瑰窗
         if (hasL && H > 4.0 && uCulture > 0.5 && uCulture < 2.5) {
@@ -789,6 +952,8 @@ const FRAG_BODY = /* glsl */ `
           }
           lit = max(lit, 0.0);
         }
+#endif
+#if BLD_KIND == 0 || BLD_KIND == 3
       } else if (sty == 6.0) {
         // 钟楼：顶层每面一对百叶钟窗，塔身隔层一扇窄窗
         if (hasL && H > 6.0) {
@@ -815,13 +980,22 @@ const FRAG_BODY = /* glsl */ `
             col = mix(col, mix(col * 0.75 * hs.z, vec3(0.03), hs.y), hs.x * coarse);
           }
         }
-      } else if (sty == 7.0) {
+#endif
+      } else if (sty == 7.0 || sty == 15.0) {
         // 敞廊：每开间一个落地的拱洞，里面是暗的廊子
+        // 叠层的拱廊（sty 15）：每 4.6 米一层，各层自己量高度，层间一道线脚
+        float tierI = sty == 15.0 ? min(floor(max(y, 0.0) / 4.6), max(0.0, floor(H / 4.6 - 0.75))) : 0.0;
+        float ya = y - tierI * 4.6;
+        if (sty == 15.0) {
+          float crs = edgeMask(abs(y - (floor(y / 4.6 + 0.5)) * 4.6), 0.14, aa) * step(1.0, y);
+          col *= 1.0 + 0.12 * crs * mid;
+          gBump += crs * 0.06 * mid;
+        }
         if (hasL && H > 2.4) {
-          float ah = min(H - 0.55, uCulture > 2.5 ? 4.2 : 3.4);
+          float ah = min(sty == 15.0 ? min(4.6, H - tierI * 4.6) - 0.75 : H - 0.55, uCulture > 2.5 ? 4.2 : 3.4);
           float hwv = bw * 0.5 - (uCulture > 2.5 ? 0.3 : 0.26);
           float arch = uCulture > 2.5 ? (hash12(vec2(vSeed, 4.4)) > 0.5 ? 3.0 : 1.0) : uCulture < 0.5 ? 2.0 : 0.0;
-          vec2 q = vec2(px, y - 0.12);
+          vec2 q = vec2(px, ya - 0.12);
           vec2 qi;
           vec3 hh = hole(q, hwv, ah, arch, 2.2, qi);
           // 廊内：暗处，地面受光的一截，里墙
@@ -839,12 +1013,15 @@ const FRAG_BODY = /* glsl */ `
           col *= mix(0.72, 1.0, coarse);
           lit = hh.y * 0.12 * coarse;
         }
+#if BLD_KIND == 1 || BLD_KIND == 2
       } else if (sty == 8.0) {
         // 殿堂：柱、额枋，开间里落地的槅扇（开窗的面）或素壁
         if (hasL) {
           bool east = uCulture < 1.5;
-          vec3 colC = east ? vec3(0.36, 0.055, 0.035) : vec3(0.17, 0.11, 0.07);
-          vec3 beamC = east ? vec3(0.07, 0.2, 0.2) : vec3(0.2, 0.13, 0.085);
+          // 朱漆（底色偏红）的殿堂用固定的朱柱青绿额枋；素木的民居、和式的素木殿照底色画，不施彩画
+          bool lacq = diffuseColor.r > diffuseColor.g * 4.0;
+          vec3 colC = east ? (lacq ? vec3(0.36, 0.055, 0.035) : diffuseColor.rgb * 0.95) : lacq ? diffuseColor.rgb * 0.8 : vec3(0.17, 0.11, 0.07);
+          vec3 beamC = east ? (lacq ? vec3(0.07, 0.2, 0.2) : diffuseColor.rgb * 0.75) : lacq ? diffuseColor.rgb * 0.7 : vec3(0.2, 0.13, 0.085);
           float kb = fadeP(1.2);
           float cw = east ? 0.2 : 0.14;
           float post = max(edgeMask(abs(x - bi * bw), cw, aa), edgeMask(abs(x - (bi + 1.0) * bw), cw, aa));
@@ -865,7 +1042,7 @@ const FRAG_BODY = /* glsl */ `
             float lat = east ? edgeMask(min(gridD(lpx + y, 0.2), gridD(lpx - y, 0.2)) * 0.7, 0.012, aa) : edgeMask(min(gridD(lpx, 0.16), gridD(y, 0.3)), 0.011, aa);
             lat *= fadeP(0.16);
             vec3 paper = east ? vec3(0.5, 0.42, 0.3) : vec3(0.78, 0.74, 0.64);
-            vec3 woodC = east ? vec3(0.32, 0.06, 0.04) : vec3(0.2, 0.13, 0.085);
+            vec3 woodC = east ? (lacq ? vec3(0.32, 0.06, 0.04) : diffuseColor.rgb) : vec3(0.2, 0.13, 0.085);
             vec3 heart = mix(paper * (0.75 + 0.3 * seedW), woodC * 0.8, max(lat, 0.3 * (1.0 - fadeP(0.16))));
             vec3 leaf = y > skirt ? heart : woodC * (0.9 + 0.2 * n1);
             leaf = mix(leaf, woodC * 0.7, stile * mid);
@@ -876,7 +1053,7 @@ const FRAG_BODY = /* glsl */ `
             infill = vec3(0.82, 0.79, 0.71) * (0.92 + 0.14 * n1);
           }
           vec3 bc = beamC;
-          if (east) {
+          if (east && lacq) {
             // 额枋彩画：青绿地，箍头与枋心的金线
             float seg = gridD(x - bi * bw - bw * 0.5, bw);
             float gold = max(edgeMask(abs(seg - bw * 0.3), 0.03, aa), edgeMask(abs(y - (H - bmH * 0.5)), 0.02, aa) * step(seg, bw * 0.3));
@@ -891,6 +1068,7 @@ const FRAG_BODY = /* glsl */ `
           lit = leafLit * (1.0 - post) * (1.0 - beam) * coarse;
           gRough = 0.6;
         }
+#endif
       } else if (sty == 9.0) {
         // 射孔与小窗：稀疏的窄窗；和式（天守、橹）是每开间一扇带竖格的小窗
         if (win && nb > 0.0 && coarse > 0.0) {
@@ -913,6 +1091,7 @@ const FRAG_BODY = /* glsl */ `
             lit = hh.y * (1.0 - bars) * step(0.72, hash12(vec2(bi, fl) + vSeed * 57.0)) * coarse;
           }
         }
+#if BLD_KIND == 3
       } else if (sty == 10.0) {
         // 伊旺：整面墙一个尖拱大龛，龛口一圈釉面砖的边饰，龛里是暗处与后墙的门
         if (hasL && H > 3.0) {
@@ -943,6 +1122,7 @@ const FRAG_BODY = /* glsl */ `
           gRough = mix(0.82, 0.4, band);
           lit = 0.0;
         }
+#endif
       }
       gLit = lit;
       diffuseColor.rgb = col;
@@ -983,14 +1163,14 @@ export function patchBuilding(mat: THREE.Material, u: Uniforms, depth: boolean) 
     }
     sh.vertexShader = lifeVertex(
       sh.vertexShader,
-      'attribute float aFace;\nattribute vec3 aUv;\nvarying vec3 vLocal;\nvarying vec3 vLocalN;\nvarying float vFace;\nvarying float vBase;\nvarying vec3 vUv;\nvarying float vSeed;\nvarying vec3 vCam;',
-      'vLocal = transformed; vLocalN = normal; vFace = aFace; vBase = aLife.z; vUv = aUv; vSeed = fract(sin(aLife.z * 12.9898 + aLife.x * 0.0731) * 43758.5453);',
+      'attribute float aFace;\nattribute float aSeed;\nattribute vec3 aUv;\nvarying vec3 vLocal;\nvarying vec3 vLocalN;\nvarying float vFace;\nvarying float vBase;\nvarying vec3 vUv;\nflat varying float vSeed;\nvarying vec3 vCam;',
+      'vLocal = transformed; vLocalN = normal; vFace = aFace; vBase = aLife.z; vUv = aUv; vSeed = aSeed;',
     )
       .replace('#include <color_vertex>', SRGB_VERTEX)
       // 顶点指向镜头的方向（模型空间，只用方向）：洞口的视差按它算
       .replace('#include <project_vertex>', '#include <project_vertex>\nvCam = -(transpose(mat3(modelViewMatrix)) * mvPosition.xyz);')
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n${FRAG_HEAD}`)
+      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n#define BLD_KIND ${Math.round(Number(u.uCulture.value))}\n${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gRough >= 0.0) roughnessFactor = gRough;\nroughnessFactor = mix(roughnessFactor, 0.18, gGlass);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = max(metalnessFactor, gMetal);')
@@ -998,7 +1178,7 @@ export function patchBuilding(mat: THREE.Material, u: Uniforms, depth: boolean) 
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.62, 0.28) * gLit * uNight * 2.4;')
   }
   // 换了文明要重新编译（TownScene.setTown 换城时置 needsUpdate）
-  mat.customProgramCacheKey = () => (depth ? 'town-bld-depth-3' : `town-bld-3-c${u.uCulture.value}`)
+  mat.customProgramCacheKey = () => (depth ? 'town-bld-depth-4' : `town-bld-5-c${u.uCulture.value}`)
 }
 
 /**

@@ -6,6 +6,7 @@
  * 成长回放只改着色器里的人口，不重建几何。
  */
 import { signedArea, unit, type P, type Poly } from '../../settlement/geom'
+import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, type DetailSink, wallDetail } from './detail'
 
 export type RGB = readonly [number, number, number]
 
@@ -77,6 +78,14 @@ export const MAT = {
   adobe: 27,
   /** 鎏金（塔刹、宝顶） */
   gilt: 28,
+  /** 木格：整面细密的格子，格后是暗处（伊斯兰的花格挑窗、和式的格子、东亚的栏杆与支摘窗） */
+  lattice: 29,
+  /** 横铺的鱼鳞板 / 下见板：一条条压着的水平木板 */
+  clap: 30,
+  /** 海鼠壁：深色的方砖斜铺，砖缝是凸起的白灰（和式的仓、商家） */
+  namako: 31,
+  /** 穿斗木架：细密的立柱与穿枋，其间是粉壁（东方南方的民居） */
+  frame: 32,
   // —— 构筑物材质（16 ~ 23，着色器分支见 buildingShader.ts 的"构筑物材质"一段） ——
   /** 石铺面：水平面上的石板（墙顶步道、桥面、码头、台面） */
   paving: 16,
@@ -129,6 +138,14 @@ export const STYLE = {
   iwan: 10,
   /** 只在楼上开小窗（伊斯兰内向的宅子、仓房） */
   upper: 11,
+  /** 高大的山墙尖：一排排小窗随山墙收窄（粮仓、商人宅的阁楼） */
+  loft: 12,
+  /** 格子门面：底层通面的木格与门口，楼上是低矮的虫笼窗（和式町家） */
+  koshi: 13,
+  /** 竖向的通风槽（风塔的塔头、晾皮晾布的阁楼） */
+  vents: 14,
+  /** 叠层的拱廊：每 4.6 米一层，层层开拱洞（竞技场的外墙、行会大厅的廊） */
+  tiers: 15,
 } as const
 
 /** 每块的缓冲：各属性按顶点数一起增长 */
@@ -137,7 +154,8 @@ class Buf {
   n = 0
   cap = 768
   pos = new Float32Array(this.cap * 3)
-  nrm = new Int8Array(this.cap * 3)
+  /** 法线，第四位是所在实体的随机数（见 Writer.seed） */
+  nrm = new Int8Array(this.cap * 4)
   col = new Uint8Array(this.cap * 4)
   life = new Float32Array(this.cap * 3)
   uv = new Float32Array(this.cap * 3)
@@ -153,7 +171,7 @@ class Buf {
     this.pos = f(this.pos, 3)
     this.life = f(this.life, 3)
     this.uv = f(this.uv, 3)
-    const nrm = new Int8Array(cap * 3)
+    const nrm = new Int8Array(cap * 4)
     nrm.set(this.nrm)
     this.nrm = nrm
     const col = new Uint8Array(cap * 4)
@@ -187,10 +205,27 @@ export class Writer {
   soffit: number = MAT.plain
   /** 山墙尖开一扇阁楼窗（gable 写山墙时带上立面坐标与开窗位） */
   gableWin = false
+  /** 屋顶底下是封闭的屋子（民居）：墙线以内的底板看不见，不建 */
+  closed = false
+  /** 山墙尖的开窗样式：居中一扇阁楼窗，或高大山墙上的一排排小窗（STYLE.loft） */
+  gableStyle: number = STYLE.attic
   born = 0
   died = NEVER
-  base = 0
   id = -1
+  /** 近景的立体细节（detail.ts）；为空时不收 */
+  detail: DetailSink | null = null
+  private ground = 0
+  /** 每个实体的随机数（0 ~ 127）：着色器与立体细节据此取同样的窗型、木色、百叶 */
+  seed = 0
+  /** 地基高度（成长升降的支点）；设它时一并换随机数 */
+  get base() {
+    return this.ground
+  }
+  set base(y: number) {
+    this.ground = y
+    const x = Math.sin(y * 12.9898 + this.born * 0.0731) * 43758.5453
+    this.seed = Math.floor((x - Math.floor(x)) * 128)
+  }
 
   constructor(
     private width: number,
@@ -213,6 +248,7 @@ export class Writer {
     this.roofTh = 0.18
     this.soffit = MAT.plain
     this.gableWin = false
+    this.gableStyle = STYLE.attic
     this.uvOf = null
   }
 
@@ -231,13 +267,14 @@ export class Writer {
     B.pos[k] = x
     B.pos[k + 1] = y
     B.pos[k + 2] = z
-    B.nrm[k] = nx
-    B.nrm[k + 1] = ny
-    B.nrm[k + 2] = nz
     B.life[k] = this.born
     B.life[k + 1] = this.died
     B.life[k + 2] = this.base
     const q = B.n * 4
+    B.nrm[q] = nx
+    B.nrm[q + 1] = ny
+    B.nrm[q + 2] = nz
+    B.nrm[q + 3] = this.seed
     const c = this.c
     B.col[q] = c[0]
     B.col[q + 1] = c[1]
@@ -342,10 +379,12 @@ export class Writer {
   }
 
   /**
-   * 屋面板的一块：上表面 abcd（当前颜色与材质），下面压低 th 的底板（颜色 under、檐底材质，朝下）
+   * 屋面板的一块：上表面 abcd（当前颜色与材质），下面压低 th 的底板（颜色 under、檐底材质，朝下；null 时不建）
    */
-  slabQuad(a: V3, b: V3, c: V3, d: V3, th: number, under: RGB) {
+  slabQuad(a: V3, b: V3, c: V3, d: V3, th: number, under: RGB | null) {
     this.quadOut(a, b, c, d, UP)
+    if (this.detail) roofDetail(this, [a, b, c, d], this.face)
+    if (!under) return
     const lo = (p: V3): V3 => [p[0], p[1] - th, p[2]]
     const col = this.c
     const face = this.face
@@ -371,7 +410,7 @@ export class Writer {
   finish(): TownChunk[] {
     return this.bufs
       .filter((b) => b.n > 0)
-      .map((b) => ({ pos: b.pos.slice(0, b.n * 3), nrm: b.nrm.slice(0, b.n * 3), col: b.col.slice(0, b.n * 4), uv: b.uv.slice(0, b.n * 3), life: b.life.slice(0, b.n * 3), ids: b.ids.slice(0, b.n / 3), box: b.box }))
+      .map((b) => ({ pos: b.pos.slice(0, b.n * 3), nrm: b.nrm.slice(0, b.n * 4), col: b.col.slice(0, b.n * 4), uv: b.uv.slice(0, b.n * 3), life: b.life.slice(0, b.n * 3), ids: b.ids.slice(0, b.n / 3), box: b.box }))
   }
 }
 
@@ -464,7 +503,10 @@ export function walls(w: Writer, ring: P[], y0: number, y1: number | number[], f
       const na: V3 = p[0] * m[0] + p[2] * m[2] > smooth ? [p[0] + m[0], 0, p[2] + m[2]] : m
       const nb: V3 = q[0] * m[0] + q[2] * m[2] > smooth ? [q[0] + m[0], 0, q[2] + m[2]] : m
       w.quadN(a, b, c, d, na, nb, nb, na)
-    } else w.quad(a, b, c, d)
+    } else {
+      w.quad(a, b, c, d)
+      if (w.detail && (w.face & (WIN | DOOR) || w.style > 6)) wallDetail(w, r[i], dx, dz, L, y0, Math.min(tp, tq), w.face & 63, w.style, !!(w.face & WIN), !!(w.face & DOOR))
+    }
     if (alt) {
       w.style = style
       w.c = col
@@ -654,11 +696,25 @@ export function frameOf(poly: Poly, ridge: number): Frame {
  * 屋面剖面：u ∈ [0, 1] 从檐口到屋脊的高度比例。
  * 西式为直坡；东亚为下凹的曲面（近脊陡、近檐缓，即举折 / 反り），分三段折线近似。
  */
-export type Profile = 'straight' | 'curved'
-const BANDS: Record<Profile, number[]> = { straight: [0, 1], curved: [0, 0.4, 0.72, 1] }
+export type Profile = 'straight' | 'curved' | 'flare' | 'mansard' | 'barrel'
+const BANDS: Record<Profile, number[]> = { straight: [0, 1], curved: [0, 0.4, 0.72, 1], flare: [0, 0.24, 1], mansard: [0, 0.32, 1], barrel: [0, 0.034, 0.134, 0.293, 0.5, 0.741, 1] }
 /** 小屋顶的曲面只分两段 */
 const bandsOf = (p: Profile, b: number) => (p === 'curved' && b < 4 ? [0, 0.55, 1] : BANDS[p])
-const lift = (p: Profile, u: number) => (p === 'curved' ? Math.pow(u, 1.55) : u)
+/** flare 檐口一段放缓（西式的飞檐椽）；mansard 下段陡、上段缓的折线屋面；barrel 半圆的筒拱 */
+const lift = (p: Profile, u: number) => {
+  switch (p) {
+    case 'curved':
+      return Math.pow(u, 1.55)
+    case 'flare':
+      return u < 0.24 ? u * 0.62 : 0.1488 + ((u - 0.24) * 0.8512) / 0.76
+    case 'mansard':
+      return u < 0.32 ? (u * 0.66) / 0.32 : 0.66 + ((u - 0.32) * 0.34) / 0.68
+    case 'barrel':
+      return Math.sqrt(Math.max(0, 1 - (1 - u) * (1 - u)))
+    default:
+      return u
+  }
+}
 
 /**
  * 屋顶的基本参数：墙顶高度 y，坡度 k（tan，按直坡计的脊高 = 半宽 × k），出檐 o。
@@ -705,6 +761,7 @@ function ridgeCap(w: Writer, f: Frame, r: number, yr: number, kk: number, roof: 
   w.face = MAT.plain
   for (const t of [-1, 1]) w.quadOut(P(-r, 0, yr + rc), P(r, 0, yr + rc), P(r, rw * t, yb), P(-r, rw * t, yb), [f.v[0] * t, 1, f.v[1] * t])
   for (const e of [-1, 1]) w.triOut(P(r * e, 0, yr + rc), P(r * e, rw, yb), P(r * e, -rw, yb), h3(f.u, e))
+  if (w.detail) ridgeDetail(w, P(-r, 0, yr), P(r, 0, yr), rw * 0.95, w.roofFace === MAT.thatch ? roof : w.c, w.roofFace)
 }
 
 /**
@@ -715,7 +772,7 @@ export function ridgeBar(w: Writer, f: Frame, r: number, y: number, h: number, c
   w.c = col
   w.face = MAT.plain
   const t = h * 0.42
-  block(w, [at(f, -r, -t), at(f, r, -t), at(f, r, t), at(f, -r, t)], y - h * 0.9, y + h * 0.75)
+  prism(w, [at(f, -r, -t), at(f, r, -t), at(f, r, t), at(f, -r, t)], y - h * 0.9, y + h * 0.75)
   // 吻兽：向内卷起的一块，上小下大
   for (const s of [-1, 1]) {
     const c = at(f, s * (r - h * 0.55), 0)
@@ -748,7 +805,7 @@ export function hip(w: Writer, f: Frame, y: number, k: number, o: number, roof: 
     },
     opt,
   )
-  if (!opt.ribs) ridgeCap(w, f, r, yr, (yr - ye) / B, roof)
+  if (!opt.ribs) ridgeCap(w, f, r, yr, ((yr - ye) / B) * (p === 'mansard' ? 0.5 : 1), roof)
   return { ye, yr, r }
 }
 
@@ -771,6 +828,8 @@ function hipRing(w: Writer, f: Frame, roof: RGB, bands: number[], ring: (u: numb
     const l = Math.hypot(dx, dz) || 1
     return [dx / l, 0, dz / l]
   })
+  // 近檐处的坡度（椽头按它倾斜）
+  const kE = (rings[1][0][1] - eave[0][1]) / Math.max(0.1, Math.hypot(rings[1][0][0] - eave[0][0], rings[1][0][2] - eave[0][2]) * 0.7071)
   const corner = eave.map((p, e): V3 => (up > 0 ? [p[0] + diag[e][0] * up * 0.45, p[1] + up, p[2] + diag[e][2] * up * 0.45] : p))
   w.c = roof
   w.face = rf
@@ -780,7 +839,7 @@ function hipRing(w: Writer, f: Frame, roof: RGB, bands: number[], ring: (u: numb
     for (let e = 0; e < n; e++) {
       const m = (e + 1) % n
       if (i > 0 || up <= 0) {
-        w.slabQuad(lo[m], lo[e], hi[e], hi[m], th, under)
+        w.slabQuad(lo[m], lo[e], hi[e], hi[m], th, w.closed && i > 0 ? null : under)
         continue
       }
       // 沿檐口细分：两端各两段起翘，当中平直
@@ -808,12 +867,13 @@ function hipRing(w: Writer, f: Frame, roof: RGB, bands: number[], ring: (u: numb
         w.c = under
         w.face = MAT.plain
         w.edgeStrip(a, b, th, out)
+        if (w.detail) eaveDetail(w, a, b, out, kE, th, 0.6, under)
       }
       w.c = roof
       w.face = rf
     }
   }
-  if (up <= 0) eaveFascia(w, f, eave, th, under)
+  if (up <= 0) eaveFascia(w, f, eave, th, under, kE)
   // 屋角线上的脊
   if (opt.ribs) {
     const rw = opt.ribs
@@ -840,23 +900,29 @@ function hipRing(w: Writer, f: Frame, roof: RGB, bands: number[], ring: (u: numb
 }
 
 /** 檐口一圈的封檐板（四坡与歇山的下半） */
-function eaveFascia(w: Writer, f: Frame, lo: V3[], th: number, col: RGB) {
+function eaveFascia(w: Writer, f: Frame, lo: V3[], th: number, col: RGB, k: number) {
   w.c = col
   w.face = MAT.plain
   const n = lo.length
   for (let e = 0; e < n; e++) {
     const a = lo[e]
     const b = lo[(e + 1) % n]
-    w.edgeStrip(a, b, th, [(a[0] + b[0]) / 2 - f.c[0], 0, (a[2] + b[2]) / 2 - f.c[1]])
+    const out: V3 = [(a[0] + b[0]) / 2 - f.c[0], 0, (a[2] + b[2]) / 2 - f.c[1]]
+    w.edgeStrip(a, b, th, out)
+    // 朝外的方向取垂直于檐口的（框的中心未必正对这条边）
+    if (w.detail && f.b > 1.2) {
+      const n: V3 = [-(b[2] - a[2]), 0, b[0] - a[0]]
+      eaveDetail(w, a, b, n[0] * out[0] + n[2] * out[2] > 0 ? n : [-n[0], 0, -n[2]], k, th, 0.4, col)
+    }
   }
 }
 
 /**
  * 两坡（硬山 / 悬山 / 切妻）：屋脊沿 u；山墙在墙线 ±a 处，跟着屋面剖面。
  * 屋面是有厚度的板：两侧檐口的封檐板、山面一侧的博风边、底板；直坡屋顶加脊瓦。
- * side 为山面出际相对出檐的比例
+ * side 为山面出际相对出檐的比例。walled：两端另立高出屋面的山墙（gableWall），被它挡住的板边与山墙尖不建
  */
-export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof: RGB, wall: RGB, p: Profile = 'straight', side = 0.6) {
+export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof: RGB, wall: RGB, p: Profile = 'straight', side = 0.6, walled = false) {
   const { ye, yr } = roofLevels(f, y, k, o, p)
   const A = f.a + o * side
   const B = f.b + o
@@ -865,6 +931,8 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
   const under = underOf(roof)
   const rf = w.roofFace
   const hAt = (u: number) => ye + (yr - ye) * lift(p, u)
+  // 底板只在看得见的地方建：檐下的一段，山面出际够宽时才整坡都有
+  const soffits = !w.closed || A - f.a > 0.3
   const P = (s: number, t: number, h: number) => v3(at(f, s, t), h)
   for (const s of [-1, 1]) {
     w.c = roof
@@ -874,20 +942,22 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
       const t1 = B * (1 - bands[i + 1]) * s
       const h0 = hAt(bands[i])
       const h1 = hAt(bands[i + 1])
-      w.slabQuad(P(-A, t0, h0), P(A, t0, h0), P(A, t1, h1), P(-A, t1, h1), th, under)
+      w.slabQuad(P(-A, t0, h0), P(A, t0, h0), P(A, t1, h1), P(-A, t1, h1), th, soffits || (B * (1 - bands[i]) > f.b + 0.01 && o > 0.05) ? under : null)
     }
     // 板边：檐口封檐板、山面的博风边
     w.c = under
     w.face = MAT.plain
     w.edgeStrip(P(-A, B * s, ye), P(A, B * s, ye), th, h3(f.v, s))
-    for (let i = 0; i < bands.length - 1; i++) {
+    if (w.detail && f.b > 1.2) eaveDetail(w, P(-A, B * s, ye), P(A, B * s, ye), h3(f.v, s), (hAt(bands[1]) - ye) / (B * bands[1]), th, o, under)
+    for (let i = 0; i < bands.length - 1 && !walled; i++) {
       const t0 = B * (1 - bands[i]) * s
       const t1 = B * (1 - bands[i + 1]) * s
       for (const e of [-1, 1]) w.edgeStrip(P(A * e, t0, hAt(bands[i])), P(A * e, t1, hAt(bands[i + 1])), th, h3(f.u, e))
     }
   }
   // 脊瓦（曲面屋顶近脊处更陡）
-  ridgeCap(w, f, A, yr, ((yr - ye) / B) * (p === 'curved' ? 1.55 : 1), roof)
+  if (p !== 'barrel') ridgeCap(w, f, A, yr, ((yr - ye) / B) * (p === 'curved' ? 1.55 : p === 'mansard' ? 0.5 : 1), roof)
+  if (walled) return { ye, yr }
   // 山墙：以墙线底边中点为心的扇形（屋面自脊向两侧单调下降，扇形总在山墙之内），朝外
   w.c = wall
   const tb = (t: number) => ye + (yr - ye) * lift(p, 1 - Math.abs(t) / B) - th * 0.5
@@ -902,7 +972,7 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
     w.face = w.gableFace
     if (w.gableWin) {
       // 山墙尖带立面坐标：沿墙自一侧檐角量起，墙顶记山墙的底边高度（阁楼窗按它定位）
-      w.style = STYLE.attic
+      w.style = w.gableStyle
       // 沿墙方向与 walls 一致（外法线的右手侧），洞口的视差才对
       const o2 = at(f, f.a * s, f.b * s)
       wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * s, -f.v[1] * 2 * f.b * s, 2 * f.b, y)
@@ -914,6 +984,132 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
   w.uvOf = null
   w.style = style
   return { ye, yr }
+}
+
+/**
+ * 半截四坡（德式的 Krüppelwalm）：两坡顶的山尖斜切去一角。cut 为切去的部分占半宽的比例；
+ * 山墙到切口为止，上面是一小片三角形的坡面
+ */
+export function halfHip(w: Writer, f: Frame, y: number, k: number, o: number, roof: RGB, wall: RGB, cut = 0.42) {
+  const { ye, yr } = roofLevels(f, y, k, o, 'straight')
+  const A = f.a + o * 0.6
+  const B = f.b + o
+  const th = thOf(w, f)
+  const under = underOf(roof)
+  const t1 = B * cut
+  const y1 = yr - t1 * k
+  // 端坡比主坡略陡
+  const run = Math.min(t1 * 0.72, A * 0.8)
+  const r = A - run
+  const P = (s: number, t: number, h: number) => v3(at(f, s, t), h)
+  for (const s of [-1, 1]) {
+    w.c = roof
+    w.face = w.roofFace
+    w.slabQuad(P(-A, B * s, ye), P(A, B * s, ye), P(A, t1 * s, y1), P(-A, t1 * s, y1), th, under)
+    w.slabQuad(P(-A, t1 * s, y1), P(A, t1 * s, y1), P(r, 0, yr), P(-r, 0, yr), th, w.closed ? null : under)
+    w.slabQuad(P(A * s, -t1, y1), P(A * s, t1, y1), P(r * s, 0, yr), P(r * s, 0, yr), th, under)
+    w.c = under
+    w.face = MAT.plain
+    w.edgeStrip(P(-A, B * s, ye), P(A, B * s, ye), th, h3(f.v, s))
+    if (w.detail && f.b > 1.2) eaveDetail(w, P(-A, B * s, ye), P(A, B * s, ye), h3(f.v, s), k, th, o, under)
+    for (const e of [-1, 1]) w.edgeStrip(P(A * e, B * s, ye), P(A * e, t1 * s, y1), th, h3(f.u, e))
+    w.edgeStrip(P(A * s, -t1, y1), P(A * s, t1, y1), th, h3(f.u, s))
+  }
+  ridgeCap(w, f, r, yr, k, roof)
+  // 山墙：底边到切口的六边形
+  const yc = Math.min(y1 + ((A - f.a) / run) * t1 * k, yr - 0.05) - th * 0.5
+  const tc = Math.max(0.05, (yr - th * 0.5 - yc) / k)
+  const yw = yr - f.b * k - th * 0.5
+  const style = w.style
+  for (const s of [-1, 1]) {
+    w.c = wall
+    w.face = w.gableFace
+    if (w.gableWin) {
+      w.style = w.gableStyle
+      const o2 = at(f, f.a * s, f.b * s)
+      wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * s, -f.v[1] * 2 * f.b * s, 2 * f.b, y)
+      w.face = w.gableFace | WIN
+    }
+    const X = f.a * s
+    const out = h3(f.u, s)
+    w.quadOut(P(X, -f.b, y), P(X, f.b, y), P(X, f.b, Math.max(y, yw)), P(X, -f.b, Math.max(y, yw)), out)
+    w.quadOut(P(X, -f.b, Math.max(y, yw)), P(X, f.b, Math.max(y, yw)), P(X, tc, yc), P(X, -tc, yc), out)
+  }
+  w.uvOf = null
+  w.style = style
+  return { ye, yr }
+}
+
+/**
+ * 高出屋面的山墙（阶梯山墙、涡卷山墙、马头墙、镬耳墙）：立在框的 e 端（±1），剖面 pts 为自外下角到中线顶的
+ * (横向半宽, 高度) 折线，左右对称；墙厚 d，外面比墙线凸出 out。水平的台阶上压一道外挑的盖石 / 墙帽（capCol 给出时）。
+ * 当前颜色为墙色，材质取 gableFace；gableWin 时按 gableStyle 开窗（窗位自 yWin 起排）
+ */
+export function gableWall(w: Writer, f: Frame, e: number, pts: readonly (readonly [number, number])[], d: number, out: number, yWin: number, capCol?: RGB, capH = 0.14, capO = 0.1) {
+  const wall = w.c
+  const X1 = (f.a + out) * e
+  const X0 = (f.a + out - d) * e
+  const P = (s: number, t: number, h: number) => v3(at(f, s, t), h)
+  const style = w.style
+  const o1 = h3(f.u, e)
+  const o0 = h3(f.u, -e)
+  /** 一段盖石：远处只有顶面与外侧的一条边，近处由细节层的整块长方体盖住 */
+  const coping = (t: number, half: number, h: number, col: RGB) => {
+    const xo = X1 + capO * e
+    const xi = X0 - capO * e
+    const yb = h + capH
+    w.c = col
+    w.face = MAT.plain
+    w.quadOut(P(xi, t - half, yb), P(xo, t - half, yb), P(xo, t + half, yb), P(xi, t + half, yb), UP)
+    w.quadOut(P(xo, t - half, h - 0.02), P(xo, t + half, h - 0.02), P(xo, t + half, yb), P(xo, t - half, yb), o1)
+    const m = P((xo + xi) / 2, t, yb - capH / 2 + 0.005)
+    w.detail?.add(SHAPE.box, m[0], m[1], m[2], [f.v[0], 0, f.v[1]], UP, half + 0.01, capH / 2 + 0.02, Math.abs(xo - xi) / 2 + 0.01, col, GRAIN.stone, 480, w)
+  }
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [t0, h0] = pts[i]
+    const [t1, h1] = pts[i + 1]
+    w.c = wall
+    w.face = w.gableFace
+    if (Math.abs(h1 - h0) > 1e-3) {
+      if (w.gableWin) {
+        w.style = w.gableStyle
+        const o2 = at(f, X1, f.b * e)
+        wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * e, -f.v[1] * 2 * f.b * e, 2 * f.b, yWin)
+        w.face = w.gableFace | WIN
+      }
+      w.quadOut(P(X1, -t0, h0), P(X1, t0, h0), P(X1, t1, h1), P(X1, -t1, h1), o1)
+      w.uvOf = null
+      w.style = style
+      w.face = w.gableFace
+      w.quadOut(P(X0, -t0, h0), P(X0, t0, h0), P(X0, t1, h1), P(X0, -t1, h1), o0)
+    }
+    const flatTop = Math.abs(h1 - h0) < 1e-3
+    if (flatTop && capCol) {
+      for (const s of [-1, 1]) {
+        const mt = ((t0 + t1) / 2) * s
+        const ha = Math.abs(t0 - t1) / 2 + capO
+        w.c = capCol
+        w.face = MAT.plain
+        coping(mt, ha, h0, capCol)
+      }
+      continue
+    }
+    // 端面：竖边朝外，斜边、曲边朝上
+    w.c = flatTop || !capCol ? wall : capCol
+    for (const s of [-1, 1]) {
+      const n: V3 = [f.v[0] * s * (h1 - h0 + 0.01), Math.abs(t0 - t1), f.v[1] * s * (h1 - h0 + 0.01)]
+      w.quadOut(P(X0, t0 * s, h0), P(X1, t0 * s, h0), P(X1, t1 * s, h1), P(X0, t1 * s, h1), n)
+    }
+  }
+  // 顶上的平台（中线两侧不收到一点时）
+  const [tt, ht] = pts[pts.length - 1]
+  if (tt > 0.02) {
+    w.c = capCol ?? wall
+    w.face = capCol ? MAT.plain : w.gableFace
+    if (capCol) coping(0, tt + capO, ht, capCol)
+    else cap(w, rectOf({ c: at(f, (X0 + X1) / 2, 0), u: f.v, v: f.u, a: tt, b: d / 2 }), ht)
+  }
+  w.c = wall
 }
 
 /**
@@ -987,6 +1183,7 @@ export function leanTo(w: Writer, f: Frame, yHi: number, yLo: number, o: number,
   w.c = under
   w.face = MAT.plain
   w.edgeStrip(P(-A, f.b + o, ye), P(A, f.b + o, ye), th, h3(f.v, 1))
+  if (w.detail) eaveDetail(w, P(-A, f.b + o, ye), P(A, f.b + o, ye), h3(f.v, 1), k, th, o, under)
   for (const e of [-1, 1]) w.edgeStrip(P(A * e, -f.b, yHi), P(A * e, f.b + o, ye), th, h3(f.u, e))
 }
 
@@ -1154,8 +1351,8 @@ export function lathe(w: Writer, c: P, y: number, prof: readonly (readonly [numb
       const n01: V3 = [c1 * lo[0], lo[1], s1 * lo[0]]
       const n10: V3 = [c0 * hi[0], hi[1], s0 * hi[0]]
       const n11: V3 = [c1 * hi[0], hi[1], s1 * hi[0]]
-      w.triN(p00, p01, p11, n00, n01, n11)
-      w.triN(p00, p11, p10, n00, n11, n10)
+      if (r0 > 1e-6) w.triN(p00, p01, p11, n00, n01, n11)
+      if (r1 > 1e-6) w.triN(p00, p11, p10, n00, n11, n10)
     }
   }
   if (own) w.uvOf = null

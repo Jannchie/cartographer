@@ -124,11 +124,13 @@ export interface Quality {
   minScale: number
   /** 世界沙盘上树的数量比例 */
   trees: number
+  /** 聚落沙盘近景立体细节的可见距离的倍数（0 不画） */
+  detail: number
 }
 
 export const QUALITIES: { id: QualityId; name: string; q: Quality }[] = [
-  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, accumulate: 6, minScale: 0.45, trees: 0.35 } },
-  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, accumulate: 8, minScale: 0.5, trees: 0.6 } },
-  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, accumulate: 12, minScale: 0.55, trees: 1 } },
-  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, accumulate: 24, minScale: 0.7, trees: 1 } },
+  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, accumulate: 6, minScale: 0.45, trees: 0.35, detail: 0.35 } },
+  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, accumulate: 8, minScale: 0.5, trees: 0.6, detail: 0.7 } },
+  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, accumulate: 12, minScale: 0.55, trees: 1, detail: 1 } },
+  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, accumulate: 24, minScale: 0.7, trees: 1, detail: 1.25 } },
 ]

@@ -19,6 +19,7 @@ import type { TownChunk } from './mesh'
 import { TownGround, skirtGeometries } from './ground'
 import { WATER_LEVEL } from './relief'
 import { TreeLayer } from './treeLayer'
+import { DetailLayer } from './detailLayer'
 import { CameraRig } from '../aerial/cameraRig'
 import { HeightField } from './heightField'
 import { SunShadows } from '../aerial/sunShadows'
@@ -111,6 +112,7 @@ export class TownScene {
   /** 地面：贴图、高清块与每座城的地形、水面网格 */
   private ground: TownGround
   private trees: TreeLayer | null = null
+  private detail: DetailLayer | null = null
   private style: SettleStyleId = ''
   /** 指针按着（拖动中，即使这一帧没动也不算停下） */
   private held = false
@@ -343,6 +345,9 @@ export class TownScene {
     // 树
     this.trees = new TreeLayer(build.trees, this.u)
     this.city.add(this.trees.group)
+    // 近景的立体细节
+    this.detail = new DetailLayer(build.detail, this.u)
+    this.city.add(this.detail.group)
     // 灯火（街灯、城门的火把；夜里才画）
     this.lights = createTownLights(hist.st, hist.life, this.H, this.u)
     this.lights.visible = this.u.uNight.value > 0
@@ -425,7 +430,9 @@ export class TownScene {
   private chunkMesh(c: TownChunk) {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.BufferAttribute(c.pos, 3))
-    g.setAttribute('normal', new THREE.BufferAttribute(c.nrm, 3, true))
+    const nb = new THREE.InterleavedBuffer(c.nrm, 4)
+    g.setAttribute('normal', new THREE.InterleavedBufferAttribute(nb, 3, 0, true))
+    g.setAttribute('aSeed', new THREE.InterleavedBufferAttribute(nb, 1, 3, true))
     const ib = new THREE.InterleavedBuffer(c.col, 4)
     g.setAttribute('color', new THREE.InterleavedBufferAttribute(ib, 3, 0, true))
     g.setAttribute('aFace', new THREE.InterleavedBufferAttribute(ib, 1, 3, true))
@@ -448,6 +455,11 @@ export class TownScene {
       this.city.remove(this.trees.group)
       this.trees.dispose()
       this.trees = null
+    }
+    if (this.detail) {
+      this.city.remove(this.detail.group)
+      this.detail.dispose()
+      this.detail = null
     }
     for (const c of [...this.city.children]) {
       this.city.remove(c)
@@ -572,7 +584,7 @@ export class TownScene {
           inner: { x0: -hx, z0: -hz, x1: hx, z1: hz, level: WATER_LEVEL * this.K },
           cell: 1.5 * this.K,
           stamp: (put) => this.trees?.stamp(put, this.K, this.city.position, this.u.uPop.value),
-          exclude: this.trees ? [this.trees.group] : [],
+          exclude: [this.trees?.group, this.detail?.group].filter((g) => !!g),
         })
         .then(() => {
           if (this.hist !== hist) return
@@ -771,6 +783,7 @@ export class TownScene {
     const scale = moved ? this.motion.value : 1
     this.lastScale = moved ? scale : 0
     this.trees?.update(cam)
+    this.detail?.update(cam, this.renderer.domElement.height, this.quality.detail)
     this.shadows.setFrame(moved ? 0 : this.post.samples)
     if (this.shadows.flush(this.renderer)) this.post.reset()
     this.timer.frameStart()

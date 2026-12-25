@@ -6,16 +6,18 @@
  */
 import { centroid } from '../../settlement/geom'
 import type { Building, Settlement } from '../../settlement/types'
-import { MAT, WIN, block, cone, flat, frameOf, gable, lathe, prism, rectOf, shade, walls } from './mesh'
+import { MAT, WIN, block, cone, dome, flat, frameOf, gable, halfHip, hip, lathe, prism, rectOf, shade, sub, walls } from './mesh'
 import type { Facade } from './facade'
 import { groupOf } from './groups'
 import { finial, hashOf, type Site } from './kit'
+import { NO_USE, type Use } from './uses'
+import { venue } from './venues'
 import { EARTH, GILT, ROOF, STONE, STONE_DARK, TIMBER, frac, hex, pick, type Ctx } from './shared'
 
 /**
  * 一栋建筑。st 用来把带部件名的建筑并成组（见 groups.ts）；不给时各部件各自按尺寸推导
  */
-export function building(c: Ctx, b: Building, fac: Facade, st?: Settlement) {
+export function building(c: Ctx, b: Building, fac: Facade, st?: Settlement, use: Use = NO_USE) {
   const { w, H } = c
   const poly = b.poly
   // 地基：脚下最低处往下埋 0.6 米，墙顶按最高处算（坡地上的房子不悬空）
@@ -44,38 +46,103 @@ export function building(c: Ctx, b: Building, fac: Facade, st?: Settlement) {
     t4: hashOf(tone, 2),
     round: poly.length >= 8,
     floors: b.floors ?? 0,
+    use,
   }
+  if (venue(c, s)) return
   if (b.kind === 'shed') return shed(c, s)
   if (b.kind === 'magic') return magic(c, s)
   const g = st ? groupOf(st, b) : null
+  w.closed = b.kind === 'house' || b.kind === 'large'
   c.kit.building(c, s, g)
+  w.closed = false
 }
 
 /** 棚屋、仓房；很小的是墓碑（墓地里一块块的"棚"） */
 function shed(c: Ctx, s: Site) {
   const { w } = c
-  const { b, f, fac, g1, base, tone, t2, t3 } = s
+  const { b, f, fac, g0, g1, base, tone, t2, t3, t4 } = s
   if (f.a < 1.3) return grave(c, s)
   const look = c.kit.shed
-  const adobe = !!look.adobe
-  // 土藏：白壁、瓦顶、厚墙的仓
-  const kura = !look.adobe && !!look.kura && f.b > 2.2 && t3 > 0.55
-  const y = g1 + (kura ? 4.4 : 2.5 + t2 * 0.5)
-  const col = adobe ? pick(EARTH, t3) : kura ? hex('#e6e1d4') : shade(TIMBER, 0.9 + t3 * 0.3)
-  w.c = col
-  w.face = (adobe ? MAT.adobe : kura ? MAT.plaster : MAT.board) | WIN
-  w.gableFace = adobe ? MAT.adobe : kura ? MAT.plaster : MAT.board
-  walls(w, b.poly, base, y, { win: [], door: fac.door })
-  w.face = 0
-  if (look.adobe) {
-    flat(w, f, y, shade(col, 0.95), col, 0.3)
+  if (look.adobe) return mudShed(c, s)
+  // 土藏：白壁、瓦顶、厚墙的仓，下半常是海鼠壁
+  if (look.kura && f.b > 2.2 && t3 > 0.55) {
+    const y = g1 + 4.4
+    w.c = hex('#e6e1d4')
+    w.face = (t4 > 0.4 ? MAT.namako : MAT.plaster) | WIN
+    walls(w, b.poly, base, y, { win: [], door: fac.door })
+    w.gableFace = MAT.plaster
+    w.gableWin = true
+    w.roofTh = 0.3
+    w.roofFace = MAT.tileEast
+    gable(w, f, y, 0.62, 0.45, pick(look.tile, tone), hex('#e6e1d4'), 'curved')
+    w.gableWin = false
     return
   }
-  w.roofTh = kura ? 0.26 : 0.1
-  w.roofFace = kura ? MAT.tileEast : t2 > look.roof.split ? look.roof.hi : look.roof.lo
-  const roof = w.roofFace === MAT.tileEast ? pick(look.tile, tone) : w.roofFace === MAT.thatch ? pick(ROOF.thatch, tone) : pick(ROOF.shingle, tone)
-  if (w.roofFace === MAT.thatch) w.roofTh = 0.3
-  gable(w, f, y, kura ? 0.62 : look.pitch, kura ? 0.45 : 0.28, roof, col, kura ? 'curved' : 'straight')
+  const wood = shade(TIMBER, 0.85 + t3 * 0.35)
+  const y = g1 + 2.5 + t2 * 0.5
+  w.roofFace = t2 > look.roof.split ? look.roof.hi : look.roof.lo
+  const thatch = w.roofFace === MAT.thatch
+  const roof = w.roofFace === MAT.tileEast ? pick(look.tile, tone) : thatch ? pick(ROOF.thatch, tone) : pick(ROOF.shingle, tone)
+  w.roofTh = thatch ? 0.32 : 0.1
+  w.gableFace = MAT.board
+  const flatSite = g1 - g0 < 0.8
+  if (t4 < 0.2 && flatSite && f.a > 1.8) {
+    // 敞棚：几排柱子托着屋顶，背后一面板墙，棚下堆着柴垛
+    w.c = wood
+    w.face = MAT.board
+    walls(w, rectOf(sub(f, 0, -f.b + 0.06, f.a, 0.06)), base, y)
+    const n = Math.max(2, Math.round((f.a * 2) / 2.4) + 1)
+    w.face = MAT.plain
+    for (let i = 0; i < n; i++) for (const t of [-1, 1]) walls(w, rectOf(sub(f, -f.a + 0.12 + ((f.a * 2 - 0.24) * i) / (n - 1), t * (f.b - 0.12), 0.08, 0.08)), base, y)
+    w.c = shade(wood, 1.25)
+    w.face = MAT.straw
+    block(w, rectOf(sub(f, f.a * 0.3, -f.b * 0.4, f.a * 0.5, f.b * 0.4)), base, g1 + 0.9 + t3 * 0.5)
+    w.face = 0
+    gable(w, f, y, look.pitch, 0.4, roof, wood)
+    return
+  }
+  if (t4 < 0.34 && flatSite && f.b > 1.2 && f.a < 4.5) {
+    // 架空的谷仓：离地的木仓，四角的石墩
+    w.c = shade(STONE_DARK, 1.05)
+    w.face = MAT.stone
+    for (const p of rectOf(f, -0.3)) prism(w, rectOf({ c: p, u: f.u, v: f.v, a: 0.2, b: 0.2 }), base, g1 + 0.7)
+    w.c = shade(wood, 0.8)
+    w.face = MAT.plain
+    block(w, rectOf(f, 0.08), g1 + 0.7, g1 + 0.88)
+    w.c = wood
+    w.face = MAT.board | WIN
+    walls(w, rectOf(f), g1 + 0.88, y + 0.7, { win: [], door: -1 })
+    w.face = 0
+    gable(w, f, y + 0.7, look.pitch * 1.05, 0.45, roof, wood)
+    return
+  }
+  w.c = wood
+  w.face = MAT.board | WIN
+  walls(w, b.poly, base, y, { win: [], door: fac.door })
+  w.face = 0
+  if (thatch && f.b > 1.7 && t4 > 0.62) halfHip(w, f, y, look.pitch, 0.4, roof, wood, 0.45)
+  else if (thatch && t4 > 0.5) hip(w, f, y, look.pitch, 0.4, roof)
+  else gable(w, f, y, look.pitch, 0.28, roof, wood)
+}
+
+/** 土坯的棚屋：平顶、筒拱或一座小穹顶 */
+function mudShed(c: Ctx, s: Site) {
+  const { w } = c
+  const { b, f, fac, g1, base, t2, t3, t4 } = s
+  const y = g1 + 2.3 + t2 * 0.5
+  const col = pick(EARTH, t3)
+  w.c = col
+  w.face = MAT.adobe | WIN
+  w.gableFace = MAT.adobe
+  walls(w, b.poly, base, y, { win: [], door: fac.door })
+  w.face = 0
+  if (t4 < 0.35 && f.b < 3) {
+    w.roofFace = MAT.plain
+    gable(w, f, y, 0.8, 0.02, shade(col, 0.97), col, 'barrel', 0)
+    return
+  }
+  flat(w, f, y, shade(col, 0.95), col, 0.3)
+  if (t4 > 0.72 && f.b > 1.2) dome(w, f.c, Math.min(f.b * 0.8, 2), y, shade(col, 1.03), 12, 4, 0.7)
 }
 
 /** 墓：文明自己的做法（碑与土冢、墓石，见 GraveKit.marker），否则是一方墓台与立在一头的碑 */

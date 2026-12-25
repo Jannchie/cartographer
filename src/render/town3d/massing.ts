@@ -18,11 +18,23 @@ import { heightSampler, hex, waterSampler } from './shared'
 import { treeInstances, type TreeBuild } from './vegetation'
 import { terrainMesh, type TerrainMesh } from './relief'
 import { townKits } from './kits'
+import { useIndex } from './uses'
+import { DetailSink, type DetailBuild } from './detail'
+
+/** 种子字符串 → 0 ~ 1 的数 */
+function seedOf(s: string): number {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  h = Math.imul(h ^ (h >>> 15), 2246822507)
+  return ((h ^ (h >>> 13)) >>> 0) / 4294967296
+}
 
 /** Worker 回传的沙盘数据（数组均可转移） */
 export interface TownBuild {
   chunks: TownChunk[]
   trees: TreeBuild
+  /** 近景的立体细节（见 detail.ts） */
+  detail: DetailBuild
   terrain: TerrainMesh
   /** 三角形总数 */
   tris: number
@@ -45,19 +57,24 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   const nz = Math.max(1, Math.min(10, Math.round(st.height / 400)))
   const w = new Writer(st.width, st.height, nx, nz)
   const kit = townKits.get(culture)
+  const detail = new DetailSink(kit.facade, kit.storey)
   const c: WCtx = {
     w,
     kit,
     pal: buildingPalette(look, culture),
     H: heightSampler(st.terrain),
     capital: !!st.params.capital,
+    town: { seed: seedOf(st.params.seed), temp: st.params.climate?.temp ?? null, rain: st.params.climate?.rain ?? null },
     st,
     water: waterSampler(st.terrain),
     road: roadIndex(st),
   }
   const setLife = (x: object) => {
     const l = life.get(x)
-    w.begin(l?.born ?? 0, l && l.died !== Infinity ? l.died : NEVER)
+    const gone = !!l && l.died !== Infinity
+    w.begin(l?.born ?? 0, gone ? l.died : NEVER)
+    // 如今已不在的（占历史总量的三成多）只在回看成长史时出现，不建近景细节
+    w.detail = gone ? null : detail
   }
   // 画幅：点、多边形是否整个落在画幅内（留出 m 米：出檐、墙厚）
   const W = st.width
@@ -69,6 +86,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   const fac = facades(st, life)
   // 墓、摊棚、风车这类"建筑"不按房子盖（见 props.ts）
   const props = propIndex(st)
+  const uses = useIndex(st)
   st.buildings.forEach((b, i) => {
     if (!within(b.poly, 1.6)) return
     setLife(b)
@@ -77,7 +95,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     w.id = i
     const prop = props.of(b)
     if (prop) propBuilding(c, b, prop)
-    else building(c, b, fac[i], st)
+    else building(c, b, fac[i], st, uses(b))
   })
   w.id = -1
   for (const wall of st.walls) {
@@ -129,7 +147,7 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   }
   const chunks = w.finish()
   const trees = treeInstances(st, life, c.H)
-  return { chunks, trees, terrain: terrainMesh(st, life), tris: chunks.reduce((s, k) => s + k.ids.length, 0), ms: performance.now() - t0 }
+  return { chunks, trees, detail: detail.finish(), terrain: terrainMesh(st, life), tris: chunks.reduce((s, k) => s + k.ids.length, 0), ms: performance.now() - t0 }
 }
 
 /** 城墙按画幅收住：画幅外的墙段不建（当作断开），画幅外的塔与城门去掉 */
