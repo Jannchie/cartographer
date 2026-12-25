@@ -798,7 +798,11 @@ export function setMode(m: Mode) {
     if (ws.busy) mountScene()
     else void buildScene()
   }
-  if (m === 'areas') loadAreas()
+  if (m === 'areas') {
+    void areasReady().then(() => {
+      if (ws.mode === 'areas') loadAreas()
+    })
+  }
   if ((m === '2d' || m === 'areas') && world) refreshAtlas()
   if (m === 'edit') {
     ensureEditor()
@@ -903,6 +907,13 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
     }
     return
   }
+  // 结果之后补送的区域：对应的世界可能已经被更新的结果换掉
+  if (m.type === 'areas') {
+    if (areasWait?.id !== m.id) return
+    if (m.areas) inferred = { world: areasWait.world, areas: m.areas }
+    endAreasWait()
+    return
+  }
   if (m.id !== jobId) return
   if (m.type === 'progress') {
     ws.loading.stage = t(m.stage)
@@ -930,9 +941,15 @@ worker.onmessage = async (ev: MessageEvent<WorkerOut>) => {
   }
   const next = markRaw(m.world)
   const places = placeSig(next)
+  // 区域按这次的地名在 Worker 里推断：真实地球随结果一起到，生成的世界随后单独送来
+  endAreasWait()
+  if (m.areas) inferred = { world: next, areas: m.areas }
+  else {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => (resolve = r))
+    areasWait = { id: m.id, world: next, promise, resolve }
+  }
   // 地面与地点位置都没变（例如只改了命名）：只换名字，不重建地表贴图与 3D 场景
-  // 区域按这次的地名在 Worker 里推断好了
-  inferred = { world: next, areas: m.areas }
   if (world && lastTex && m.ground === lastGround && places === lastPlaces) {
     // 全息沙盘显示的是同一片地面：换上新的世界对象，地名在下面的 relabelHolo 里重排
     if (holoWorld === world) {
@@ -1004,6 +1021,7 @@ worker.onerror = (e: ErrorEvent) => {
   console.error(e)
   for (const req of stageReqs.values()) req.reject(new Error(message))
   stageReqs.clear()
+  endAreasWait()
   if (!running) return
   running = false
   queued = null
@@ -1085,6 +1103,7 @@ async function buildList(w: World, style: StyleId) {
     c = { base: await buildAtlasBase(w, rivers, style, { ...toRaw(ws.atlasOpts), political: politicalOpt(w) }, measurer, 2), list: null }
     atlasCache.set(key, c)
   }
+  await areasReady()
   c.list ??= withLabels(c.base, currentAreas())
   return c.list
 }
@@ -2133,6 +2152,16 @@ export function deleteRegion() {
 // —— 快捷键 ——
 // —— 区域（大陆、海、湾……）：自动推断，区域视图里改名、改边界 ——
 let inferred: { world: World; areas: Area[] } | null = null
+/** Worker 还没送来的区域（id：哪次生成的结果） */
+let areasWait: { id: number; world: World; promise: Promise<void>; resolve: () => void } | null = null
+function endAreasWait() {
+  areasWait?.resolve()
+  areasWait = null
+}
+/** 当前世界的区域还在 Worker 里推断时等它，不在主线程另算一遍；改过区域的用不着推断 */
+async function areasReady() {
+  if (!edits.areas && areasWait?.world === world) await areasWait?.promise
+}
 /** 当前世界的区域：改过就用改过的，否则自动推断（每个世界推断一次；通常已由 Worker 算好） */
 function currentAreas(): Area[] {
   if (edits.areas) return edits.areas

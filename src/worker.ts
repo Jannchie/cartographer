@@ -29,16 +29,26 @@ export type WorkerOut =
       world: World
       cached: boolean
       ground: string
-      /** 平滑后的河流、自动推断的区域（按这次的地名）、地表贴图像素（地面没变时省略，主线程沿用旧贴图） */
+      /**
+       * 平滑后的河流、区域、地表贴图像素（地面没变时省略，主线程沿用旧贴图）。
+       * 区域：真实地球随结果一起给；生成的世界省略，发出结果后再推断，由随后的 areas 消息送来
+       */
       rivers: SmoothRiver[]
-      areas: Area[]
+      areas?: Area[]
       tex?: TexturePixels
     }
+  /** done 之后补送的区域（按这次的地名推断）；没有推断（出错，或已经有了更新的请求）时为 null */
+  | { id: number; type: 'areas'; areas: Area[] | null }
   | { id: number; type: 'error'; message: string }
 
 const cache: WorldCache = {}
 // 贴图辅助线程先建好，第一次出贴图时模块已经加载完
 warmTexturePool()
+
+/** 最近一次生成请求的编号 */
+let latest = 0
+/** 发出结果后等这么久（毫秒）再推断区域：连续编辑时主线程收到结果就会投递下一次请求，先算那个 */
+const AREAS_DELAY = 30
 
 /** 没有任何编辑：结果只由参数决定，可以整份缓存 */
 const pristine = (e?: WorldEdits) => !e || Object.values(e).every((v) => v === undefined)
@@ -59,6 +69,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       post({ id, type: 'stage', elev, basins: cache.stage!.basins.map((b) => ({ ...b })) }, [elev.buffer])
       return
     }
+    latest = id
     const key = !opened && pristine(edits) ? worldKey(params) : null
     let world = key ? await loadWorld(key) : null
     // 打开的世界与缓存一样没有演算：统计里不显示演算耗时
@@ -82,7 +93,9 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     const rivers = smoothRivers(world)
     const tex = ground === have ? undefined : await physicalTexturePixelsParallel(world, 2)
     if (world.params.earthReal) await loadEarthFeatures()
-    const areas = world.params.earthReal ? earthAreas(world) : inferAreas(world)
+    const areas = world.params.earthReal ? earthAreas(world) : undefined
+    // 结果里的数组随后转移给主线程：给区域推断留一份它要用的场
+    const areaWorld = areas ? null : { ...world, elevation: world.elevation.slice(), water: world.water.slice(), coastDist: world.coastDist.slice(), biome: world.biome.slice() }
     const transfer: Transferable[] = [
       world.elevation.buffer,
       world.water.buffer,
@@ -98,6 +111,16 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     if (tex) transfer.push(tex.color.buffer, tex.roughness.buffer)
     // 从持久缓存读出时 Worker 里还没有地形与地面缓存：不预热，等之后的请求真用到时由 generateWorld 按需补算
     post({ id, type: 'done', world, cached, ground, rivers, areas, tex }, transfer)
+    if (areaWorld) {
+      await new Promise((r) => setTimeout(r, AREAS_DELAY))
+      let inferred: Area[] | null = null
+      try {
+        if (latest === id) inferred = inferAreas(areaWorld)
+      } catch (e) {
+        console.error(e)
+      }
+      post({ id, type: 'areas', areas: inferred })
+    }
   } catch (e) {
     post({ id, type: 'error', message: e instanceof Error ? e.stack ?? e.message : String(e) })
   }
