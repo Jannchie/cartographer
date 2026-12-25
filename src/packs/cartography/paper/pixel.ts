@@ -1,7 +1,7 @@
 import { Biome, type World } from '../../../gen/types'
 import { blur, edt, smoothstep } from '../../../gen/util'
 import { ATLAS, atlasSea, hex, ramp, type RGB } from '../../../render/palette'
-import { Fields, fnoise, hash, line, mix, mixc, paperGrain, set, vnoise, type Px } from '../../../render/atlas/fields'
+import { Fields, fnoise, hash, line, mix, mixc, paperGrain, reliefTone, set, vnoise, type Px, type ReliefTone } from '../../../render/atlas/fields'
 import type { AtlasOpts, PoliticalLook } from '../../../render/atlas/styles'
 import { POL_ATLAS, POL_STRATEGY } from './looks'
 
@@ -23,6 +23,8 @@ function lakeFill(p: Px, o: Float32Array, fill: RGB, edge: RGB, w = 0.7) {
 
 // ————————————————————————————————— 自然地理 —————————————————————————————————
 const INK_PH = hex('#3a4246')
+/** 自然地理的晕渲：蓝紫色的阴影、淡黄的受光面，低地蒙一层灰蓝的雾 */
+const PHYSICAL_RELIEF: ReliefTone = { amt: 0.9, cool: hex('#465373'), warm: hex('#fff1c8'), tint: 0.55, haze: hex('#c9d3d6'), hazeAmt: 0.12 }
 const DEPTH_STEPS = [0, 0.2, 1, 2, 3.2, 4.2, 9]
 function stepDepth(d: number) {
   for (let k = 0; k < DEPTH_STEPS.length - 1; k++) {
@@ -52,10 +54,7 @@ export function physicalPixel(p: Px, o: Float32Array, f: Fields, opts: AtlasOpts
     o[0] = f.sample(cr, p.gx, p.gy)
     o[1] = f.sample(cg, p.gx, p.gy)
     o[2] = f.sample(cb, p.gx, p.gy)
-    const sh = 1 + (p.shade - 1) * 0.85
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh * 1.02
+    reliefTone(o, p, PHYSICAL_RELIEF)
     if (opts.contours) {
       const lv = Math.round(p.h / 0.5) * 0.5
       if (lv > 0) mix(o, 120, 96, 70, line(Math.abs(p.h - lv) / p.gpx, 0.4) * (lv % 2 === 0 ? 0.2 : 0.1))
@@ -118,6 +117,8 @@ export const FANTASY_GLYPHS = {
   pineDark: 'rgb(108, 119, 84)',
   grass: 'rgb(98, 92, 50)',
 }
+/** 羊皮纸上的晕渲：淡淡的棕紫阴影、暖黄受光 */
+const FANTASY_RELIEF: ReliefTone = { amt: 0.32, cool: hex('#6e5a62'), warm: hex('#fff3cf'), tint: 0.35 }
 export function fantasyPixel(p: Px, o: Float32Array, f: Fields) {
   const { px, py } = p
   if (p.h <= 0) {
@@ -135,10 +136,7 @@ export function fantasyPixel(p: Px, o: Float32Array, f: Fields) {
     // 高地一层棕色晕染，沿岸一道赭石色带
     mixc(o, MOUNTAIN_WASH, smoothstep(1.1, 1.5, p.h) * 0.07 + smoothstep(2.1, 2.5, p.h) * 0.06)
     mixc(o, COAST_WASH, Math.exp(-p.coast / (3 * f.S)) * 0.34)
-    const sh = 1 + (p.shade - 1) * 0.3
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh
+    reliefTone(o, p, FANTASY_RELIEF)
     lakeFill(p, o, FANTASY_COLORS.lake, SEPIA, 0.9)
   }
   coastInk(p, o, SEPIA, 1.3, 0.95)
@@ -156,6 +154,8 @@ export function fantasyPixel(p: Px, o: Float32Array, f: Fields) {
 const CHART_PAPER = hex('#f4f1e8')
 const CHART_LAND = hex('#ebdcb4')
 const CHART_SHOAL: [number, RGB][] = [[0, hex('#9fcbe0')], [0.02, hex('#b3d6e6')], [0.05, hex('#cde4ee')], [0.2, hex('#e3eff2')]]
+/** 航海图：陆地只上一层淡淡的晕渲 */
+const NAUTICAL_RELIEF: ReliefTone = { amt: 0.4, cool: hex('#5a5a66'), warm: hex('#fff6dc'), tint: 0.3 }
 export function nauticalPixel(p: Px, o: Float32Array) {
   if (p.h <= 0) {
     const d = -p.h
@@ -170,10 +170,7 @@ export function nauticalPixel(p: Px, o: Float32Array) {
     set(o, CHART_LAND)
     // 海岸内侧一圈加深的色带
     mix(o, 214, 190, 140, Math.exp(-p.coast / 5) * 0.7)
-    const sh = 1 + (p.shade - 1) * 0.4
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh
+    reliefTone(o, p, NAUTICAL_RELIEF)
     lakeFill(p, o, hex('#c7e0ea'), [40, 60, 80])
   }
   coastInk(p, o, [30, 30, 30], 0.95)
@@ -371,6 +368,27 @@ export const HYPSO: [number, RGB][] = [
   [4, hex('#e9e3df')],
   [6, hex('#fafafa')],
 ]
+/**
+ * Tanaka 光照等高线：坡面朝光源的程度 −1（背光）~ 1（正对西北光源），平地为 0。
+ * 下坡方向 = −∇h，光源方向 (−1, −1)/√2（屏幕坐标，y 向下）
+ */
+export function tanakaFacing(p: { dhx: number; dhy: number; gpx: number }) {
+  return p.gpx > 1e-5 ? ((p.dhx + p.dhy) * Math.SQRT1_2) / p.gpx : 0
+}
+const TANAKA_LIT: RGB = [255, 251, 238]
+const TANAKA_MID: RGB = [165, 105, 60]
+const TANAKA_DARK: RGB = [92, 56, 30]
+const TANAKA_ICE_MID: RGB = [70, 130, 190]
+const TANAKA_ICE_DARK: RGB = [36, 78, 130]
+/** 等高线颜色：中性朝向为常规的褐色（冰川上为蓝色），向光转亮、背光加深 */
+export function tanakaColor(glacial: boolean, facing: number): RGB {
+  const mid = glacial ? TANAKA_ICE_MID : TANAKA_MID
+  const far = facing > 0 ? TANAKA_LIT : glacial ? TANAKA_ICE_DARK : TANAKA_DARK
+  const a = Math.min(1, Math.abs(facing) * (facing > 0 ? 1.1 : 0.9))
+  return [mid[0] + (far[0] - mid[0]) * a, mid[1] + (far[1] - mid[1]) * a, mid[2] + (far[2] - mid[2]) * a]
+}
+/** 地形图：晕渲减淡，起伏主要交给光照等高线 */
+const TOPO_RELIEF: ReliefTone = { amt: 0.32, cool: hex('#55607a'), warm: hex('#fffbe8'), tint: 0.45 }
 const TOPO_WOOD: Record<number, RGB> = {}
 for (let b = 0; b <= 17; b++) TOPO_WOOD[b] = [0, 0, 0]
 for (const b of FOREST) TOPO_WOOD[b] = [255, 255, 255]
@@ -387,17 +405,18 @@ export function topoPixel(p: Px, o: Float32Array, f: Fields) {
     mix(o, 196, 222, 180, (f.sample(wood, p.gx, p.gy) / 255) * 0.7)
     const glacier = smoothstep(-6, -8, p.T)
     mix(o, 248, 250, 252, glacier)
-    const sh = 1 + (p.shade - 1) * 0.45
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh
-    // 首曲线 100 m，计曲线 500 m；太密时省略首曲线
-    const c = glacier > 0.5 ? ([70, 130, 190] as RGB) : ([165, 105, 60] as RGB)
+    reliefTone(o, p, TOPO_RELIEF)
+    // 首曲线 100 m，计曲线 500 m；太密时省略首曲线。
+    // Tanaka 光照等高线：朝向光源（西北）的坡上线条转亮、变细，背光坡上加深、加粗，等高线自己就读出了山体的立体感
+    const glacial = glacier > 0.5
+    const facing = tanakaFacing(p)
+    const c = tanakaColor(glacial, facing)
+    const tw = 0.55 + 0.8 * Math.abs(facing)
     const minor = Math.round(p.h / 0.1) * 0.1
     const spacing = 0.1 / p.gpx
-    if (minor > 0 && spacing > 2.4) mixc(o, c, line(Math.abs(p.h - minor) / p.gpx, 0.3) * 0.38)
+    if (minor > 0 && spacing > 2.4) mixc(o, c, line(Math.abs(p.h - minor) / p.gpx, 0.3 * tw) * (0.32 + 0.22 * Math.abs(facing)))
     const major = Math.round(p.h / 0.5) * 0.5
-    if (major > 0) mixc(o, c, line(Math.abs(p.h - major) / p.gpx, 0.55) * 0.7)
+    if (major > 0) mixc(o, c, line(Math.abs(p.h - major) / p.gpx, 0.55 * tw) * (0.62 + 0.3 * Math.abs(facing)))
     lakeFill(p, o, hex('#cfe4ee'), [60, 120, 170])
   }
   coastInk(p, o, [50, 110, 160], 0.7, 0.95)
@@ -412,6 +431,8 @@ function realmTint(p: Px, f: Fields, look: PoliticalLook): RGB | null {
 
 export const POLITICAL_SEA = hex('#d3e3ea')
 export const POLITICAL_LAND = hex('#eee8d6')
+/** 政区地图集：晕渲只作衬底，不改国家的色相 */
+const POLITICAL_RELIEF: ReliefTone = { amt: 0.36, cool: hex('#5a5668'), warm: hex('#fffaf0'), tint: 0.2 }
 export function politicalPixel(p: Px, o: Float32Array, f: Fields) {
   const S = f.S
   if (p.h <= 0) {
@@ -426,10 +447,7 @@ export function politicalPixel(p: Px, o: Float32Array, f: Fields) {
     set(o, POLITICAL_LAND)
     const c = realmTint(p, f, POL_ATLAS)
     if (c) mixc(o, c, POL_ATLAS.fill)
-    const sh = 1 + (p.shade - 1) * 0.35
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh
+    reliefTone(o, p, POLITICAL_RELIEF)
     lakeFill(p, o, POLITICAL_SEA, [70, 100, 120])
   }
   coastInk(p, o, [60, 80, 95], 0.65)
@@ -438,6 +456,8 @@ export function politicalPixel(p: Px, o: Float32Array, f: Fields) {
 
 export const STRATEGY_SEA = hex('#1f3d50')
 export const STRATEGY_SHALLOW = hex('#2f6178')
+/** 战略图：浓重的晕渲 */
+const STRATEGY_RELIEF: ReliefTone = { amt: 1.1, cool: hex('#1c2030'), warm: hex('#ffeec4'), tint: 0.3 }
 export function strategyPixel(p: Px, o: Float32Array, f: Fields) {
   if (p.h <= 0) {
     set(o, STRATEGY_SEA)
@@ -450,10 +470,7 @@ export function strategyPixel(p: Px, o: Float32Array, f: Fields) {
     o[2] = f.sample(cb, p.gx, p.gy)
     const c = realmTint(p, f, POL_STRATEGY)
     if (c) mixc(o, c, POL_STRATEGY.fill)
-    const sh = 1 + (p.shade - 1) * 1.1
-    o[0] *= sh
-    o[1] *= sh
-    o[2] *= sh
+    reliefTone(o, p, STRATEGY_RELIEF)
     lakeFill(p, o, STRATEGY_SHALLOW, [20, 30, 36])
   }
   coastInk(p, o, [16, 24, 30], 0.75)

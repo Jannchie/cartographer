@@ -2,6 +2,7 @@ import { Biome, reliefKm, type World } from '../../../gen/types'
 import { blur } from '../../../gen/util'
 import { rgb, type RGB } from '../../palette'
 import { contourGrid, contours, type ContourGrid } from '../../../gen/contour'
+import { generalShade, imhofShade, lambert, SHADE_Z } from '../fields'
 import { pathData } from './path'
 import type { DisplayList, Fill, Stroke } from './displayList'
 
@@ -59,6 +60,11 @@ export class Layers {
     this.list.path('map', d, { stroke: { color, alpha: opacity, width, dash, cap: 'round', join: 'round', fine: true }, filter: o.filter })
   }
 
+  /** 等值线的折线（格坐标），不写进显示列表 */
+  rings(field: ArrayLike<number>, level: number) {
+    return contours(field, this.W, this.H, level, false, this.grid(field, false))
+  }
+
   /** 整个地图框的矩形 */
   rect(color: string, opacity = 1) {
     const w = this.W * this.S
@@ -91,20 +97,16 @@ function computeFields(world: World) {
     depth[i] = -e[i]
     lake[i] = biome[i] === Biome.Lake ? 1 : 0
   }
-  // 多方向晕渲（格尺度），只在陆地上
+  // Imhof 式晕渲（格尺度，与位图同一公式，见 ../fields.ts 的 imhofShade），只在陆地上
   const shade = new Float32Array(N).fill(1)
-  const zf = 14
+  const general = generalShade(world)
   for (let y = 1; y < H - 1; y++) {
     for (let x = 1; x < W - 1; x++) {
       const i = y * W + x
       if (e[i] <= 0) continue
-      const nx = (-(Math.max(0, e[i + 1]) - Math.max(0, e[i - 1])) / (2 * km)) * zf
-      const ny = (-(Math.max(0, e[i + W]) - Math.max(0, e[i - W])) / (2 * km)) * zf
-      const inv = 1 / Math.hypot(nx, ny, 1)
-      const l1 = ((nx * -0.6 + ny * -0.6 + 0.53) * inv) / 0.53
-      const l2 = ((nx * -0.85 + ny * 0.1 + 0.52) * inv) / 0.52
-      const l3 = ((nx * -0.1 + ny * -0.85 + 0.52) * inv) / 0.52
-      shade[i] = Math.min(1.12, Math.max(0.38, l1 * 0.6 + l2 * 0.2 + l3 * 0.2))
+      const nx = (-(Math.max(0, e[i + 1]) - Math.max(0, e[i - 1])) / (2 * km)) * SHADE_Z
+      const ny = (-(Math.max(0, e[i + W]) - Math.max(0, e[i - W])) / (2 * km)) * SHADE_Z
+      shade[i] = imhofShade(lambert(nx, ny), general[i], e[i])
     }
   }
   blur(shade, W, H, 1, 1)
@@ -151,9 +153,10 @@ export function biomeLayers(L: Layers, world: World, palette: Record<number, RGB
   }
 }
 
-export function hillshade(L: Layers, F: VectorFields, ink: string, darkOp: number, lightOp: number, o: LayerOpt = {}) {
+/** 晕渲分级：阴影用冷色（ink）逐级叠深，受光面用暖色（warm）提亮 */
+export function hillshade(L: Layers, F: VectorFields, ink: string, darkOp: number, lightOp: number, o: LayerOpt & { warm?: string } = {}) {
   for (const t of [0.07, 0.16, 0.26, 0.38, 0.5]) L.fill(F.dark, t, ink, darkOp, { ...o, tol: 0.45, minArea: 2.5 })
-  if (lightOp > 0) for (const t of [0.04, 0.08]) L.fill(F.light, t, '#ffffff', lightOp, { ...o, tol: 0.45, minArea: 2.5 })
+  if (lightOp > 0) for (const t of [0.04, 0.08]) L.fill(F.light, t, o.warm ?? '#ffffff', lightOp, { ...o, tol: 0.45, minArea: 2.5 })
 }
 
 export function ripples(L: Layers, world: World, dists: number[], color: string, opacities: number[], width: number) {

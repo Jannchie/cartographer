@@ -1,9 +1,11 @@
+import { simplify } from '../../../gen/contour'
 import { Biome, type World } from '../../../gen/types'
+import { sampleField } from '../../../gen/util'
 import { ATLAS, atlasSea, hex, ramp, type RGB } from '../../../render/palette'
 import type { AtlasOpts } from '../../../render/atlas/styles'
 import { biomeField, biomeLayers, FOREST, hillshade, ripples, type Layers, type VectorFields } from '../../../render/atlas/svg/layers'
 import { rgb } from '../../../render/palette'
-import { FANTASY_COLORS, FANTASY_TINT, HYPSO, POLITICAL_LAND, POLITICAL_SEA, STRATEGY_SEA, STRATEGY_SHALLOW, TEYVAT, TEYVAT_STEP, TEYVAT_TINT, teyvatReach } from './pixel'
+import { FANTASY_COLORS, FANTASY_TINT, HYPSO, POLITICAL_LAND, POLITICAL_SEA, STRATEGY_SEA, STRATEGY_SHALLOW, TEYVAT, TEYVAT_STEP, TEYVAT_TINT, tanakaColor, teyvatReach } from './pixel'
 
 /**
  * 八种内置纸图风格的矢量底图（Theme.vector）：与 ./pixel.ts 的位图着色一一对应，用图层工具（render/atlas/svg/layers.ts）
@@ -22,7 +24,7 @@ export function physical(L: Layers, world: World, F: VectorFields, opts: AtlasOp
   L.fill(F.land, 0, rgb(ATLAS[Biome.Grassland]))
   biomeLayers(L, world, ATLAS, 1)
   for (const [lv, op] of [[1.5, 0.15], [2.5, 0.18], [3.5, 0.2]] as const) L.fill(F.land, lv, 'rgb(216,204,186)', op)
-  hillshade(L, F, 'rgb(45,38,30)', 0.11, 0.1)
+  hillshade(L, F, 'rgb(56,62,96)', 0.13, 0.12, { warm: 'rgb(255,241,200)' })
   if (opts.contours) for (let lv = 0.5; lv < 9; lv += 0.5) L.line(F.land, lv, 'rgb(120,96,70)', 0.8, lv % 1 === 0 ? 0.22 : 0.12)
   L.fill(F.lake, 0.5, rgb(ATLAS[Biome.Lake]), 1, { stroke: { color: 'rgb(78,106,130)', width: 0.9, alpha: 0.8 } })
   L.line(F.land, 0, 'rgb(58,66,70)', 1.7, 0.92)
@@ -44,7 +46,7 @@ export function fantasy(L: Layers, world: World, F: VectorFields) {
   const band = new Float32Array(N)
   for (let i = 0; i < N; i++) band[i] = world.elevation[i] > 0 ? -world.coastDist[i] : -99
   for (const d of [4, 2.5, 1.2]) L.fill(band, -d, rgb(C.coastWash), 0.14)
-  hillshade(L, F, SEPIA, 0.045, 0.07)
+  hillshade(L, F, 'rgb(96,76,84)', 0.05, 0.07, { warm: 'rgb(255,243,207)' })
   L.fill(F.lake, 0.5, rgb(C.lake), 1, { stroke: { color: SEPIA, width: 1.4, alpha: 1 } })
   L.line(F.land, 0, SEPIA, 2.6, 0.95)
 }
@@ -64,7 +66,7 @@ export function nautical(L: Layers, world: World, F: VectorFields) {
   const band = new Float32Array(N)
   for (let i = 0; i < N; i++) band[i] = world.elevation[i] > 0 ? -world.coastDist[i] : -99
   for (const d of [3, 1.5]) L.fill(band, -d, 'rgb(214,190,140)', 0.35)
-  hillshade(L, F, 'rgb(60,50,40)', 0.06, 0.06)
+  hillshade(L, F, 'rgb(70,66,78)', 0.06, 0.06, { warm: 'rgb(255,246,220)' })
   L.fill(F.lake, 0.5, '#c7e0ea', 1, { stroke: { color: 'rgb(40,60,80)', width: 0.9, alpha: 1 } })
   L.line(F.land, 0, 'rgb(30,30,30)', 1.9, 0.92)
 }
@@ -172,6 +174,63 @@ export function ink(L: Layers, world: World, F: VectorFields, S: number) {
   L.line(F.land, 0, INK, 2.2, 0.9, undefined, { filter: 'brush' })
 }
 
+/** Tanaka 等高线的朝向分档数 */
+const TANAKA_BINS = 7
+
+/**
+ * Tanaka 光照等高线（矢量）：每条等值线按线段所在坡面朝光源的程度分档，同档的线段并成一条路径，
+ * 颜色与线宽随档变化（与位图的 tanakaColor 同一配色）。glacial 场 > 1 处（冰川）用蓝色
+ */
+function tanaka(L: Layers, field: Float32Array, glacial: Float32Array, levels: number[], width: number, alpha: number) {
+  const { W, H, S } = L
+  const at = (a: Float32Array, x: number, y: number) => sampleField(a, W, H, x, y)
+  const f = (v: number) => (Math.round((v + 0.5) * S * 10) / 10).toString()
+  // [冰川?][档] → 路径
+  const parts: string[][] = [Array.from({ length: TANAKA_BINS }, () => ''), Array.from({ length: TANAKA_BINS }, () => '')]
+  for (const lv of levels) {
+    for (const raw of L.rings(field, lv)) {
+      const r = simplify(raw, 0.4)
+      const n = r.length / 2
+      if (n < 2) continue
+      let run = ''
+      let runBin = -1
+      let runIce = 0
+      for (let j = 1; j < n; j++) {
+        const x0 = r[j * 2 - 2]
+        const y0 = r[j * 2 - 1]
+        const x1 = r[j * 2]
+        const y1 = r[j * 2 + 1]
+        const mx = (x0 + x1) / 2
+        const my = (y0 + y1) / 2
+        const gx = at(field, mx + 0.5, my) - at(field, mx - 0.5, my)
+        const gy = at(field, mx, my + 0.5) - at(field, mx, my - 0.5)
+        const g = Math.hypot(gx, gy)
+        const facing = g > 1e-6 ? ((gx + gy) * Math.SQRT1_2) / g : 0
+        const bin = Math.min(TANAKA_BINS - 1, Math.floor(((facing + 1) / 2) * TANAKA_BINS))
+        const ice = at(glacial, mx, my) > 1 ? 1 : 0
+        if (bin !== runBin || ice !== runIce) {
+          if (run) parts[runIce][runBin] += run
+          run = `M${f(x0)} ${f(y0)}`
+          runBin = bin
+          runIce = ice
+        }
+        run += `L${f(x1)} ${f(y1)}`
+      }
+      if (run) parts[runIce][runBin] += run
+    }
+  }
+  for (let ice = 0; ice < 2; ice++) {
+    for (let b = 0; b < TANAKA_BINS; b++) {
+      const d = parts[ice][b]
+      if (!d) continue
+      const facing = ((b + 0.5) / TANAKA_BINS) * 2 - 1
+      L.list.path('map', d, {
+        stroke: { color: rgb(tanakaColor(!!ice, facing)), alpha: alpha * (0.75 + 0.35 * Math.abs(facing)), width: width * (0.55 + 0.8 * Math.abs(facing)), cap: 'round', join: 'round', fine: true },
+      })
+    }
+  }
+}
+
 export function topo(L: Layers, world: World, F: VectorFields) {
   L.rect('#d6e8ef')
   for (const lv of [0.2, 1, 2, 3, 4]) L.line(F.depth, lv, 'rgb(80,140,185)', 0.8, 0.45)
@@ -180,11 +239,13 @@ export function topo(L: Layers, world: World, F: VectorFields) {
   for (let lv = 0.25; lv < 6.5; lv += 0.25) L.fill(F.land, lv, rgb(ramp(HYPSO, lv + 0.12)), 1, { tol: 0.4, minArea: 2 })
   L.fill(biomeField(world, 'forest', (b) => FOREST.has(b)), 0.5, 'rgb(196,222,180)', 0.7, { tol: 0.4, minArea: 3 })
   L.fill(F.snow, 1, 'rgb(248,250,252)')
-  hillshade(L, F, 'rgb(40,40,40)', 0.07, 0.1)
-  for (let lv = 0.1; lv < 9; lv += 0.1) {
-    const major = Math.abs(lv / 0.5 - Math.round(lv / 0.5)) < 1e-6
-    L.line(F.land, lv, 'rgb(165,105,60)', major ? 1.1 : 0.55, major ? 0.7 : 0.38, undefined, { tol: 0.45 })
-  }
+  hillshade(L, F, 'rgb(70,80,110)', 0.05, 0.08, { warm: 'rgb(255,251,232)' })
+  // 首曲线 100 m、计曲线 500 m，都按 Tanaka 法随坡向明暗
+  const minor: number[] = []
+  const major: number[] = []
+  for (let k = 1; k < 90; k++) (k % 5 ? minor : major).push(k / 10)
+  tanaka(L, F.land, F.snow, minor, 0.55, 0.42)
+  tanaka(L, F.land, F.snow, major, 1.1, 0.75)
   L.fill(F.lake, 0.5, '#cfe4ee', 1, { stroke: { color: 'rgb(60,120,170)', width: 0.9, alpha: 1 } })
   L.line(F.land, 0, 'rgb(50,110,160)', 1.4, 0.95)
 }
@@ -197,7 +258,7 @@ export function politicalAtlas(L: Layers, world: World, F: VectorFields) {
   ripples(L, world, [1.25, 2.75, 4.75], 'rgb(80,120,140)', [0.3, 0.18, 0.09], 0.7)
   L.fill(F.land, 0, rgb(POLITICAL_LAND))
   return () => {
-    hillshade(L, F, 'rgb(40,32,36)', 0.075, 0.12)
+    hillshade(L, F, 'rgb(48,44,62)', 0.075, 0.12, { warm: 'rgb(255,250,240)' })
     L.fill(F.lake, 0.5, rgb(POLITICAL_SEA), 1, { stroke: { color: 'rgb(70,100,120)', width: 0.8, alpha: 0.8 } })
     L.line(F.land, 0, 'rgb(60,80,95)', 1.3, 0.85)
   }
@@ -212,7 +273,7 @@ export function strategy(L: Layers, world: World, F: VectorFields) {
   L.fill(F.land, 0, rgb(ATLAS[Biome.Grassland]))
   biomeLayers(L, world, ATLAS, 1)
   return () => {
-    hillshade(L, F, 'rgb(18,12,8)', 0.2, 0.16)
+    hillshade(L, F, 'rgb(16,16,28)', 0.2, 0.16, { warm: 'rgb(255,238,196)' })
     for (const [lv, op] of [[2.5, 0.25], [3.5, 0.35]] as const) L.fill(F.land, lv, 'rgb(236,232,222)', op)
     L.fill(F.lake, 0.5, rgb(STRATEGY_SHALLOW), 1, { stroke: { color: 'rgb(16,24,30)', width: 1, alpha: 0.9 } })
     L.line(F.land, 0, 'rgb(12,20,26)', 1.7, 0.95)

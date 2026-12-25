@@ -57,6 +57,81 @@ export function line(sd: number, w: number) {
   return 1 - smoothstep(w - 0.5, w + 0.6, sd)
 }
 
+// ———————————————————————— 晕渲（Imhof 式） ————————————————————————
+
+/** 光源：西北方、高度角约 32°（屏幕坐标，y 向下；单位向量） */
+const LX = -0.6
+const LY = -0.6
+const LZ = 0.53
+/** 晕渲的垂直夸张 */
+export const SHADE_Z = 14
+
+/** 坡面法线 (nx, ny, 1) 的朗伯亮度，平地 = 1 */
+export function lambert(nx: number, ny: number) {
+  return (nx * LX + ny * LY + LZ) / Math.hypot(nx, ny, 1) / LZ
+}
+
+/**
+ * Imhof 式明暗：局部坡面叠加大尺度的概括坡面（读出整座山体的受光与背光，而不只是一道道沟谷），
+ * 对比随海拔增强——高山锐利、低地柔和，相当于大气透视让远处（低处）的明暗变淡。
+ * local、general 为朗伯亮度（平地 = 1），h 为海拔 km
+ */
+export function imhofShade(local: number, general: number, h: number) {
+  const c = 0.5 + 0.65 * smoothstep(0.05, 3.2, h)
+  const s = 1 + ((local - 1) * 0.72 + (general - 1) * 0.55) * c
+  return Math.min(1.15, Math.max(0.35, s))
+}
+
+const generalCache = new WeakMap<World, Float32Array>()
+/** 概括坡面的朗伯亮度（格尺度，按世界缓存）：海拔大半径模糊后再求坡面，只剩山体的大轮廓 */
+export function generalShade(world: World) {
+  let g = generalCache.get(world)
+  if (g) return g
+  const { W, H, elevation: e } = world
+  const km = reliefKm(world)
+  const N = W * H
+  const eb = new Float32Array(N)
+  for (let i = 0; i < N; i++) eb[i] = Math.max(0, e[i])
+  blur(eb, W, H, 5, 2)
+  g = new Float32Array(N).fill(1)
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x
+      const nx = (-(eb[i + 1] - eb[i - 1]) / (2 * km)) * SHADE_Z
+      const ny = (-(eb[i + W] - eb[i - W]) / (2 * km)) * SHADE_Z
+      g[i] = lambert(nx, ny)
+    }
+  }
+  generalCache.set(world, g)
+  return g
+}
+
+/** 各风格的晕渲色调 */
+export interface ReliefTone {
+  /** 明暗强度：1 = 完整晕渲 */
+  amt: number
+  /** 背光面偏向的冷色、受光面偏向的暖色 */
+  cool: RGB
+  warm: RGB
+  /** 冷暖色偏的强度 */
+  tint: number
+  /** 低地的空气透视：向 haze 色淡出 */
+  haze?: RGB
+  hazeAmt?: number
+}
+
+/** 按 Imhof 的设色原则给陆地像素上明暗：阴影偏冷、受光偏暖，低地蒙一层淡淡的雾色 */
+export function reliefTone(o: Float32Array, p: Px, r: ReliefTone) {
+  const d = (p.shade - 1) * r.amt
+  const m = 1 + d
+  o[0] *= m
+  o[1] *= m
+  o[2] *= m
+  if (d < 0) mixc(o, r.cool, -d * r.tint)
+  else mixc(o, r.warm, d * r.tint * 1.6)
+  if (r.haze && r.hazeAmt) mixc(o, r.haze, (1 - smoothstep(0.05, 2.2, p.h)) * r.hazeAmt)
+}
+
 /** 每个像素的地理量（由栅格双线性采样得到） */
 export interface Px {
   px: number
@@ -67,9 +142,11 @@ export interface Px {
   i: number
   /** 海拔 km */
   h: number
-  /** 海拔梯度（km/像素） */
+  /** 海拔梯度（km/像素）及其分量（指向上坡） */
   gpx: number
-  /** 多方向山体晕渲，平地 ≈ 1 */
+  dhx: number
+  dhy: number
+  /** Imhof 式山体晕渲（见 imhofShade），平地 ≈ 1 */
   shade: number
   /** 到海岸线的有符号距离（像素，陆地为正；远距离时来自距离场） */
   coast: number
@@ -196,7 +273,8 @@ export class Fields {
     const d = img.data
     const o = new Float32Array(3)
     const p = {} as Px
-    const zf = 14
+    const zf = SHADE_Z
+    const general = generalShade(world)
     for (let py = 0; py < MH; py++) {
       const gy = (py + 0.5) / S - 0.5
       for (let px = 0; px < MW; px++) {
@@ -207,13 +285,8 @@ export class Fields {
         const hU = this.sample(e, gx, gy - 0.5)
         const hD = this.sample(e, gx, gy + 0.5)
         const gpx = Math.hypot(hR - hL, hD - hU) / S + 1e-6
-        // 多方向晕渲：主光源西北，辅以西、北
         const nx = (-(Math.max(0, hR) - Math.max(0, hL)) / km) * zf
         const ny = (-(Math.max(0, hD) - Math.max(0, hU)) / km) * zf
-        const inv = 1 / Math.hypot(nx, ny, 1)
-        const l1 = ((nx * -0.6 + ny * -0.6 + 0.53) * inv) / 0.53
-        const l2 = ((nx * -0.85 + ny * 0.1 + 0.52) * inv) / 0.52
-        const l3 = ((nx * -0.1 + ny * -0.85 + 0.52) * inv) / 0.52
         p.px = px
         p.py = py
         p.gx = gx
@@ -221,7 +294,9 @@ export class Fields {
         p.i = Math.min(this.H - 1, Math.max(0, Math.round(gy))) * W + Math.min(W - 1, Math.max(0, Math.round(gx)))
         p.h = h
         p.gpx = gpx
-        p.shade = Math.min(1.12, Math.max(0.38, l1 * 0.6 + l2 * 0.2 + l3 * 0.2))
+        p.dhx = (hR - hL) / S
+        p.dhy = (hD - hU) / S
+        p.shade = imhofShade(lambert(nx, ny), this.sample(general, gx, gy), h)
         p.coastSd = Math.abs(h) / gpx
         p.coast = this.sample(world.coastDist, gx, gy) * S
         const lm = this.sample(this.lake, gx, gy)
