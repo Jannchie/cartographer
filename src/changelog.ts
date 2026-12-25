@@ -11,6 +11,15 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.6.0',
+    date: '2026-12-26',
+    notes: {
+      zh: ['聚落沙盘的树木重做：树冠由一簇簇枝叶组成，不再是光滑的团块；阔叶、针叶、竹柳的狭叶与樱枫、灌木的小叶各有形状，花果点缀在叶间'],
+      ja: ['集落ジオラマの樹木を作り直しました：樹冠は滑らかな塊ではなく枝葉の束で構成され、広葉、針葉、竹や柳の細い葉、桜・楓や低木の小さな葉がそれぞれの形を持ち、花や実が葉の間に付きます'],
+      en: ['Rebuilt trees in the town diorama: crowns are made of leaf sprays instead of smooth lumps, with distinct shapes for broadleaf, needle, narrow bamboo and willow, and small cherry, maple and shrub leaves, and flowers and fruit set among them'],
+    },
+  },
+  {
     version: '0.5.0',
     date: '2026-12-25',
     notes: {
