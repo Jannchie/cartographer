@@ -3,9 +3,9 @@
  * 都贴着一面墙（Frame：c 为墙的中点，u 沿墙，v 朝外，a 为半长）或一个屋顶框来摆，不含任何文明的做法。
  * 构件伸出平面之外不超过一米：邻屋的墙至少隔一米才算露天（见 facade.ts）。纯函数，在 Worker 中运行
  */
-import type { P } from '../../settlement/geom'
-import { mid } from './groups'
-import { DOWN, MAT, STYLE, UP, WIN, at, block, cap, cone, gable, lathe, leanTo, prism, rectOf, shade, sub, taper, tube, v3, wall1, walls, type Frame, type RGB, type Writer } from './mesh'
+import { lerpP, type P } from '../../settlement/geom'
+import { edgeFacing, mid } from './groups'
+import { DOWN, MAT, STYLE, UP, WIN, at, block, cap, cone, gable, lathe, leanTo, prism, rectOf, shade, sub, taper, tube, turned, v3, wall1, walls, type Frame, type RGB, type Writer } from './mesh'
 import type { Facade } from './facade'
 import { STONE, TIMBER_DARK } from './shared'
 
@@ -35,8 +35,8 @@ export function split(poly: P[], fac: Facade, u: P, t: number): { poly: P[]; fac
   const [a, b, c, d] = [0, 1, 2, 3].map((i) => poly[(k + i) % 4])
   const fwd = (b[0] - a[0]) * u[0] + (b[1] - a[1]) * u[1] > 0
   const x = fwd ? t : 1 - t
-  const e: P = [a[0] + (b[0] - a[0]) * x, a[1] + (b[1] - a[1]) * x]
-  const g: P = [d[0] + (c[0] - d[0]) * x, d[1] + (c[1] - d[1]) * x]
+  const e = lerpP(a, b, x)
+  const g = lerpP(d, c, x)
   const W = [0, 1, 2, 3].map((i) => fac.win[(k + i) % 4])
   const door = fac.door < 0 ? -1 : (fac.door - k + 4) % 4
   const one = { poly: [a, e, g, d], fac: { win: [W[0], false, W[2], W[3]], door } }
@@ -132,7 +132,7 @@ export function oriel(w: Writer, e: Frame, s: number, hw: number, d: number, y0:
   const th = w.roofTh
   w.roofTh = Math.min(th, 0.1)
   if (o.top === 'pent') leanTo(w, f, y1 + d * 0.6, y1, 0.12, o.roof, 0.12)
-  else if (o.top === 'gable') gable(w, { c: f.c, u: f.v, v: [-f.u[0], -f.u[1]], a: f.b, b: hw }, y1, 1, 0.14, o.roof, o.wall)
+  else if (o.top === 'gable') gable(w, turned({ ...f, a: hw }), y1, 1, 0.14, o.roof, o.wall)
   else {
     w.c = shade(o.wall, 0.8)
     block(w, rectOf(f, 0.08), y1, y1 + 0.12)
@@ -282,26 +282,11 @@ export function outerStair(w: Writer, e: Frame, s0: number, s1: number, d: numbe
     const h = g + ((y - g) * (i + 1)) / n
     w.c = col
     w.face = face
-    const k = edgeOut(r, e.v)
+    const k = edgeFacing(r, e.v)
     wall1(w, r[k], r[(k + 1) % 4], g - 0.6, h, e.v)
     walls(w, r, h - (y - g) / n - 0.02, h)
     cap(w, r, h)
   }
-}
-/** 矩形里朝外（v）的那条边 */
-function edgeOut(r: P[], v: P): number {
-  const m = mid(r)
-  let best = 0
-  let bd = -Infinity
-  for (let i = 0; i < 4; i++) {
-    const q = r[(i + 1) % 4]
-    const d = ((r[i][0] + q[0]) / 2 - m[0]) * v[0] + ((r[i][1] + q[1]) / 2 - m[1]) * v[1]
-    if (d > bd) {
-      bd = d
-      best = i
-    }
-  }
-  return best
 }
 
 /** 工坊的大烟囱：下大上小的方筒，顶上两道线脚 */

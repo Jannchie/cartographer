@@ -5,27 +5,16 @@
  * 纯函数，在 Worker 中运行
  */
 import { area } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, at, frameOf, gable, gableWall, growEdges, halfHip, hip, leanTo, leanToEnds, rectOf, shade, sub, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
+import { DOOR, MAT, STYLE, WIN, at, frameOf, gable, gableWall, growEdges, halfHip, hip, leanTo, leanToEnds, rectOf, shade, sub, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
 import { chimney, dormer, hashOf, soffitRing, type Site } from '../../../../render/town3d/kit'
 import { awning, boxDormer, coped, edgeFrame, gallery, hoist, oriel, outerStair, scrolled, sign, split, stack, stepped, turret } from '../../../../render/town3d/parts'
 import { ROOF, TIMBER, TIMBER_DARK, hex, pick, weigh, type Ctx } from '../../../../render/town3d/shared'
-import { dialect, skin, type Skin } from './look'
+import { COPING, dialect, infillOf, masonryOf, skin, type Skin } from './look'
 
 const CANVAS: RGB[] = ['#a5503f', '#5b7389', '#6d8059', '#b8944f', '#8d5a62', '#c8bda3'].map(hex)
 const SIGNS: RGB[] = ['#7c2f28', '#2f4a63', '#35523a', '#a27a35', '#3b332c'].map(hex)
-const COPING: RGB = hex('#b9b0a0')
 
 type Form = 'gable' | 'halfHip' | 'hip' | 'mansard' | 'stepped' | 'scrolled' | 'coped'
-
-/** 一块体量：墙脚到檐口的墙、屋顶；返回屋顶框、檐口高、坡度 */
-interface Mass {
-  f: Frame
-  top: number
-  k: number
-  ridge: number
-  /** 两端（−u、+u）是否露天 */
-  open: [boolean, boolean]
-}
 
 /** 平面接近矩形（屋顶框与墙对得上）：山墙、角楼这类贴着框的做法才用 */
 const squareish = (poly: Site['b']['poly'], f: Frame) => poly.length === 4 && area(poly) > 3.9 * f.a * f.b
@@ -41,9 +30,8 @@ function openEnds(poly: Site['b']['poly'], f: Frame, win: boolean[]): [boolean, 
   return out
 }
 
-function roofOn(c: Ctx, sk: Skin, m: Mass, form: Form, tone: number) {
+function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, tone: number) {
   const { w } = c
-  const { f, top, k } = m
   const over = dialect(c.town).south ? 0.45 : 0.4
   w.gableWin = f.b > 2.3 && f.b * k > 2.2
   w.gableStyle = f.b * k > 3.4 && f.b > 3 ? STYLE.loft : STYLE.attic
@@ -94,7 +82,7 @@ export function house(c: Ctx, s: Site) {
   const rect = squareish(b.poly, f)
   const h = (k: number) => hashOf(tone, k)
   const k = pitchOf(c, t2)
-  const masonry = sk.wm !== MAT.timber && sk.wm !== MAT.clap
+  const masonry = masonryOf(sk.wm)
   const flatSite = g1 - g0 < 0.9
 
   const form: Form = D.south
@@ -127,7 +115,7 @@ export function house(c: Ctx, s: Site) {
           const tf = frameOf(small.poly, b.ridge)
           const top = g1 + (floors + 1.25) * storey
           w.c = sk.wall
-          w.face = (sk.wm === MAT.timber ? MAT.plaster : sk.wm) | WIN
+          w.face = infillOf(sk.wm) | WIN
           walls(w, small.poly, base, top, small.fac)
           w.gableFace = w.face & 63
           hip(w, tf, top, D.south ? 0.5 : 1.9, 0.32, sk.roof)
@@ -166,7 +154,6 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
   const trade = use.trade
   const shopKeeper = trade === 'shopkeeper' || trade === 'baker' || trade === 'butcher' || trade === 'merchant' || use.ward === 'market' || use.ward === 'plaza'
   const shop = fac.door >= 0 && floors >= 2 && !large && (shopKeeper ? h(40) > 0.12 : h(40) > 0.72)
-  // 楼下石砌、楼上木构或板壁：山地、乡下的做法
   const wf: WallFac = { win: fac.win, door: fac.door, alt: shop ? (i) => (i === fac.door ? { face: sk.wm | WIN | DOOR, style: STYLE.shop } : null) : undefined }
   w.c = sk.wall
   w.face = sk.wm | WIN
@@ -205,12 +192,13 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
     w.gableFace = MAT.board
   }
   const open = openEnds(poly, f, fac.win)
-  const m: Mass = { f: rf, top, k: form === 'mansard' ? Math.max(0.95, k) : k, ridge: top + rf.b * k, open }
-  m.ridge = top + rf.b * m.k
-  roofOn(c, sk, m, loft && form !== 'hip' && form !== 'halfHip' ? 'gable' : form, tone)
+  // 屋面的坡度（折线屋面另有下限）与屋脊高
+  const rk = form === 'mansard' ? Math.max(0.95, k) : k
+  const ridge = top + rf.b * rk
+  roofOn(c, sk, rf, top, rk, loft && form !== 'hip' && form !== 'halfHip' ? 'gable' : form, tone)
   const parapet = form === 'stepped' || form === 'scrolled' || form === 'coped'
 
-  const wall2 = sk.wm === MAT.timber || sk.wm === MAT.clap ? MAT.plaster : sk.wm
+  const wall2 = infillOf(sk.wm)
   // 正面升起的小山墙（墙面直接升成山尖，屋脊垂直于主脊）
   const door = fac.door >= 0 ? edgeFrame(poly, fac.door) : null
   let crossAt: number | null = null
@@ -220,7 +208,7 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
     crossAt = large && rf.a > 7 ? rf.a * 0.45 * (h(44) > 0.5 ? 1 : -1) : 0
     const sg = door.v[0] * rf.v[0] + door.v[1] * rf.v[1] > 0 ? 1 : -1
     // 只伸到屋脊为止：另一面坡上不露头
-    const fc: Frame = { c: at(rf, crossAt, (sg * rf.b) / 2), u: rf.v, v: [-rf.u[0], -rf.u[1]], a: rf.b / 2, b: wc }
+    const fc = turned(sub(rf, crossAt, (sg * rf.b) / 2, wc, rf.b / 2))
     w.gableWin = wc > 1.5
     w.gableStyle = STYLE.attic
     gable(w, fc, top, Math.min(south ? 0.6 : 1.2, (rf.b * k * 0.94) / wc), 0.3, sk.roof, sk.wall)
@@ -229,18 +217,18 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
 
   // 烟囱：贴着山墙或落在屋脊一侧；铁匠、面包房是粗大的作坊烟囱
   const sgn = h(45) > 0.5 ? 1 : -1
-  if (trade === 'smith' || trade === 'baker') stack(w, at(rf, rf.a * 0.62 * sgn, rf.b * 0.35), rf, 0.62, top - 1, m.ridge + 1.3, sk.wm === MAT.stone ? shade(sk.wall, 0.8) : hex('#7d5140'))
+  if (trade === 'smith' || trade === 'baker') stack(w, at(rf, rf.a * 0.62 * sgn, rf.b * 0.35), rf, 0.62, top - 1, ridge + 1.3, sk.wm === MAT.stone ? shade(sk.wall, 0.8) : hex('#7d5140'))
   else if (rf.a > 2.4 && h(46) > 0.2) {
     const col = sk.wm === MAT.stone ? shade(sk.wall, 0.86) : undefined
-    if (parapet && open.some(Boolean)) chimney(w, rf, (rf.a - 0.62) * (open[1] ? 1 : -1), rf.b * 0.32, top, m.ridge + 0.7, 0.42, col)
-    else chimney(w, rf, rf.a * 0.55 * sgn, rf.b * 0.3 * (h(47) > 0.5 ? 1 : -1), top, m.ridge + 0.8, 0.42, col)
-    if (large && rf.a > 5) chimney(w, rf, -rf.a * 0.55 * sgn, -rf.b * 0.3, top, m.ridge + 0.8, 0.42, col)
+    if (parapet && open.some(Boolean)) chimney(w, rf, (rf.a - 0.62) * (open[1] ? 1 : -1), rf.b * 0.32, top, ridge + 0.7, 0.42, col)
+    else chimney(w, rf, rf.a * 0.55 * sgn, rf.b * 0.3 * (h(47) > 0.5 ? 1 : -1), top, ridge + 0.8, 0.42, col)
+    if (large && rf.a > 5) chimney(w, rf, -rf.a * 0.55 * sgn, -rf.b * 0.3, top, ridge + 0.8, 0.42, col)
   }
   // 老虎窗：两坡、四坡上是小窗屋；折线屋面的陡坡上是一排平顶窗屋
   if (form === 'mansard') {
     const n = Math.max(1, Math.floor((rf.a * 2 - 1.2) / 2.6))
     const u = 0.2
-    for (const sd of [-1, 1]) for (let i = 0; i < n; i++) boxDormer(w, rf, -rf.a + 0.6 + ((rf.a * 2 - 1.2) * (i + 0.5)) / n, sd, rf.b * (1 - u * 0.35), top + rf.b * m.k * 0.16, rf.b * 0.3, sk.wall, wall2, ROOF.lead)
+    for (const sd of [-1, 1]) for (let i = 0; i < n; i++) boxDormer(w, rf, -rf.a + 0.6 + ((rf.a * 2 - 1.2) * (i + 0.5)) / n, sd, rf.b * (1 - u * 0.35), top + rf.b * rk * 0.16, rf.b * 0.3, sk.wall, wall2, ROOF.lead)
   } else if (!south && !loft && rf.b > 2.7 && rf.a > 3 && form !== 'halfHip' && h(48) > (rich ? 0.25 : 0.6)) {
     const sd = h(49) > 0.5 ? 1 : -1
     w.face = wall2
@@ -252,31 +240,29 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
     }
   }
   // 吊货梁：商人、货栈的山墙尖
-  if (form !== 'hip' && form !== 'halfHip' && rf.b * m.k > 2.6 && (trade === 'merchant' || use.ward === 'harbor' || (rich && !large)) && h(50) > 0.35) {
+  if (form !== 'hip' && form !== 'halfHip' && rf.b * rk > 2.6 && (trade === 'merchant' || use.ward === 'harbor' || (rich && !large)) && h(50) > 0.35) {
     const e = open[1] ? 1 : open[0] ? -1 : 0
-    if (e) hoist(w, parapet ? { ...rf, a: rf.a + 0.07 } : rf, e, top + rf.b * m.k * 0.62, sk.roof)
+    if (e) hoist(w, parapet ? { ...rf, a: rf.a + 0.07 } : rf, e, top + rf.b * rk * 0.62, sk.roof)
   }
   if (!door) return
-  const front: Frame = { ...door, c: at(door, 0, 0) }
-  const upper = sub(front, 0, proj, front.a, 0)
+  const upper = sub(door, 0, proj, door.a, 0)
   // 挑窗：讲究的人家二层起一扇木格的凸窗
   if (floors >= 2 && door.a > 2.3 && h(51) < (rich ? 0.5 : 0.14)) {
     const hw = Math.min(0.95, door.a * 0.34)
     const y0 = g1 + storey + 0.35
     const y1 = g1 + storey * (floors >= 3 && h(52) > 0.5 ? 3 : 2) - 0.45
-    oriel(w, upper, h(53) > 0.5 && door.a > 3.4 ? door.a * 0.5 * sgn : 0, hw, 0.72, y0, y1, { wall: sk.wm === MAT.timber ? shade(TIMBER, 1.1) : sk.wall, face: sk.wm === MAT.stone ? MAT.stone : MAT.plaster, pane: sk.wm === MAT.timber ? hex('#8a745c') : hex('#c9c0ac'), roof: sk.roof, top: h(54) > 0.5 ? 'gable' : 'pent', corbel: masonryOf(sk) })
+    oriel(w, upper, h(53) > 0.5 && door.a > 3.4 ? door.a * 0.5 * sgn : 0, hw, 0.72, y0, y1, { wall: sk.wm === MAT.timber ? shade(TIMBER, 1.1) : sk.wall, face: sk.wm === MAT.stone ? MAT.stone : MAT.plaster, pane: sk.wm === MAT.timber ? hex('#8a745c') : hex('#c9c0ac'), roof: sk.roof, top: h(54) > 0.5 ? 'gable' : 'pent', corbel: masonryOf(sk.wm) })
   } else if (floors >= 2 && door.a > 2.6 && flatSite && (trade === 'innkeeper' || (south ? h(55) > 0.72 : h(55) > 0.93))) {
     gallery(w, upper, -door.a + 0.2, door.a - 0.2, 0.92, g1 + storey, g1 + storey * 2 - 0.45, null, shade(TIMBER, 0.95), sk.roof)
   }
   // 铺面的篷布与挂牌
   if (shop && flatSite) {
-    if (!proj && h(56) > 0.35) awning(w, front, -door.a + 0.35, door.a - 0.35, 0.92, g0 + 2.95, CANVAS[Math.floor(h(57) * CANVAS.length)], h(58) > 0.4 ? 0.34 : 0)
+    if (!proj && h(56) > 0.35) awning(w, door, -door.a + 0.35, door.a - 0.35, 0.92, g0 + 2.95, CANVAS[Math.floor(h(57) * CANVAS.length)], h(58) > 0.4 ? 0.34 : 0)
     if (h(59) > 0.35) sign(w, upper, door.a * 0.72 * -sgn, g0 + storey + 0.75, SIGNS[Math.floor(h(60) * SIGNS.length)])
   } else if (trade === 'innkeeper') sign(w, upper, door.a * 0.6, g0 + storey + 0.8, SIGNS[0])
   // 南方、山地的石砌外楼梯
-  if (!shop && !proj && floors >= 2 && flatSite && masonryOf(sk) && door.a > 3.2 && h(61) > (south ? 0.62 : 0.9)) outerStair(w, front, -door.a + 0.3, -0.6, 0.9, g0, g1 + storey * 0.9, shade(sk.wall, 0.95))
+  if (!shop && !proj && floors >= 2 && flatSite && masonryOf(sk.wm) && door.a > 3.2 && h(61) > (south ? 0.62 : 0.9)) outerStair(w, door, -door.a + 0.3, -0.6, 0.9, g0, g1 + storey * 0.9, shade(sk.wall, 0.95))
 }
-const masonryOf = (sk: Skin) => sk.wm !== MAT.timber && sk.wm !== MAT.clap
 
 /** 搭在主屋一端的披屋：单坡，高的一边靠着主屋；end 为它在主屋的哪一端（框的 ∓u） */
 function lean(c: Ctx, s: Site, sk: Skin, part: { poly: Site['b']['poly']; fac: Site['fac'] }, end: number) {

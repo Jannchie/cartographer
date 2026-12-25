@@ -1014,7 +1014,7 @@ const HALL: El[] = [
       let made = 0
       for (let k = 0; k < 4; k++) {
         const q = cbox(F, (k - 1.5) * w * 1.05, k * 3.2, w * 1.15, 8)
-        if (bld(K, q, 'hall', false, { role: '御殿' })) {
+        if (bld(K, q, 'hall', false, { role: '御殿', part: 'goten' })) {
           made++
           K.solid.push(q)
           K.seat ??= centroid(q)

@@ -7,6 +7,9 @@
  */
 import { signedArea, unit, type P, type Poly } from '../../settlement/geom'
 import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, type DetailSink, wallDetail } from './detail'
+import { DOOR, MAT, STYLE, WIN } from './materials'
+
+export { DOOR, MAT, STYLE, WIN }
 
 export type RGB = readonly [number, number, number]
 
@@ -30,123 +33,6 @@ export interface TownChunk {
 
 /** 不会消亡：Infinity 进不了顶点属性的部分驱动，用一个大数 */
 export const NEVER = 1e9
-
-/**
- * 表面材质（顶点的材质字节低 6 位）：着色器按它画墙面与屋面的纹理和凹凸。
- * 改这里要同步改 buildingShader.ts。16 ~ 23 留给城防与构筑物（works.ts）
- */
-export const MAT = {
-  /** 素面：只有轻微的斑驳 */
-  plain: 0,
-  /** 西式黏土瓦（筒板瓦一垄一垄） */
-  tile: 1,
-  /** 东亚筒瓦（板瓦沟与筒瓦垄顺坡而下） */
-  tileEast: 2,
-  /** 抹灰墙 */
-  plaster: 3,
-  /** 方整石砌 */
-  stone: 4,
-  /** 砖砌（东亚青砖、烟囱） */
-  brick: 5,
-  /** 西式木构架（底层石砌、楼层露明木骨架） */
-  timber: 6,
-  /** 和式真壁（柱、贯与白壁，下段腰板） */
-  wa: 7,
-  /** 平屋顶（灰泥） */
-  flatRoof: 8,
-  /** 石板瓦（错缝的矩形薄片） */
-  slate: 9,
-  /** 木板（船、码头、棚屋） */
-  board: 10,
-  /** 东亚殿堂的木构立面：柱、额枋与槅扇（东方朱柱、和式素木） */
-  hall: 11,
-  /** 斗拱层：檐下一圈出挑的斗拱 */
-  dougong: 12,
-  /** 金属皮（铜绿、铅皮的穹顶与尖塔，竖向咬口） */
-  metal: 13,
-  /** 茅草顶 */
-  thatch: 14,
-  /** 釉面砖（伊斯兰的门墙、穹顶、檐下饰带） */
-  glaze: 15,
-  /** 露椽的檐底（椽子顺坡排列） */
-  rafter: 24,
-  /** 木瓦、桧皮葺 */
-  shingle: 25,
-  /** 白石台基与栏杆（须弥座、望柱栏板） */
-  marble: 26,
-  /** 土坯、夯土 */
-  adobe: 27,
-  /** 鎏金（塔刹、宝顶） */
-  gilt: 28,
-  /** 木格：整面细密的格子，格后是暗处（伊斯兰的花格挑窗、和式的格子、东亚的栏杆与支摘窗） */
-  lattice: 29,
-  /** 横铺的鱼鳞板 / 下见板：一条条压着的水平木板 */
-  clap: 30,
-  /** 海鼠壁：深色的方砖斜铺，砖缝是凸起的白灰（和式的仓、商家） */
-  namako: 31,
-  /** 穿斗木架：细密的立柱与穿枋，其间是粉壁（东方南方的民居） */
-  frame: 32,
-  // —— 构筑物材质（16 ~ 23，着色器分支见 buildingShader.ts 的"构筑物材质"一段） ——
-  /** 石铺面：水平面上的石板（墙顶步道、桥面、码头、台面） */
-  paving: 16,
-  /** 木铺板：立面坐标的第一项为横穿板缝方向的米数（栈桥、木桥面、甲板） */
-  plank: 17,
-  /** 禾秆（草垛、摊棚与渡船的草顶；屋面的茅草顶是 thatch） */
-  straw: 18,
-  /** 帆布（帆、摊棚的篷布）：立面坐标第二项大于 0 时为条纹宽度（米），第一项为横穿条纹方向的米数 */
-  cloth: 19,
-  /** 天然岩石（置石、假山、浮空岛的岩体） */
-  rock: 20,
-  /** 灵光：昼夜都自发光（法阵、灵泉、灵脉） */
-  glow: 21,
-  /** 灯火：夜里自发光（灯笼、火把、灯塔、窑口） */
-  lamp: 22,
-  /** 静水：水池、井口、水槽的水面 */
-  pool: 23,
-} as const
-/** 材质字节里的开窗标记：墙面按层高、开间排窗，底层居中开门 */
-export const WIN = 128
-/** 材质字节的开门位：这面墙在底层居中的开间开门 */
-export const DOOR = 64
-
-/**
- * 立面样式（0 ~ 15，编进立面坐标的墙长里）：开窗的墙面上洞口怎么排。
- * 改这里要同步改 buildingShader.ts
- */
-export const STYLE = {
-  /** 民居：按层、按开间排窗，随文明 */
-  house: 0,
-  /** 山墙尖：居中一扇阁楼窗 */
-  attic: 1,
-  /** 临街铺面：底层是宽大的铺面口，楼上照常开窗 */
-  shop: 2,
-  /** 教堂的长窗：每开间一扇尖拱高窗，自墙身中段到檐下 */
-  lancet: 3,
-  /** 高侧窗：只在墙顶一带开一排尖拱窗（下段被侧廊挡住） */
-  clerestory: 4,
-  /** 正立面：居中的大门洞与其上的玫瑰窗 */
-  portal: 5,
-  /** 钟楼：顶层每面成对的百叶钟窗，塔身零星的小窗 */
-  belfry: 6,
-  /** 敞廊：每开间一个落地的拱洞（回廊、市场的拱廊、清真寺的回廊） */
-  arcade: 7,
-  /** 殿堂的槅扇：每开间落地的格扇门窗 */
-  lattice: 8,
-  /** 射孔与小窗：稀疏的窄窗（主楼、塔、天守） */
-  slit: 9,
-  /** 伊旺：整面墙一个尖拱大龛 */
-  iwan: 10,
-  /** 只在楼上开小窗（伊斯兰内向的宅子、仓房） */
-  upper: 11,
-  /** 高大的山墙尖：一排排小窗随山墙收窄（粮仓、商人宅的阁楼） */
-  loft: 12,
-  /** 格子门面：底层通面的木格与门口，楼上是低矮的虫笼窗（和式町家） */
-  koshi: 13,
-  /** 竖向的通风槽（风塔的塔头、晾皮晾布的阁楼） */
-  vents: 14,
-  /** 叠层的拱廊：每 4.6 米一层，层层开拱洞（竞技场的外墙、行会大厅的廊） */
-  tiers: 15,
-} as const
 
 /** 每块的缓冲：各属性按顶点数一起增长 */
 class Buf {
@@ -505,7 +391,7 @@ export function walls(w: Writer, ring: P[], y0: number, y1: number | number[], f
       w.quadN(a, b, c, d, na, nb, nb, na)
     } else {
       w.quad(a, b, c, d)
-      if (w.detail && (w.face & (WIN | DOOR) || w.style > 6)) wallDetail(w, r[i], dx, dz, L, y0, Math.min(tp, tq), w.face & 63, w.style, !!(w.face & WIN), !!(w.face & DOOR))
+      if (w.detail) wallDetail(w, r[i], dx, dz, L, y0, Math.min(tp, tq), w.face & 63, w.style, !!(w.face & WIN), !!(w.face & DOOR))
     }
     if (alt) {
       w.style = style
@@ -534,6 +420,35 @@ export function wall1(w: Writer, a: P, b: P, y0: number, y1: number, out: P) {
   wallUv(w, a[0], a[1], dx, dz, L, y1)
   w.quad(v3(a, y0), v3(b, y0), v3(b, y1), v3(a, y1))
   w.uvOf = null
+}
+
+/**
+ * 斗拱层：沿环自 y0 到 y1 的一圈。这种材质的立面样式位记的是层高（每 0.15 米一档，着色器按它排斗拱），
+ * 不是 STYLE 编号（细节层 wallDetail 因此跳过这种材质）
+ */
+export function bracketBand(w: Writer, ring: P[], y0: number, y1: number) {
+  const { style } = w
+  w.face = MAT.dougong
+  w.style = Math.min(15, Math.max(1, Math.round((y1 - y0) / 0.15)))
+  walls(w, ring, y0, y1)
+  w.style = style
+}
+
+/** 沿环一圈朝里的墙面（栏杆、栏板的内侧；walls 总是朝外） */
+export function wallsInward(w: Writer, ring: P[], y0: number, y1: number) {
+  const s = signedArea(ring) >= 0 ? 1 : -1
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[(i + 1) % ring.length]
+    wall1(w, a, b, y0, y1, [-(b[1] - a[1]) * s, (b[0] - a[0]) * s])
+  }
+}
+
+/** 一圈木格栏杆：薄的一层，里外两面 */
+export function railing(w: Writer, ring: P[], y0: number, y1: number) {
+  w.face = MAT.lattice
+  walls(w, ring, y0, y1)
+  wallsInward(w, ring, y0, y1)
 }
 
 /**
@@ -668,6 +583,13 @@ export const rectOf = (f: Frame, d = 0): P[] => [at(f, -f.a - d, -f.b - d), at(f
 export const sub = (f: Frame, s: number, t: number, a: number, b: number): Frame => ({ c: at(f, s, t), u: f.u, v: f.v, a, b })
 /** 转 90 度的框（屋脊改沿原来的横向） */
 export const turned = (f: Frame): Frame => ({ c: f.c, u: f.v, v: [-f.u[0], -f.u[1]], a: f.b, b: f.a })
+/** 转 180 度的框（v 掉头） */
+export const flipped = (f: Frame): Frame => ({ ...f, u: [-f.u[0], -f.u[1]], v: [-f.v[0], -f.v[1]] })
+/** 转到 v 最接近方向 d 的框（转 0、90、180 或 270 度，左右手系不变）：建筑的正面朝着 d */
+export function faceTo(f: Frame, d: P): Frame {
+  const q = Math.abs(d[0] * f.u[0] + d[1] * f.u[1]) > Math.abs(d[0] * f.v[0] + d[1] * f.v[1]) ? turned(f) : f
+  return d[0] * q.v[0] + d[1] * q.v[1] < 0 ? flipped(q) : q
+}
 
 /** 平面多边形在屋脊方向上的最小外接矩形 */
 export function frameOf(poly: Poly, ridge: number): Frame {
@@ -689,7 +611,7 @@ export function frameOf(poly: Poly, ridge: number): Frame {
   const tc = (t0 + t1) / 2
   // 半长不小于半宽：屋脊总沿长边
   const f: Frame = { c: [u[0] * sc + v[0] * tc, u[1] * sc + v[1] * tc], u, v, a: (s1 - s0) / 2, b: (t1 - t0) / 2 }
-  return f.a >= f.b ? f : { c: f.c, u: v, v: [-u[0], -u[1]], a: f.b, b: f.a }
+  return f.a >= f.b ? f : turned(f)
 }
 
 /**
@@ -733,6 +655,17 @@ function roofLevels(f: Frame, y: number, k: number, o: number, p: Profile): Roof
   // ye + (yr − ye)·g = y
   const ye = g >= 1 ? y : (y - yr * g) / (1 - g)
   return { ye, yr }
+}
+
+/**
+ * 山墙尖开窗（gableWin）：框的 s 端（±1）、沿 u 在 x 处的那面山墙带上立面坐标——沿墙自一侧檐角量起，
+ * 墙顶记窗位起排的高度 y（阁楼窗按它定位）。沿墙方向与 walls 一致（外法线的右手侧），洞口的视差才对
+ */
+function gableUv(w: Writer, f: Frame, x: number, s: number, y: number) {
+  const o = at(f, x, f.b * s)
+  w.style = w.gableStyle
+  wallUv(w, o[0], o[1], -f.v[0] * 2 * f.b * s, -f.v[1] * 2 * f.b * s, 2 * f.b, y)
+  w.face = w.gableFace | WIN
 }
 
 /** 屋面板厚：不超过半宽的一成（小棚子的屋面不至于成一块厚板） */
@@ -970,14 +903,7 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
   const style = w.style
   for (const s of [-1, 1]) {
     w.face = w.gableFace
-    if (w.gableWin) {
-      // 山墙尖带立面坐标：沿墙自一侧檐角量起，墙顶记山墙的底边高度（阁楼窗按它定位）
-      w.style = w.gableStyle
-      // 沿墙方向与 walls 一致（外法线的右手侧），洞口的视差才对
-      const o2 = at(f, f.a * s, f.b * s)
-      wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * s, -f.v[1] * 2 * f.b * s, 2 * f.b, y)
-      w.face = w.gableFace | WIN
-    }
+    if (w.gableWin) gableUv(w, f, f.a * s, s, y)
     const o3 = P(f.a * s, 0, y)
     for (let i = 0; i < ts.length - 1; i++) w.triOut(o3, P(f.a * s, ts[i + 1], tb(ts[i + 1])), P(f.a * s, ts[i], tb(ts[i])), h3(f.u, s))
   }
@@ -1024,12 +950,7 @@ export function halfHip(w: Writer, f: Frame, y: number, k: number, o: number, ro
   for (const s of [-1, 1]) {
     w.c = wall
     w.face = w.gableFace
-    if (w.gableWin) {
-      w.style = w.gableStyle
-      const o2 = at(f, f.a * s, f.b * s)
-      wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * s, -f.v[1] * 2 * f.b * s, 2 * f.b, y)
-      w.face = w.gableFace | WIN
-    }
+    if (w.gableWin) gableUv(w, f, f.a * s, s, y)
     const X = f.a * s
     const out = h3(f.u, s)
     w.quadOut(P(X, -f.b, y), P(X, f.b, y), P(X, f.b, Math.max(y, yw)), P(X, -f.b, Math.max(y, yw)), out)
@@ -1071,12 +992,7 @@ export function gableWall(w: Writer, f: Frame, e: number, pts: readonly (readonl
     w.c = wall
     w.face = w.gableFace
     if (Math.abs(h1 - h0) > 1e-3) {
-      if (w.gableWin) {
-        w.style = w.gableStyle
-        const o2 = at(f, X1, f.b * e)
-        wallUv(w, o2[0], o2[1], -f.v[0] * 2 * f.b * e, -f.v[1] * 2 * f.b * e, 2 * f.b, yWin)
-        w.face = w.gableFace | WIN
-      }
+      if (w.gableWin) gableUv(w, f, X1, e, yWin)
       w.quadOut(P(X1, -t0, h0), P(X1, t0, h0), P(X1, t1, h1), P(X1, -t1, h1), o1)
       w.uvOf = null
       w.style = style
@@ -1088,8 +1004,6 @@ export function gableWall(w: Writer, f: Frame, e: number, pts: readonly (readonl
       for (const s of [-1, 1]) {
         const mt = ((t0 + t1) / 2) * s
         const ha = Math.abs(t0 - t1) / 2 + capO
-        w.c = capCol
-        w.face = MAT.plain
         coping(mt, ha, h0, capCol)
       }
       continue
@@ -1104,10 +1018,12 @@ export function gableWall(w: Writer, f: Frame, e: number, pts: readonly (readonl
   // 顶上的平台（中线两侧不收到一点时）
   const [tt, ht] = pts[pts.length - 1]
   if (tt > 0.02) {
-    w.c = capCol ?? wall
-    w.face = capCol ? MAT.plain : w.gableFace
     if (capCol) coping(0, tt + capO, ht, capCol)
-    else cap(w, rectOf({ c: at(f, (X0 + X1) / 2, 0), u: f.v, v: f.u, a: tt, b: d / 2 }), ht)
+    else {
+      w.c = wall
+      w.face = w.gableFace
+      cap(w, rectOf({ c: at(f, (X0 + X1) / 2, 0), u: f.v, v: f.u, a: tt, b: d / 2 }), ht)
+    }
   }
   w.c = wall
 }

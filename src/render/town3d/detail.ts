@@ -9,6 +9,7 @@
  * 开间、窗洞尺寸、按户的随机取值与 buildingShader.ts 一致：改一处要同步改另一处
  */
 import type { P } from '../../settlement/geom'
+import { MAT, STYLE } from './materials'
 
 type V3 = readonly [number, number, number]
 type RGB = readonly [number, number, number]
@@ -56,15 +57,18 @@ export function hash12(x: number, y: number): number {
   return fract((a + b) * c)
 }
 
+/** 立面的着色器族：0 西式、1 东方、2 和式、3 伊斯兰 */
+export type Facade3D = 0 | 1 | 2 | 3
+
 export class DetailSink {
   private n = 0
   private f = new Float32Array(DET_F * 4096)
   private q = new Int16Array(DET_Q * 4096)
   private b = new Uint8Array(DET_B * 4096)
   private shape = new Uint8Array(4096)
-  /** 立面的着色器族（0 西式、1 东方、2 和式、3 伊斯兰）与层高 */
+  /** 立面的着色器族与层高 */
   constructor(
-    readonly facade: number,
+    readonly facade: Facade3D,
     readonly storey: number,
   ) {}
 
@@ -175,11 +179,26 @@ export class DetailSink {
     const f = new Float32Array(n * DET_F)
     const q = new Int16Array(n * DET_Q)
     const b = new Uint8Array(n * DET_B)
+    // 几百万件逐个搬：整数的两段按 32 位一搬
+    const QW = DET_Q / 2
+    const BW = DET_B / 4
+    const f0 = this.f
+    const qw0 = new Int32Array(this.q.buffer)
+    const bw0 = new Int32Array(this.b.buffer)
+    const qw = new Int32Array(q.buffer)
+    const bw = new Int32Array(b.buffer)
     for (let s = 0; s < n; s++) {
       const i = start[key[s]]++
-      for (let k = 0; k < DET_F; k++) f[i * DET_F + k] = this.f[s * DET_F + k]
-      for (let k = 0; k < DET_Q; k++) q[i * DET_Q + k] = this.q[s * DET_Q + k]
-      for (let k = 0; k < DET_B; k++) b[i * DET_B + k] = this.b[s * DET_B + k]
+      const fi = i * DET_F
+      const fs = s * DET_F
+      f[fi] = f0[fs]
+      f[fi + 1] = f0[fs + 1]
+      f[fi + 2] = f0[fs + 2]
+      f[fi + 3] = f0[fs + 3]
+      f[fi + 4] = f0[fs + 4]
+      f[fi + 5] = f0[fs + 5]
+      for (let k = 0; k < QW; k++) qw[i * QW + k] = qw0[s * QW + k]
+      for (let k = 0; k < BW; k++) bw[i * BW + k] = bw0[s * BW + k]
       // 件的长向可能伸出中心：按最长的半尺寸放宽
       const r = Math.max(q[i * DET_Q + 4], q[i * DET_Q + 5], q[i * DET_Q + 6]) / HALF_UNIT
       const box = cells[cellOf[Math.floor(key[s] / LEVELS)]].box
@@ -212,16 +231,13 @@ const UP: V3 = [0, 1, 0]
 const STONE = lin(0.6, 0.58, 0.52)
 const SILL = lin(0.62, 0.6, 0.55)
 
-/** 屋面材质（MAT）→ 瓦垄（沿坡）或叠边（沿檐） */
-const TILE = { clay: 1, kawara: 2, slate: 9, thatch: 14, shingle: 25 }
-
 /**
  * 一块平的屋面（凸四边形，可退化成三角形）：筒瓦、弧瓦每垄一条顺坡的半圆筒；石板瓦、木瓦一层层微微翘起的板
  */
 export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
   const D = w.detail!
-  const rib = mat === TILE.clay || mat === TILE.kawara
-  if (!rib && mat !== TILE.slate && mat !== TILE.shingle) return
+  const rib = mat === MAT.tile || mat === MAT.tileEast
+  if (!rib && mat !== MAT.slate && mat !== MAT.shingle) return
   const [a, b, c, d] = quad
   // 法线：两条对角线的叉积，朝上
   const ux = c[0] - a[0]
@@ -273,7 +289,7 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
     return hi - lo > 0.12 ? [lo, hi] : null
   }
   if (rib) {
-    const clay = mat === TILE.clay
+    const clay = mat === MAT.tile
     const tw = clay ? 0.24 : 0.3
     const r = clay ? 0.108 : 0.072
     const h = clay ? 0.045 : 0.075
@@ -291,7 +307,7 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
     return
   }
   // 叠边：每层按坡面量 0.4 / 0.32 米，下沿翘起
-  const slate = mat === TILE.slate
+  const slate = mat === MAT.slate
   const rh = slate ? 0.4 : 0.32
   const step = rh * ny
   const lift = slate ? 0.028 : 0.032
@@ -317,7 +333,7 @@ export function ridgeDetail(w: Host, a: V3, b: V3, r: number, col: RGB, mat: num
   const X: V3 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L, (b[2] - a[2]) / L]
   const h = Math.hypot(X[0], X[2]) || 1
   const Y: V3 = [(-X[0] * X[1]) / h, h, (-X[2] * X[1]) / h]
-  if (mat === TILE.thatch) {
+  if (mat === MAT.thatch) {
     D.add(SHAPE.roll, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 0.08, (a[2] + b[2]) / 2, X, Y, L / 2, 0.24, 0.34, mul(col, 0.95), GRAIN.straw, 240, w)
     const n = Math.max(2, Math.round(L / 1.3))
     const Z: V3 = [-X[2] / h, 0, X[0] / h]
@@ -395,7 +411,8 @@ function timberWood(seed: number): RGB {
 export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0: number, y1: number, mat: number, style: number, win: boolean, door: boolean) {
   const D = w.detail!
   const cu = D.facade
-  if (L < 1 || y1 - y0 < 1 || (!win && !door && style !== 7 && style !== 8 && style !== 15)) return
+  // 斗拱层的样式位是层高，不是 STYLE（见 mesh.ts 的 bracketBand）
+  if (mat === MAT.dougong || L < 1 || y1 - y0 < 1 || (!win && !door && style !== STYLE.arcade && style !== STYLE.lattice && style !== STYLE.tiers)) return
   const T: V3 = [dx / L, 0, dz / L]
   // 外法线（与 mesh.ts 的 walls 一致）
   const N: V3 = [-T[2], 0, T[0]]
@@ -406,16 +423,16 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
   const lo = y0 - yb
   const storey = D.storey
   const c = w.c
-  const masonry = mat === 0 || mat === 4 || mat === 5 || mat === 27
+  const masonry = mat === MAT.plain || mat === MAT.stone || mat === MAT.brick || mat === MAT.adobe
   const pick = (k: number) => hash12(seed * 19 + 1.7, k)
   const ground = lo < 0.3
 
   // —— 按开间立柱的几种立面 ——
-  if (style === 7 || style === 15 || style === 8) {
-    const bay = style === 8 ? (cu < 2 ? 3.9 : 2.9) : cu > 2 ? 3.3 : 2.9
+  if (style === STYLE.arcade || style === STYLE.tiers || style === STYLE.lattice) {
+    const bay = style === STYLE.lattice ? (cu < 2 ? 3.9 : 2.9) : cu > 2 ? 3.3 : 2.9
     const nb = Math.max(1, Math.floor(L / bay + 0.35))
     const bw = L / nb
-    if (style === 8) {
+    if (style === STYLE.lattice) {
       const east = cu < 2
       // 朱漆与否的判断同着色器（线性色的红超过绿的四倍）
       const lacq = Math.pow(c[0] / Math.max(1, c[1]), 2.2) > 4
@@ -432,8 +449,8 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
       return
     }
     // 拱廊：开间之间的壁柱，连同柱头与柱础；叠层的每层一道线脚
-    const tier = style === 15 ? 4.6 : H
-    const tiers = style === 15 ? Math.max(1, Math.floor(H / 4.6 + 0.25)) : 1
+    const tier = style === STYLE.tiers ? 4.6 : H
+    const tiers = style === STYLE.tiers ? Math.max(1, Math.floor(H / 4.6 + 0.25)) : 1
     const pc = mul(c, 1.06)
     for (let k = 0; k < tiers; k++) {
       const b0 = Math.max(lo, k * tier)
@@ -448,14 +465,13 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
     }
     return
   }
-  if (style === 3) {
+  if (style === STYLE.lancet) {
     // 长窗的石窗台与墙顶的线脚
-    const nb = Math.max(1, Math.floor(L / 4.4 + 0.35))
     on(w, W, SHAPE.box, L / 2, H - 0.16, L / 2, 0.15, 0.14, mul(c, 1.06), GRAIN.stone, 260)
-    if (nb && ground) on(w, W, SHAPE.box, L / 2, 0.4, L / 2, 0.42, 0.1, mul(c, 0.94), GRAIN.stone, 240)
+    if (ground) on(w, W, SHAPE.box, L / 2, 0.4, L / 2, 0.42, 0.1, mul(c, 0.94), GRAIN.stone, 240)
     return
   }
-  if (style === 13) {
+  if (style === STYLE.koshi) {
     // 町家的格子：底层每开间的柱、鸭居与一根根格棂
     const nb = Math.max(1, Math.floor(L / 1.82 + 0.35))
     const bw = L / nb
@@ -474,23 +490,23 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
     if (win && H > storey + 1.2) on(w, W, SHAPE.box, L / 2, storey + Math.min(1.35, (H - storey) * 0.5) - 0.5, L / 2 - 0.2, 0.05, 0.08, mul(c, 0.95), GRAIN.plain, 120)
     return
   }
-  if (style !== 0 && style !== 2 && style !== 11) return
+  if (style !== STYLE.house && style !== STYLE.shop && style !== STYLE.upper) return
 
-  const bay = [2.5, 3, 1.82, 3.4][cu] ?? 2.5
+  const bay = [2.5, 3, 1.82, 3.4][cu]
   const nb = Math.max(1, Math.floor(L / bay + 0.35))
   const bw = L / nb
   const dr = door && ground ? Math.floor(nb * 0.5) : -1
-  const shop = style === 2 && ground
-  const doorHalf = [0.58, 0.8, 0.8, 0.55][cu] ?? 0.6
+  const shop = style === STYLE.shop && ground
+  const doorHalf = [0.58, 0.8, 0.8, 0.55][cu]
 
   // 最高一排窗的窗顶到墙顶的余地：放得下才加檐下的线脚（屋面在墙线处与墙顶齐平，线脚要让开板厚）
   const headY = [2.25, 2.15, 2.1, 2.37][cu] + 0.16
   let clear = H - lo
   for (let k = 0; k * storey < H; k++) if (k * storey + headY + 0.14 < H) clear = H - k * storey - headY
   // —— 勒脚：绕开门洞 ——
-  if (ground && !shop && (cu < 2 || cu === 3 || mat === 4)) {
+  if (ground && !shop && (cu < 2 || cu === 3 || mat === MAT.stone)) {
     const ph = cu === 1 ? 0.3 : 0.24
-    const pc = cu === 3 ? mul(c, 0.86) : mat === 4 || mat === 5 ? mul(c, 0.82) : lin(0.36, 0.34, 0.3)
+    const pc = cu === 3 ? mul(c, 0.86) : mat === MAT.stone || mat === MAT.brick ? mul(c, 0.82) : lin(0.36, 0.34, 0.3)
     const piece = (x0: number, x1: number) => {
       if (x1 - x0 > 0.15) on(w, W, SHAPE.box, (x0 + x1) / 2, ph - 0.2, (x1 - x0) / 2, ph + 0.2, 0.07, pc, GRAIN.stone, 230)
     }
@@ -502,7 +518,7 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
   }
   // —— 木骨架、穿斗、真壁的柱与梁 ——
   const y00 = Math.max(0, lo)
-  if (mat === 6 && cu === 0) {
+  if (mat === MAT.timber && cu === 0) {
     const wood = timberWood(seed)
     const from = Math.max(storey, lo)
     const top = Math.floor((H + 0.2) / storey)
@@ -515,24 +531,24 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
         for (let i = 0; i < n; i++) on(w, W, SHAPE.box, ((i + 0.5) * L) / n, lo + 0.02, 0.07, 0.09, 0.14, wood, GRAIN.wood, 110)
       }
     }
-  } else if (mat === 32) {
+  } else if (mat === MAT.frame) {
     const wood = lin(0.13, 0.075, 0.045)
     for (let i = 0; i <= nb * 3; i++) post(w, W, SHAPE.box, Math.min(L - 0.07, Math.max(0.07, (i * bw) / 3)), y00, H - 0.16, 0.065, 0.045, wood, GRAIN.wood, 200)
-  } else if (mat === 7) {
+  } else if (mat === MAT.wa) {
     const wood = lin(0.16, 0.11, 0.075)
     for (let i = 0; i <= nb; i++) post(w, W, SHAPE.box, Math.min(L - 0.08, Math.max(0.08, i * bw)), y00, H - 0.16, 0.075, 0.045, wood, GRAIN.wood, 210)
     for (let k = 0; k * storey < H - 1; k++) if ((k + 1) * storey - 0.35 < H && (k + 1) * storey - 0.35 > y00) on(w, W, SHAPE.box, L / 2, (k + 1) * storey - 0.35, L / 2, 0.065, 0.06, wood, GRAIN.wood, 200)
   } else if (masonry) {
     if (cu === 0) {
       // 檐下的飞檐、层间的线脚、墙角的隅石
-      const trim = mat === 5 ? mul(c, 1.12) : mat === 4 ? mul(c, 1.08) : pick(1) > 0.5 ? STONE : mul(c, 1.06)
+      const trim = mat === MAT.brick ? mul(c, 1.12) : mat === MAT.stone ? mul(c, 1.08) : pick(1) > 0.5 ? STONE : mul(c, 1.06)
       if (clear > 0.7) {
         on(w, W, SHAPE.box, L / 2, H - 0.5, L / 2, 0.1, 0.11, trim, GRAIN.stone, 260)
         on(w, W, SHAPE.box, L / 2, H - 0.65, L / 2, 0.05, 0.055, trim, GRAIN.stone, 150)
       }
       if (pick(2) > 0.4) for (let k = 1; k * storey < H - 1.6; k++) if (k * storey > lo + 0.3) on(w, W, SHAPE.box, L / 2, k * storey + 0.02, L / 2, 0.075, 0.06, trim, GRAIN.stone, 230)
       if (pick(3) > 0.5 && ground) {
-        const q = mat === 5 || mat === 0 ? STONE : mul(c, 1.1)
+        const q = mat === MAT.brick || mat === MAT.plain ? STONE : mul(c, 1.1)
         const n = Math.floor((H - 0.75) / 0.44)
         for (let i = 0; i < n; i++)
           for (const e of [0, 1]) {
@@ -549,7 +565,7 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
     } else if (cu === 3) {
       on(w, W, SHAPE.box, L / 2, H - 0.06, L / 2, 0.08, 0.06, mul(c, 1.06), GRAIN.plain, 230)
       // 土坯房伸出墙外的木梁头
-      if (mat === 27 && pick(4) > 0.35) {
+      if (mat === MAT.adobe && pick(4) > 0.35) {
         const n = Math.max(2, Math.round(L / 0.85))
         const wood: RGB = [106, 82, 58]
         for (let i = 0; i < n; i++) on(w, W, SHAPE.box, ((i + 0.5) * L) / n, H - 0.42, 0.06, 0.06, 0.3, wood, GRAIN.wood, 170)
@@ -560,7 +576,7 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
   // —— 门 ——
   if (dr >= 0 && !shop) {
     const x = (dr + 0.5) * bw
-    const dh = ([1.18, 1.12, 1.12, 1.2][cu] ?? 1.18) * 2
+    const dh = [1.18, 1.12, 1.12, 1.2][cu] * 2
     if (bw > doorHalf * 2 + 0.3 && H > dh + 0.4) {
       const fc = cu === 0 ? lin(0.55, 0.5, 0.43) : cu === 3 ? STONE : lin(0.12, 0.08, 0.05)
       const g = cu === 0 || cu === 3 ? GRAIN.stone : GRAIN.wood
@@ -605,7 +621,7 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
   const floors = Math.ceil(H / storey)
   for (let k = 0; k < floors; k++) {
     const gr = k === 0
-    if (gr && (cu === 3 || style === 11)) continue
+    if (gr && (cu === 3 || style === STYLE.upper)) continue
     if (gr && shop) continue
     let hw: number
     let hh: number
@@ -619,14 +635,14 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
     if (bw <= hw * 2 + 0.5 || cy + hh + 0.3 >= H - k * storey) continue
     const y = k * storey + cy
     if (y - hh < lo) continue
-    const arch = cu === 3 || (cu === 0 && (mat === 4 || mat === 5) && wv > 0.3 && wv < 0.8)
+    const arch = cu === 3 || (cu === 0 && (mat === MAT.stone || mat === MAT.brick) && wv > 0.3 && wv < 0.8)
     for (let i = 0; i < nb; i++) {
       if (gr && i === dr) continue
       const x = (i + 0.5) * bw
       if (cu === 0) {
         on(w, W, SHAPE.box, x, y - hh - 0.045, hw + 0.1, 0.05, 0.13, SILL, GRAIN.stone, 170)
-        if (mat !== 6 && !arch) on(w, W, SHAPE.box, x, y + hh + 0.08, hw + 0.11, 0.08, 0.075, STONE, GRAIN.stone, 170)
-        const sh = hash12(seed, 2.3) > 0.45 && mat !== 4 && !arch && hw < 0.6
+        if (mat !== MAT.timber && !arch) on(w, W, SHAPE.box, x, y + hh + 0.08, hw + 0.11, 0.08, 0.075, STONE, GRAIN.stone, 170)
+        const sh = hash12(seed, 2.3) > 0.45 && mat !== MAT.stone && !arch && hw < 0.6
         if (sh) {
           for (const s of [-1, 1]) {
             // 略微敞开一点的百叶：外侧离墙远些
@@ -638,7 +654,7 @@ export function wallDetail(w: Host, a: P, dx: number, dz: number, L: number, y0:
             const px = x + s * (hw + 0.02 + hw / 2)
             D.add(SHAPE.box, W.ax + T[0] * px + N[0] * (0.03 + (hw / 2) * t), yb + y, W.az + T[2] * px + N[2] * (0.03 + (hw / 2) * t), u, [n[0] / l, 0, n[2] / l], hw / 2, 0.022, hh, shC, GRAIN.louver, 190, w)
           }
-        } else if (!arch && mat !== 6) for (const s of [-1, 1]) post(w, W, SHAPE.box, x + s * (hw + 0.045), y - hh, y + hh, 0.05, 0.05, STONE, GRAIN.stone, 130)
+        } else if (!arch && mat !== MAT.timber) for (const s of [-1, 1]) post(w, W, SHAPE.box, x + s * (hw + 0.045), y - hh, y + hh, 0.05, 0.05, STONE, GRAIN.stone, 130)
         // 窗台上的花箱
         if (!gr && pick(6) > 0.62 && hash12(seed * 53 + i, k) > 0.35) {
           on(w, W, SHAPE.box, x, y - hh + 0.06, hw * 0.92, 0.075, 0.24, lin(0.2, 0.12, 0.08), GRAIN.wood, 130)

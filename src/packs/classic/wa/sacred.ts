@@ -160,9 +160,9 @@ function umiTorii(ctx: Ctx): boolean {
     const cp = checkpoint(ctx)
     clear(ctx, land)
     // 水上的殿先落地，再铺桩基上的平台（前面已查过不碰路、墙与别的东西；几块平台彼此相连）
-    placeWet(ctx, box(F, -20, -12, -5, 5), 'hall', { role: '拜殿（水上）' })
-    placeWet(ctx, box(F, -12, -4, -3.5, 3.5), 'hall', { role: '币殿（水上）' })
-    for (const b of [-21.5, 21.5]) placeWet(ctx, box(F, -12, -4, b - 2, b + 2), 'hall', { role: '回廊（水上）' })
+    placeWet(ctx, box(F, -20, -12, -5, 5), 'hall', { role: '拜殿（水上）', part: 'umi.haiden' })
+    placeWet(ctx, box(F, -12, -4, -3.5, 3.5), 'hall', { role: '币殿（水上）', part: 'umi.heiden' })
+    for (const b of [-21.5, 21.5]) placeWet(ctx, box(F, -12, -4, b - 2, b + 2), 'hall', { role: '回廊（水上）', part: 'umi.kairo' })
     for (const p of deck) ctx.out.piers.push(p)
     for (const p of deck) ctx.occ.add(p)
     const honden = box(F, 8, 17, -5, 5)

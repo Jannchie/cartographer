@@ -5,12 +5,15 @@
  * 城墙沿墙圈的实心段连成一段段"墙段"（城门处、临水处断开），每段按几米一站放样截面：
  * 转角斜接，墙顶随地形起伏，墙脚埋入地下，不留缝。墙圈统一成"左手法线朝外"的走向，截面的正偏移就是城外一侧。
  */
-import { pointInPoly, signedArea, type P } from '../../settlement/geom'
+import { addTo } from '../../gen/util'
+import { signedArea, type P } from '../../settlement/geom'
 import type { Settlement, Wall } from '../../settlement/types'
 import { MAT, hip, mixRGB, shade, type Frame, type RGB } from './mesh'
 import { STONE, TILE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx, type Height } from './shared'
 import { LO, archFace, archOutline, axUV, beam, box, cbox, crenels, hash, l3, lp, placeArch, pyramid, ringUnder, stationsOf, sweep, wallTube, vault, type Ax, type Station } from './worksMesh'
 import { gate } from './gates'
+import { mid } from './groups'
+import { wardAt } from './uses'
 import type { TownKit } from './kits'
 
 /** 构筑物的上下文：在建筑的上下文之外，另带聚落本身、到水距离与路网查询 */
@@ -22,47 +25,58 @@ export interface WCtx extends Ctx {
   road: (p: P, reach: number) => { d: number; q: P; width: number; dir: P } | null
 }
 
+/** 路网的一段：起点、走向向量与长度平方、包围盒 */
+interface RoadSeg {
+  a: P
+  dx: number
+  dz: number
+  L2: number
+  width: number
+  x0: number
+  x1: number
+  z0: number
+  z1: number
+}
+
 /** 路网的线段网格（查最近的路） */
 export function roadIndex(st: Settlement): WCtx['road'] {
   const cell = 24
-  const grid = new Map<number, number[]>()
-  const segs: { a: P; b: P; width: number }[] = []
+  const grid = new Map<number, RoadSeg[]>()
   for (const r of st.roads) {
     for (let i = 0; i + 1 < r.line.length; i++) {
       const a = r.line[i]
       const b = r.line[i + 1]
-      const id = segs.length
-      segs.push({ a, b, width: r.width })
-      for (let y = Math.floor(Math.min(a[1], b[1]) / cell); y <= Math.floor(Math.max(a[1], b[1]) / cell); y++)
-        for (let x = Math.floor(Math.min(a[0], b[0]) / cell); x <= Math.floor(Math.max(a[0], b[0]) / cell); x++) {
-          const k = y * 65536 + x
-          const l = grid.get(k)
-          if (l) l.push(id)
-          else grid.set(k, [id])
-        }
+      const dx = b[0] - a[0]
+      const dz = b[1] - a[1]
+      const s: RoadSeg = { a, dx, dz, L2: dx * dx + dz * dz || 1, width: r.width, x0: Math.min(a[0], b[0]), x1: Math.max(a[0], b[0]), z0: Math.min(a[1], b[1]), z1: Math.max(a[1], b[1]) }
+      for (let y = Math.floor(s.z0 / cell); y <= Math.floor(s.z1 / cell); y++)
+        for (let x = Math.floor(s.x0 / cell); x <= Math.floor(s.x1 / cell); x++) addTo(grid, y * 65536 + x, s)
     }
   }
   return (p, reach) => {
-    let best: { d: number; q: P; width: number; dir: P } | null = null
+    let best: RoadSeg | null = null
+    let bd = reach
+    let bt = 0
     const r = Math.ceil(reach / cell)
     const cx = Math.floor(p[0] / cell)
     const cy = Math.floor(p[1] / cell)
     for (let y = cy - r; y <= cy + r; y++)
       for (let x = cx - r; x <= cx + r; x++)
-        for (const id of grid.get(y * 65536 + x) ?? []) {
-          const { a, b, width } = segs[id]
-          const dx = b[0] - a[0]
-          const dz = b[1] - a[1]
-          const L2 = dx * dx + dz * dz || 1
-          const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / L2))
-          const q: P = [a[0] + dx * t, a[1] + dz * t]
-          const d = Math.hypot(p[0] - q[0], p[1] - q[1])
-          if (d <= reach && (!best || d < best.d)) {
-            const L = Math.sqrt(L2)
-            best = { d, q, width, dir: [dx / L, dz / L] }
+        for (const s of grid.get(y * 65536 + x) ?? []) {
+          // 包围盒比已找到的还远的不用算
+          if (p[0] < s.x0 - bd || p[0] > s.x1 + bd || p[1] < s.z0 - bd || p[1] > s.z1 + bd) continue
+          const t = Math.max(0, Math.min(1, ((p[0] - s.a[0]) * s.dx + (p[1] - s.a[1]) * s.dz) / s.L2))
+          const d = Math.hypot(p[0] - (s.a[0] + s.dx * t), p[1] - (s.a[1] + s.dz * t))
+          if (best ? d < bd : d <= reach) {
+            best = s
+            bd = d
+            bt = t
           }
         }
-    return best
+    if (!best) return null
+    const { a, dx, dz, L2, width } = best
+    const L = Math.sqrt(L2)
+    return { d: bd, q: [a[0] + dx * bt, a[1] + dz * bt], width, dir: [dx / L, dz / L] }
   }
 }
 
@@ -582,16 +596,17 @@ function tower(c: WCtx, look: WallLook, f: Ax, R: number, roofed: boolean) {
 /** 院墙的种类：按文明的沙盘套件（FenceKit.kind）、所在片区与院子大小 */
 type FenceKind = 'kerb' | 'stone' | 'tiled' | 'plaster' | 'tall' | 'hedge' | 'rail'
 
-/** 自带门殿的院子：山门、中门、院门与鸟居的平面（部件名的末段标明它是门），墙在它们那里断开 */
-const GATE_PART = /(^|\.)(gate|sanmon|mon)$/
+/** 部件是不是院落的门（部件名为 gate，或 族.gate[.式样]，见 Building.part） */
+const isGate = (part = '') => part === 'gate' || part.split('.')[1] === 'gate'
+/** 自带门殿的院子：山门、中门、院门与鸟居的平面，墙在它们那里断开 */
 const gateHouses = new WeakMap<Settlement, { c: P; r: number; poly: P[] }[]>()
 function gatesOf(st: Settlement) {
   let l = gateHouses.get(st)
   if (!l) {
     l = st.buildings
-      .filter((b) => b.kind === 'torii' || (b.part && GATE_PART.test(b.part)))
+      .filter((b) => b.kind === 'torii' || isGate(b.part))
       .map((b) => {
-        const c: P = [b.poly.reduce((s, p) => s + p[0], 0) / b.poly.length, b.poly.reduce((s, p) => s + p[1], 0) / b.poly.length]
+        const c = mid(b.poly)
         return { c, r: Math.max(...b.poly.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]))), poly: b.poly }
       })
     gateHouses.set(st, l)
@@ -633,14 +648,7 @@ export function enclosure(c: WCtx, ring: P[]) {
   for (let i = 0; i < n; i++) longest = Math.max(longest, Math.hypot(loop[(i + 1) % n][0] - loop[i][0], loop[(i + 1) % n][1] - loop[i][1]))
   const wid = areaOf / (longest || 1)
   // 所在的片区
-  let ward = undefined as Settlement['wards'][number] | undefined
-  for (const wd of st.wards) {
-    if (pointInPoly([cx, cz], wd.poly)) {
-      ward = wd
-      break
-    }
-  }
-  const wt = ward?.type
+  const wt = wardAt(st, [cx, cz])?.type
   let kind: FenceKind
   if (areaOf < 70 || wid < 4.5) kind = 'kerb'
   else if (fence.kind) kind = fence.kind

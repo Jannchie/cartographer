@@ -2,42 +2,37 @@
  * 西式的公共建筑：按用途分形制——行会大厅（底层拱廊、阶梯山墙、钟亭）、市场的厅、交易所的叠层敞廊、酒馆（前院外廊、连排小山墙）、
  * 大学（石砌、长窗、门楼）、医院（大坡顶上成排的老虎窗）、兵营、酒庄；没有用途的按尺寸给一座厅堂。纯函数，在 Worker 中运行
  */
-import type { P } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, at, block, crenels, flat, gable, gableWall, grow, halfHip, hip, rectOf, shade, sub, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { DOOR, MAT, STYLE, WIN, block, crenels, flat, gable, gableWall, grow, halfHip, hip, rectOf, shade, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { chimney, dormer, hashOf, type Site } from '../../../../render/town3d/kit'
 import { edgeFacing } from '../../../../render/town3d/groups'
 import { cupola, edgeFrame, gallery, oriel, scrolled, sign, stepped } from '../../../../render/town3d/parts'
 import { ROOF, STONE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx } from '../../../../render/town3d/shared'
-import { dialect, skin } from './look'
+import { COPING, dialect, fleche, infillOf, skin } from './look'
 
-/** 屋脊上的小尖塔（与教堂共用，见 buildings.ts） */
-type Fleche = (c: Ctx, p: P, y: number, r: number, roof: RGB) => void
-const COPING = hex('#b9b0a0')
-
-export function hall(c: Ctx, s: Site, fleche: Fleche) {
+export function hall(c: Ctx, s: Site) {
   const { f, use } = s
   switch (use.mark) {
     case 'guild':
-      return guild(c, s, fleche)
+      return guild(c, s)
     case 'exchange':
       return exchange(c, s)
     case 'tavern':
       return tavern(c, s)
     case 'school':
-      return college(c, s, fleche)
+      return college(c, s)
     case 'hospital':
-      return hospital(c, s, fleche)
+      return hospital(c, s)
     case 'barracks':
       return barracks(c, s)
     case 'winery':
       return winery(c, s)
   }
-  if ((use.ward === 'market' || use.ward === 'plaza') && f.a > 4) return guild(c, s, fleche)
-  plain(c, s, fleche)
+  if ((use.ward === 'market' || use.ward === 'plaza') && f.a > 4) return guild(c, s)
+  plain(c, s)
 }
 
 /** 一般的厅：石砌或砖砌的一两层，四坡、半截四坡或带山墙的两坡 */
-function plain(c: Ctx, s: Site, fleche: Fleche) {
+function plain(c: Ctx, s: Site) {
   const { w } = c
   const { storey } = c.kit
   const { b, f, fac, g1, base, tone, t2 } = s
@@ -68,12 +63,12 @@ function plain(c: Ctx, s: Site, fleche: Fleche) {
 
 function dormers(c: Ctx, f: Frame, top: number, k: number, wall: RGB, wm: number, roof: RGB, n: number, hw = 0.62) {
   const { w } = c
-  w.face = wm === MAT.timber || wm === MAT.clap ? MAT.plaster : wm
+  w.face = infillOf(wm)
   for (const sg of [-1, 1]) for (let i = 0; i < n; i++) dormer(w, f, f.a * (n === 1 ? 0 : -0.68 + (1.36 * i) / (n - 1)), sg, top, k, wall, roof, hw)
 }
 
 /** 行会大厅、市场的厅：底层一圈敞开的拱廊，楼上是大厅的高窗；两端阶梯或涡卷山墙，脊上一座钟亭 */
-function guild(c: Ctx, s: Site, fleche: Fleche) {
+function guild(c: Ctx, s: Site) {
   const { w } = c
   const { storey } = c.kit
   const { b, f, fac, g1, base, tone } = s
@@ -83,9 +78,10 @@ function guild(c: Ctx, s: Site, fleche: Fleche) {
   const y1 = g1 + 4.2
   const top = y1 + storey * (big ? 1.9 : 1.35)
   const k = D.south ? 0.45 : 1.05
-  w.c = shade(sk.wall, 1.04)
-  w.face = (sk.wm === MAT.brick ? MAT.stone : sk.wm) | WIN
-  if (w.face === (MAT.stone | WIN) && sk.wm === MAT.brick) w.c = COPING
+  // 砖砌的大厅底层用石
+  const brick = sk.wm === MAT.brick
+  w.c = brick ? COPING : shade(sk.wall, 1.04)
+  w.face = (brick ? MAT.stone : sk.wm) | WIN
   w.style = STYLE.arcade
   walls(w, b.poly, base, y1)
   w.style = 0
@@ -168,7 +164,7 @@ function tavern(c: Ctx, s: Site) {
       const x = f.a * (-0.66 + (1.32 * i) / (n - 1))
       w.gableWin = true
       w.gableStyle = STYLE.attic
-      gable(w, { c: at(f, x, (sg * f.b) / 2), u: f.v, v: [-f.u[0], -f.u[1]], a: f.b / 2, b: wc }, top, Math.min(1.1, (f.b * k * 0.9) / wc), 0.3, sk.roof, sk.wall)
+      gable(w, turned(sub(f, x, (sg * f.b) / 2, wc, f.b / 2)), top, Math.min(1.1, (f.b * k * 0.9) / wc), 0.3, sk.roof, sk.wall)
     }
     w.gableWin = false
   }
@@ -182,7 +178,7 @@ function tavern(c: Ctx, s: Site) {
 }
 
 /** 大学的一翼：石墙、一排尖拱长窗，陡石板顶；临街的一翼当中是带墙垛的门楼 */
-function college(c: Ctx, s: Site, fleche: Fleche) {
+function college(c: Ctx, s: Site) {
   const { w } = c
   const { b, f, g1, base, tone, t3 } = s
   const sk = skin(c, use(tone), { stone: 5, brick: 2 }, dialect(c.town).south ? undefined : { slate: 6, clay: 1.5 })
@@ -235,7 +231,7 @@ function college(c: Ctx, s: Site, fleche: Fleche) {
 const use = (t: number) => Math.floor(t * 3) / 3 + 0.11
 
 /** 医院的病房大厅：矮墙、极大的坡顶，两排老虎窗，当中一座小尖塔 */
-function hospital(c: Ctx, s: Site, fleche: Fleche) {
+function hospital(c: Ctx, s: Site) {
   const { w } = c
   const { storey } = c.kit
   const { b, f, fac, g1, base, tone } = s
@@ -284,7 +280,7 @@ function winery(c: Ctx, s: Site) {
   w.style = STYLE.arcade
   walls(w, b.poly, base, y1)
   w.style = 0
-  const face = sk.wm === MAT.timber ? MAT.plaster : sk.wm
+  const face = infillOf(sk.wm)
   w.c = sk.wall
   w.face = face | WIN
   walls(w, b.poly, y1, top, { win: fac.win, door: -1 })

@@ -5,7 +5,7 @@
  */
 import { clamp } from '../../../../gen/util'
 import type { P } from '../../../../settlement/geom'
-import { DOOR, MAT, STYLE, WIN, at, block, frameOf, gable, gableWall, halfHip, hip, irimoya, rectOf, ridgeBar, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { DOOR, MAT, STYLE, WIN, at, block, faceTo, frameOf, gable, gableWall, halfHip, hip, irimoya, rectOf, ridgeBar, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { hashOf, pent, type Site } from '../../../../render/town3d/kit'
 import { banner, edgeFrame, gallery, split, stack } from '../../../../render/town3d/parts'
 import { edgeFacing } from '../../../../render/town3d/groups'
@@ -267,10 +267,8 @@ function courtyard(c: Ctx, s: Site, L: Look, top: number) {
     const q = b.poly[(fac.door + 1) % b.poly.length]
     n = [(p[0] + q[0]) / 2 - f.c[0], (p[1] + q[1]) / 2 - f.c[1]]
   }
-  const alongV = Math.abs(n[0] * f.v[0] + n[1] * f.v[1]) >= Math.abs(n[0] * f.u[0] + n[1] * f.u[1])
-  // F：u 横向，v 指向正面（保持左右手系：转 90° 或 180°）
-  let F: Frame = alongV ? f : turned(f)
-  if (n[0] * F.v[0] + n[1] * F.v[1] < 0) F = { ...F, u: [-F.u[0], -F.u[1]], v: [-F.v[0], -F.v[1]] }
+  // F：u 横向，v 指向正面
+  const F = faceTo(f, n)
   const A = F.a
   const B = F.b
   const d = clamp(Math.min(A, B) * 0.34, 3.6, 7.5)

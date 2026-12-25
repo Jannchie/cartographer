@@ -6,7 +6,7 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid } from '../../../../settlement/geom'
-import { MAT, STYLE, WIN, annulus, at, block, cap, circle, crenels, gable, hip, irimoya, lathe, parapet, prism, rectOf, ridgeBar, shade, skirt, sub, taper, tent, tube, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, annulus, at, block, bracketBand, cap, circle, crenels, gable, hip, irimoya, lathe, parapet, prism, railing, rectOf, ridgeBar, shade, skirt, sub, taper, tent, tube, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
 import { house, region } from './houses'
 import { finial, hashOf, peristyle, terrace, type Site } from '../../../../render/town3d/kit'
 import { type Group } from '../../../../render/town3d/groups'
@@ -104,10 +104,7 @@ export function hallEA(c: Ctx, o: HallOpt): number {
   const dougong = (fo: Frame, fi: Frame, ya: number, yb: number) => {
     if (yb - ya < 0.2) return
     w.c = o.col
-    w.face = MAT.dougong
-    w.style = clamp(Math.round((yb - ya) / 0.15), 1, 15)
-    walls(w, rectOf(fo), ya, yb)
-    w.style = 0
+    bracketBand(w, rectOf(fo), ya, yb)
     w.c = shade(o.col, 0.45)
     w.face = MAT.plain
     annulus(w, rectOf(fo), rectOf(fi), ya, false)
@@ -190,10 +187,7 @@ function gateHall(c: Ctx, s: Site, col: RGB, roof: RGB) {
   w.style = 0
   // 檐下一道朱漆的额枋与斗拱
   w.c = LACQUER
-  w.face = MAT.dougong
-  w.style = 3
-  walls(w, rectOf(f, 0.22), top, top + 0.45)
-  w.style = 0
+  bracketBand(w, rectOf(f, 0.22), top, top + 0.45)
   w.roofFace = MAT.tileEast
   w.roofTh = 0.28
   w.soffit = MAT.rafter
@@ -230,10 +224,7 @@ function library(c: Ctx, s: Site) {
   skirt(w, f, y1, 1.2, step, y1 + 0.75, roof, 'curved', { upturn: 0.4, ribs: 0.13 })
   const t: Frame = { ...f, a: f.a - step, b: f.b - step }
   w.c = shade(LACQUER, 0.95)
-  w.face = MAT.lattice
-  const r = rectOf(t, 0.45)
-  walls(w, r, y1 + 0.5, y1 + 1.5)
-  walls(w, [...r].reverse(), y1 + 0.5, y1 + 1.5)
+  railing(w, rectOf(t, 0.45), y1 + 0.5, y1 + 1.5)
   hallEA(c, { f: t, y0: y1 + 0.6, col, wallCol, roof, roofFace: MAT.tileEast, form: 'irimoya', wallH: 3.3, k: 0.64, over: 1.5, dg: 0.55, upturn: 0.5, ribs: 0.15 })
 }
 
@@ -318,21 +309,33 @@ function hallKind(c: Ctx, s: Site, palace: boolean, role: string | undefined, fa
 
 /** 廊：两面敞开的柱廊，卷棚的小两坡顶 */
 function gallery(c: Ctx, f: Frame, base: number, g1: number, palace: boolean, tone: number) {
-  const { w } = c
   const col = palace ? PALACE_RED : LACQUER
   const roof = palace ? ROOF.glazeYellow : pick(ROOF.grey, tone)
   podium(c, f, 0.3, base, g1 + 0.3)
-  const top = g1 + 0.3 + 3
+  arcadeHall(c, f, g1 + 0.3, g1 + 0.3 + 3, col, roof, { th: 0.26, k: 0.55, over: 0.7, side: 0.4 })
+}
+
+/** 两个长边敞开成柱廊的一间，曲面的两坡顶；屋面默认筒瓦，山墙默认与柱同色 */
+export function arcadeHall(
+  c: Ctx,
+  f: Frame,
+  y0: number,
+  top: number,
+  col: RGB,
+  roof: RGB,
+  o: { th: number; k: number; over: number; side: number; roofFace?: number; gableCol?: RGB },
+) {
+  const { w } = c
   w.c = col
   w.face = MAT.hall | WIN
   w.style = STYLE.arcade
-  walls(w, rectOf(f), g1 + 0.3, top, { win: [true, false, true, false], door: -1 })
+  walls(w, rectOf(f), y0, top, { win: [true, false, true, false], door: -1 })
   w.style = 0
-  w.roofFace = MAT.tileEast
-  w.roofTh = 0.26
+  w.roofFace = o.roofFace ?? MAT.tileEast
+  w.roofTh = o.th
   w.gableFace = MAT.plaster
   w.soffit = MAT.rafter
-  gable(w, f, top, 0.55, 0.7, roof, col, 'curved', 0.4)
+  gable(w, f, top, o.k, o.over, roof, o.gableCol ?? col, 'curved', o.side)
 }
 
 /** 影壁、照壁：一堵带瓦顶的墙 */
@@ -431,20 +434,7 @@ function palaceHall(c: Ctx, s: Site, roof: RGB) {
 }
 
 /** 殿侧的廊庑：朱柱的敞廊，黄瓦的小两坡顶 */
-function flank(c: Ctx, f: Frame, y0: number, roof: RGB) {
-  const { w } = c
-  const top = y0 + 3.6
-  w.c = PALACE_RED
-  w.face = MAT.hall | WIN
-  w.style = STYLE.arcade
-  walls(w, rectOf(f), y0 - 0.1, top, { win: [true, false, true, false], door: -1 })
-  w.style = 0
-  w.roofFace = MAT.tileEast
-  w.roofTh = 0.28
-  w.gableFace = MAT.plaster
-  w.soffit = MAT.rafter
-  gable(w, f, top, 0.58, 0.9, roof, PALACE_RED, 'curved', 0.3)
-}
+const flank = (c: Ctx, f: Frame, y0: number, roof: RGB) => arcadeHall(c, f, y0 - 0.1, y0 + 3.6, PALACE_RED, roof, { th: 0.28, k: 0.58, over: 0.9, side: 0.3 })
 
 // —————————————————————— 城台上的楼（市楼、鼓楼、宫门、角楼） ——————————————————————
 
@@ -555,10 +545,7 @@ function tavern(c: Ctx, s: Site) {
     y += 3.95
     // 上一层脚下的走廊栏杆
     w.c = shade(col, 0.95)
-    w.face = MAT.lattice
-    const r = rectOf({ ...t, a: t.a - step + 0.45, b: t.b - step + 0.45 })
-    walls(w, r, y - 0.35, y + 0.55)
-    walls(w, [...r].reverse(), y - 0.35, y + 0.55)
+    railing(w, rectOf(t, 0.45 - step), y - 0.35, y + 0.55)
   }
   const t: Frame = { ...f, a: f.a - step * (n - 1), b: f.b - step * (n - 1) }
   hallEA(c, { f: t, y0: y - 0.1, col, roof, roofFace: MAT.tileEast, form: 'irimoya', wallH: 3.1, k: 0.64, over: 1.3, dg: 0, upturn: 0.45, ribs: 0.13, open: [true, true, true, true] })
@@ -595,8 +582,10 @@ export function stage(c: Ctx, s: Site, f: Frame) {
   w.roofTh = 0.28
   w.soffit = MAT.rafter
   w.gableFace = MAT.plaster
-  const r = irimoya(w, { ...f, a: Math.max(A, B), b: Math.min(A, B), ...(A < B ? { u: f.v, v: [-f.u[0], -f.u[1]] as [number, number] } : {}) }, top, 0.68, 1.5, roof, LACQUER, 'curved', { upturn: 0.8, ribs: 0.16 })
-  ridgeBar(w, A < B ? turned({ ...f, a: A, b: B }) : f, r.r, r.yr, 0.4, shade(roof, 0.78))
+  const body: Frame = { ...f, a: A, b: B }
+  const rf = A < B ? turned(body) : body
+  const r = irimoya(w, rf, top, 0.68, 1.5, roof, LACQUER, 'curved', { upturn: 0.8, ribs: 0.16 })
+  ridgeBar(w, rf, r.r, r.yr, 0.4, shade(roof, 0.78))
   for (const x of [-1, 1]) {
     w.c = hex('#b8372a')
     w.face = MAT.lamp

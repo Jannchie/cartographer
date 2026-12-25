@@ -148,28 +148,46 @@ export function ringUnder(w: Writer, c: P, r0: number, r1: number, y: number, n 
   }
 }
 
+/** 单位球面带的格点：每点 [x, y（未拉伸）, z, 法线 xyz]，按 (环, 经线) 排。同样的分法只算一次（全城的牲畜、灌木都用它） */
+const BALLS = new Map<string, Float64Array>()
+function unitBall(n: number, rings: number, la0: number, la1: number, ky: number): Float64Array {
+  const key = `${n},${rings},${la0},${la1},${ky}`
+  let u = BALLS.get(key)
+  if (u) return u
+  u = new Float64Array((rings + 1) * (n + 1) * 6)
+  for (let j = 0, k = 0; j <= rings; j++) {
+    const la = la0 + ((la1 - la0) * j) / rings
+    for (let i = 0; i <= n; i++, k += 6) {
+      const lo = (i / n) * Math.PI * 2
+      const x = Math.cos(lo) * Math.cos(la)
+      const y = Math.sin(la)
+      const z = Math.sin(lo) * Math.cos(la)
+      const l = Math.hypot(x, y / ky, z) || 1
+      u.set([x, y, z, x / l, y / ky / l, z / l], k)
+    }
+  }
+  BALLS.set(key, u)
+  return u
+}
+
 /**
  * 平滑着色的球面带：球心 c、半径 r，纬度 la0 ~ la1（弧度，0 为赤道、π/2 为顶），ky 为竖向拉伸
  */
 export function ball(w: Writer, c: V3, r: number, n = 10, rings = 4, la0 = 0, la1 = Math.PI / 2, ky = 1) {
-  const pt = (la: number, lo: number): V3 => [c[0] + Math.cos(lo) * Math.cos(la) * r, c[1] + Math.sin(la) * r * ky, c[2] + Math.sin(lo) * Math.cos(la) * r]
-  const nr = (la: number, lo: number): V3 => {
-    const x = Math.cos(lo) * Math.cos(la)
-    const y = Math.sin(la) / ky
-    const z = Math.sin(lo) * Math.cos(la)
-    const l = Math.hypot(x, y, z) || 1
-    return [x / l, y / l, z / l]
+  const u = unitBall(n, rings, la0, la1, ky)
+  const pt: V3[] = []
+  const nr: V3[] = []
+  for (let k = 0; k < u.length; k += 6) {
+    pt.push([c[0] + u[k] * r, c[1] + u[k + 1] * r * ky, c[2] + u[k + 2] * r])
+    nr.push([u[k + 3], u[k + 4], u[k + 5]])
   }
-  for (let j = 0; j < rings; j++) {
-    const l0 = la0 + ((la1 - la0) * j) / rings
-    const l1 = la0 + ((la1 - la0) * (j + 1)) / rings
+  for (let j = 0; j < rings; j++)
     for (let i = 0; i < n; i++) {
-      const b0 = (i / n) * Math.PI * 2
-      const b1 = ((i + 1) / n) * Math.PI * 2
-      w.triN(pt(l0, b0), pt(l0, b1), pt(l1, b1), nr(l0, b0), nr(l0, b1), nr(l1, b1))
-      w.triN(pt(l0, b0), pt(l1, b1), pt(l1, b0), nr(l0, b0), nr(l1, b1), nr(l1, b0))
+      const a = j * (n + 1) + i
+      const d = a + n + 1
+      w.triN(pt[a], pt[a + 1], pt[d + 1], nr[a], nr[a + 1], nr[d + 1])
+      w.triN(pt[a], pt[d + 1], pt[d], nr[a], nr[d + 1], nr[d])
     }
-  }
 }
 
 /** 四棱锥（塔尖、碑帽、雉堞的尖顶）：底面为框里的矩形，尖在中心上方 h */

@@ -2,11 +2,11 @@
  * 各文明通用的公共场所：竞技场与比武场的阶梯看台、擂台、宣讲台、露天的木戏台。
  * 看台面向场地的中心（Use.at）。套件给了自己的戏台（TownKit.stage）时用它的。纯函数，在 Worker 中运行
  */
-import { centroid, type P } from '../../settlement/geom'
+import { centroid, lerpP, type P } from '../../settlement/geom'
 import { finial, stairs, type Site } from './kit'
 import { edgeFrame } from './parts'
-import { MAT, STYLE, WIN, annulus, at, block, cap, circle, gable, leanTo, prism, rectOf, shade, sub, tent, tube, v3, walls, type Frame, type RGB, type V3 } from './mesh'
-import { STONE, TIMBER, TIMBER_DARK, hex, type Ctx } from './shared'
+import { MAT, STYLE, WIN, annulus, at, block, cap, circle, faceTo, gable, h3, leanTo, prism, rectOf, shade, sub, tent, tube, v3, walls, wallsInward, type Frame, type RGB, type V3 } from './mesh'
+import { GILT, STONE, TIMBER, TIMBER_DARK, hex, type Ctx } from './shared'
 
 const CLOTH: RGB[] = ['#9c4034', '#44617f', '#b3903f', '#5c7650'].map(hex)
 
@@ -35,19 +35,7 @@ export function venue(c: Ctx, s: Site): boolean {
 }
 
 /** 正面朝着场地中心的框：v 朝前（观众、场地），u 沿台口 */
-function facing(s: Site): Frame {
-  const { f, use } = s
-  const d: P = [use.at![0] - f.c[0], use.at![1] - f.c[1]]
-  const dv = d[0] * f.v[0] + d[1] * f.v[1]
-  const du = d[0] * f.u[0] + d[1] * f.u[1]
-  if (Math.abs(du) > Math.abs(dv)) {
-    const k = du > 0 ? 1 : -1
-    const v: P = [f.u[0] * k, f.u[1] * k]
-    return { c: f.c, u: [v[1], -v[0]], v, a: f.b, b: f.a }
-  }
-  const k = dv > 0 ? 1 : -1
-  return { ...f, u: [f.u[0] * k, f.u[1] * k], v: [f.v[0] * k, f.v[1] * k] }
-}
+const facing = ({ f, use }: Site): Frame => faceTo(f, [use.at![0] - f.c[0], use.at![1] - f.c[1]])
 
 /** 圆形竞技场的一段：外墙是叠层的拱廊，里面一级级降到场地 */
 function cavea(c: Ctx, s: Site) {
@@ -62,7 +50,6 @@ function cavea(c: Ctx, s: Site) {
   const H = Math.min(18.4, 4.6 * Math.max(2, Math.round(depth / 5)))
   const stone = shade(hex('#c3b394'), 0.94 + (Math.floor(s.tone * 5) % 3) * 0.03)
   const n = Math.max(4, Math.min(9, Math.round(depth / 1.6)))
-  const mixP = (p: P, q: P, t: number): P => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]
   // 高度按全场统一：地面高低不平时各段墙顶仍大致齐平
   const top = g1 + H
   const lo = g1 + 1.8
@@ -71,7 +58,7 @@ function cavea(c: Ctx, s: Site) {
   w.style = STYLE.tiers
   const mn: V3 = [A[0] + B[0] - C[0] - D[0], 0, A[1] + B[1] - C[1] - D[1]]
   const wallTo = (p: P, q: P, y0: number, y1: number, out: P) => {
-    walls(w, [p, q, mixP(q, [q[0] - out[0], q[1] - out[1]], 0.35), mixP(p, [p[0] - out[0], p[1] - out[1]], 0.35)], y0, y1)
+    walls(w, [p, q, lerpP(q, [q[0] - out[0], q[1] - out[1]], 0.35), lerpP(p, [p[0] - out[0], p[1] - out[1]], 0.35)], y0, y1)
   }
   const ml = Math.hypot(mn[0], mn[2]) || 1
   const out: P = [mn[0] / ml, mn[2] / ml]
@@ -80,16 +67,16 @@ function cavea(c: Ctx, s: Site) {
   w.style = 0
   w.face = MAT.stone
   w.c = shade(stone, 1.05)
-  cap(w, [A, B, mixP(B, C, 0.5 / depth), mixP(A, D, 0.5 / depth)], top + 0.9)
+  cap(w, [A, B, lerpP(B, C, 0.5 / depth), lerpP(A, D, 0.5 / depth)], top + 0.9)
   // 台阶：踏面与踢面，两端的侧墙
   for (let i = 0; i < n; i++) {
     const t0 = i / n
     const t1 = (i + 1) / n
     const y = top - ((top - lo) * i) / (n - 1)
-    const p0 = mixP(A, D, t0)
-    const q0 = mixP(B, C, t0)
-    const p1 = mixP(A, D, t1)
-    const q1 = mixP(B, C, t1)
+    const p0 = lerpP(A, D, t0)
+    const q0 = lerpP(B, C, t0)
+    const p1 = lerpP(A, D, t1)
+    const q1 = lerpP(B, C, t1)
     w.c = shade(stone, i % 2 ? 1.02 : 0.94)
     w.face = MAT.paving
     cap(w, [p0, q0, q1, p1], y)
@@ -136,11 +123,10 @@ function stand(c: Ctx, s: Site) {
     const e = f.b * 0.45
     w.quadOut(P(a0, -f.b - 0.1, roof + 0.55), P(a1, -f.b - 0.1, roof + 0.55), P(a1, e, roof - 0.02), P(a0, e, roof - 0.02), [0, 1, 0])
     w.quadOut(P(a0, -f.b - 0.1, roof + 0.51), P(a1, -f.b - 0.1, roof + 0.51), P(a1, e, roof - 0.06), P(a0, e, roof - 0.06), [0, -1, 0])
-    w.quadOut(P(a0, e, roof - 0.02), P(a1, e, roof - 0.02), P(a1, e, roof - 0.42), P(a0, e, roof - 0.42), h(f.v))
-    w.quadOut(P(a0, e - 0.02, roof - 0.02), P(a1, e - 0.02, roof - 0.02), P(a1, e - 0.02, roof - 0.42), P(a0, e - 0.02, roof - 0.42), h(f.v, -1))
+    w.quadOut(P(a0, e, roof - 0.02), P(a1, e, roof - 0.02), P(a1, e, roof - 0.42), P(a0, e, roof - 0.42), h3(f.v))
+    w.quadOut(P(a0, e - 0.02, roof - 0.02), P(a1, e - 0.02, roof - 0.02), P(a1, e - 0.02, roof - 0.42), P(a0, e - 0.02, roof - 0.42), h3(f.v, -1))
   }
 }
-const h = (p: P, k = 1): V3 => [p[0] * k, 0, p[1] * k]
 
 /** 方擂台：石包边的台子，四角的旗杆与绳栏 */
 function ring(c: Ctx, s: Site) {
@@ -188,7 +174,7 @@ function pulpit(c: Ctx, s: Site) {
   const o = circle(ct, r * 0.68, 8, Math.PI / 8)
   const i = circle(ct, r * 0.58, 8, Math.PI / 8)
   walls(w, o, y, y + 0.95)
-  walls(w, [...i].reverse(), y, y + 0.95)
+  wallsInward(w, i, y, y + 0.95)
   annulus(w, o, i, y + 0.95)
   w.c = TIMBER_DARK
   w.face = MAT.plain
@@ -196,7 +182,7 @@ function pulpit(c: Ctx, s: Site) {
   w.roofFace = MAT.metal
   w.roofTh = 0.08
   tent(w, ct, 8, Math.PI / 8, r * 0.86, y + 2.95, 0, y + 2.95 + r * 0.8, hex('#6f7f7a'))
-  finial(w, ct, y + 2.9 + r * 0.8, 0.09, 0.6, hex('#c8a040'))
+  finial(w, ct, y + 2.9 + r * 0.8, 0.09, 0.6, GILT)
 }
 
 /** 露天的木戏台：高起的台面、背墙与两侧的边屋，前面敞开，台口一道布幕 */

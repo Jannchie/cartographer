@@ -4,7 +4,7 @@
  * 一座城以一两种为主，由气候与种子定。纯函数，在 Worker 中运行
  */
 import { clamp } from '../../../../gen/util'
-import { DOOR, MAT, STYLE, WIN, at, block, dome, frameOf, gable, gableWall, halfHip, hip, irimoya, lathe, leanTo, prism, rectOf, shade, slab, sub, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { DOOR, MAT, STYLE, WIN, at, block, dome, frameOf, gable, gableWall, halfHip, hip, irimoya, lathe, leanTo, prism, rectOf, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { GRAIN, SHAPE } from '../../../../render/town3d/detail'
 import { hashOf, pent, type Site } from '../../../../render/town3d/kit'
 import { banner, coped, curtain, edgeFrame, gallery, split, stack } from '../../../../render/town3d/parts'
@@ -336,7 +336,7 @@ function yashiki(c: Ctx, s: Site) {
     for (const x of [-1.1, 1.1]) walls(w, rectOf(sub(e, x, 0.85, 0.09, 0.09)), base, g1 + 2.5)
     block(w, rectOf(sub(e, 0, 0.5, 1.2, 0.45)), base, g1 + 0.35)
     w.roofTh = 0.14
-    gable(w, { c: p.c, u: e.v, v: [-e.u[0], -e.u[1]], a: 0.55, b: 1.35 }, g1 + 2.5, 0.5, 0.15, roof, PLASTER, 'curved', 1)
+    gable(w, turned({ ...e, c: p.c, a: 1.35, b: 0.55 }), g1 + 2.5, 0.5, 0.15, roof, PLASTER, 'curved', 1)
   } else if (floors === 1) {
     w.roofTh = 0.12
     leanTo(w, sub(e, 0, 0.42, e.a * 0.5, 0.42), g1 + 2.85, g1 + 2.55, 0, roof, 0)

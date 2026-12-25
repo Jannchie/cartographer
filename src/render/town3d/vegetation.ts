@@ -50,8 +50,8 @@ export interface TreeBuild {
   low: TreeSet
   /** 各树形的棵数（调试与截图工具的概况） */
   species: [string, number][]
-  /** 林下：树冠盖住的地方（0 ~ 255，树脚最深、冠缘淡出），按行排，格距 cell 米。地面据此压暗、铺落叶，草长得稀 */
-  floor: { data: Uint8Array<ArrayBuffer>; nx: number; nz: number; cell: number }
+  /** 林下：树冠盖住的地方（0 ~ 255，树脚最深、冠缘淡出），按行排、铺满画幅。地面据此压暗、铺落叶，草长得稀 */
+  floor: { data: Uint8Array<ArrayBuffer>; nx: number; nz: number }
 }
 
 type Season = 'spring' | 'summer' | 'autumn'
@@ -597,7 +597,7 @@ function canopyFloor(kept: { x: number; z: number; r: number; life: Span }[], W:
         data[o] = Math.min(255, data[o] + 255 * k * (2 - k) * 0.85)
       }
   }
-  return { data, nx, nz, cell }
+  return { data, nx, nz }
 }
 
 /**

@@ -248,10 +248,13 @@ export class DetailLayer {
     this.group.updateWorldMatrix(true, false)
     inv.copy(this.group.matrixWorld).invert()
     cam.setFromMatrixPosition(camera.matrixWorld).applyMatrix4(inv)
-    ;(this.own.uDetCam.value as THREE.Vector3).copy(cam)
     // 可见距离按画面的放大率：同一件东西缩到同样多的像素时收掉
     const focal = (px / 2) * camera.projectionMatrix.elements[5]
     const reach = Math.min(2.4, Math.max(0.5, focal / 1250)) * amount
+    const seen = this.own.uDetCam.value as THREE.Vector3
+    // 镜头与可见距离都没变：上一帧挑的格子照用
+    if (reach === this.own.uReach.value && seen.equals(cam)) return
+    seen.copy(cam)
     this.own.uReach.value = reach
     // 只把要画的格子挂在组里：大城有几千格，全挂着时每一遍绘制都要走一遍矩阵更新与裁剪
     const on = this.group.children

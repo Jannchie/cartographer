@@ -342,11 +342,15 @@ export function eastCompound(ctx: Ctx, area0: Poly, kind: Kind): Poly | null {
     }
     if (last && (rear === 'cangjing' || rear === 'tower' || pagoda === 'rear')) {
       s.main = null
-      const hw = pagoda === 'rear' || rear === 'tower' ? clamp(Wc * 0.1, 4, 9) : clamp(Wc * 0.4, 8, 36)
-      const hd = pagoda === 'rear' || rear === 'tower' ? hw : clamp(d * 0.2, 4, 10)
-      if (pagoda === 'rear' || rear === 'tower') K.put('pagoda', a1 - 2 - hd * 2, a1 - 2, -hw, hw)
-      // 藏经阁：两层的楼，横宽，面阔不过进深的三倍
-      else K.put('temple', a1 - 2 - hd, a1 - 2, -Math.min(hw, hd * 1.5), Math.min(hw, hd * 1.5), 'library')
+      if (pagoda === 'rear' || rear === 'tower') {
+        const r = clamp(Wc * 0.1, 4, 9)
+        K.put('pagoda', a1 - 2 - r * 2, a1 - 2, -r, r)
+      } else {
+        // 藏经阁：两层的楼，横宽，面阔不过进深的三倍
+        const hd = clamp(d * 0.2, 4, 10)
+        const hw = Math.min(clamp(Wc * 0.4, 8, 36), hd * 1.5)
+        K.put('temple', a1 - 2 - hd, a1 - 2, -hw, hw, 'library')
+      }
     }
     jin(K, a0, a1, b0, b1, s)
   })

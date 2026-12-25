@@ -3,7 +3,7 @@
  * 黎凡特的石砌（缓坡陶瓦、券窗）、希贾兹的高白楼（成组的木格挑楼、梯形垛口）；一座城以一种为主。
  * 铺子有篷布与拱顶，工匠有窑与烟囱，屋顶上有凉棚、楼梯间与晾着的布。纯函数，在 Worker 中运行
  */
-import { MAT, STYLE, WIN, annulus, at, block, cap, crenels, dome, flat, gable, hip, lathe, leanTo, parapet, prism, rectOf, shade, sub, tube, turned, wall1, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, annulus, at, block, cap, crenels, dome, flat, gable, hip, lathe, leanTo, parapet, prism, rectOf, shade, sub, tube, turned, walls, wallsInward, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { hashOf, type Site } from '../../../../render/town3d/kit'
 import { awning, drying, edgeFrame, oriel, outerStair, stack } from '../../../../render/town3d/parts'
 import { EARTH, LIME, ROOF, TIMBER, hex, pick, weigh, type Ctx, type TownLook } from '../../../../render/town3d/shared'
@@ -46,11 +46,7 @@ export function flatWithCourt(c: Ctx, f: Frame, top: number, floor: number, wall
   const r = rectOf(court)
   w.face = wm | WIN
   w.style = arcade ? STYLE.arcade : STYLE.house
-  for (let i = 0; i < 4; i++) {
-    const a = r[i]
-    const b = r[(i + 1) % 4]
-    wall1(w, a, b, floor, top, [court.c[0] - (a[0] + b[0]) / 2, court.c[1] - (a[1] + b[1]) / 2])
-  }
+  wallsInward(w, r, floor, top)
   w.style = 0
   // 院子的地面
   w.c = PAVING

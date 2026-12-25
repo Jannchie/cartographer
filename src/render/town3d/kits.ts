@@ -7,6 +7,7 @@
  * 与聚落层的文明定义（src/settlement/culture.ts）分开：聚落生成不引入渲染代码。
  */
 import { defineSlot, registryOf } from '../../kernel'
+import type { Facade3D } from './detail'
 import type { Group } from './groups'
 import type { Site } from './kit'
 import type { Frame, RGB } from './mesh'
@@ -163,7 +164,7 @@ export interface TownKit {
   /** 层高（米）：民居按"层数 × 层高"起墙，着色器按它分层排窗 */
   storey: number
   /** 立面细部的着色器族编号（buildingShader.ts 的 BLD_CULTURE：0 西式、1 东方、2 和式、3 伊斯兰），按编号编译着色器 */
-  facade: number
+  facade: Facade3D
   /** 一栋建筑的体块（棚屋、法师塔由 buildings.ts 统一处理，不经这里）；g 为它所在的组合地标（没有为 null） */
   building(c: Ctx, s: Site, g: Group | null): void
   /** 戏台：f 的 v 朝观众、u 沿台口；不给时是带后台与布幕的木台（见 venues.ts） */

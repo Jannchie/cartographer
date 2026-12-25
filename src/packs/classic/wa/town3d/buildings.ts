@@ -5,10 +5,10 @@
  */
 import { clamp } from '../../../../gen/util'
 import { centroid, type P } from '../../../../settlement/geom'
-import { MAT, STYLE, WIN, at, block, cap, circle, gable, hip, irimoya, lathe, prism, leanTo, rectOf, shade, skirt, slab, strip, sub, taper, tent, tube, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, at, block, bracketBand, cap, circle, faceTo, gable, hip, irimoya, lathe, leanTo, prism, railing, rectOf, shade, skirt, slab, strip, sub, taper, tent, tube, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { finial, hashOf, type Site } from '../../../../render/town3d/kit'
 import { house, ridgeTile } from './houses'
-import { hallEA, podium } from '../../eastern/town3d/buildings'
+import { arcadeHall, hallEA, podium } from '../../eastern/town3d/buildings'
 import { mid, type Group } from '../../../../render/town3d/groups'
 import { GILT, PLASTER, ROOF, STONE, TIMBER_DARK, VERMILION, WOOD_DARK, WOOD_WA, hex, pick, type Ctx } from '../../../../render/town3d/shared'
 
@@ -43,32 +43,24 @@ const teraWood = (c: Ctx): RGB => (c.town.seed > 0.5 ? WOOD_DARK : WOOD_WA)
 
 // —————————————————————— 寺院的堂、回廊，神社 ——————————————————————
 
-function hallKind(c: Ctx, s: Site, g: Group | null = null) {
-  const { w } = c
+function hallKind(c: Ctx, s: Site, g: Group | null) {
   const { b, f, g1, base, tone, t3 } = s
   if (b.part?.endsWith('.sanmon') || b.part === 'romon') return sanmon(c, s)
-  if (b.part === 'tera.mon') return yakuimon(c, s)
+  if (b.part === 'tera.gate.yakui') return yakuimon(c, s)
   if (b.part?.endsWith('.shoro')) return shoro(c, s)
   const sha = b.part === 'haiden' || b.part === 'heiden' || b.part === 'kagura'
-  const shrine = sha || /殿|社|回廊/.test(b.role ?? '')
-  const lacquer = sha ? !!g && shrineStyle(g).red : shrine
+  // 海上的社（严岛式）一律朱漆；离宫的御殿素木，与社殿一样葺桧皮、木片
+  const umi = !!b.part?.startsWith('umi.')
+  const lacquer = umi || (sha && !!g && shrineStyle(g).red)
+  const shrine = sha || umi || b.part === 'goten'
   const kuri = b.part === 'tera.kuri'
   const roof = shrine ? pick(ROOF.shingle, tone) : pick(ROOF.kawara, tone)
   const roofFace = shrine ? MAT.shingle : MAT.tileEast
   if (f.b < 2.5 && f.a > f.b * 2.6) {
     // 回廊：一面连子窗、一面敞开的廊
     podium(c, f, 0.25, base, g1 + 0.3, STONE)
-    const top = g1 + 0.3 + 2.9
-    w.c = shrine || t3 > 0.5 ? VERMILION : WOOD_WA
-    w.face = MAT.hall | WIN
-    w.style = STYLE.arcade
-    walls(w, rectOf(f), g1 + 0.3, top, { win: [true, false, true, false], door: -1 })
-    w.style = 0
-    w.roofFace = roofFace
-    w.roofTh = 0.24
-    w.gableFace = MAT.plaster
-    w.soffit = MAT.rafter
-    gable(w, f, top, 0.5, 0.75, roof, PLASTER, 'curved', 0.4)
+    const col = lacquer || (!shrine && t3 > 0.5) ? VERMILION : WOOD_WA
+    arcadeHall(c, f, g1 + 0.3, g1 + 0.3 + 2.9, col, roof, { th: 0.24, k: 0.5, over: 0.75, side: 0.4, roofFace, gableCol: PLASTER })
     return
   }
   const ph = clamp(0.3 + f.b * 0.06, 0.35, 1)
@@ -76,7 +68,7 @@ function hallKind(c: Ctx, s: Site, g: Group | null = null) {
   hallEA(c, {
     f,
     y0: g1 + ph,
-    col: lacquer ? VERMILION : sha ? WOOD_WA : b.part ? teraWood(c) : t3 > 0.6 ? WOOD_DARK : WOOD_WA,
+    col: lacquer ? VERMILION : shrine ? WOOD_WA : b.part ? teraWood(c) : t3 > 0.6 ? WOOD_DARK : WOOD_WA,
     roof,
     roofFace,
     // 庫裏：高大的切妻，白壁的山墙是它的正面
@@ -112,8 +104,6 @@ function temple(c: Ctx, s: Site) {
     gable(w, sf, g1 + 1.25, 0.8, 0.3, pick(ROOF.shingle, tone), WOOD_WA, 'curved', 0.6)
     return
   }
-  const shrine = b.part === 'honden' || /本殿|奥社|摄社|社$/.test(b.role ?? '')
-  if (shrine) return honden(c, s, null)
   const garan = b.part?.startsWith('garan.')
   // 本堂、金堂：石坛上的入母屋大殿，出檐深远
   const ph = clamp(0.5 + f.b * 0.07, 0.6, 1.5)
@@ -161,21 +151,15 @@ function shrineStyle(g: Group): ShrineStyle {
  * 流造：正面的屋面顺势向前伸长，成向拜；春日造：山墙朝前、正面接一段披檐，脊上有千木与鲣木；
  * 神明造：直线的屋面、素木，千木与鲣木最全
  */
-function honden(c: Ctx, s: Site, g: Group | null) {
+function honden(c: Ctx, s: Site, g: Group) {
   const { w } = c
   const { g1, base, tone } = s
-  const st: ShrineStyle = g ? shrineStyle(g) : { form: 'nagare', red: tone > 0.5 }
+  const st = shrineStyle(g)
   const { form } = st
   // 正面：朝拜殿的方向；没有拜殿的小社取平面的一侧
-  let f = s.f
-  const hd = g?.of('haiden')[0]
+  const hd = g.of('haiden')[0]
   const to = hd ? mid(hd.poly) : null
-  const d: P = to ? [to[0] - f.c[0], to[1] - f.c[1]] : f.v
-  const du = d[0] * f.u[0] + d[1] * f.u[1]
-  const dv = d[0] * f.v[0] + d[1] * f.v[1]
-  if (Math.abs(du) > Math.abs(dv)) f = turned(f)
-  // v 指向正面
-  if (d[0] * f.v[0] + d[1] * f.v[1] < 0) f = { ...f, u: [-f.u[0], -f.u[1]], v: [-f.v[0], -f.v[1]] }
+  const f = to ? faceTo(s.f, [to[0] - s.f.c[0], to[1] - s.f.c[1]]) : s.f
   // 向拜占去正面的一段
   const pd = form === 'shinmei' ? 0 : f.b * 0.24
   const body = sub(f, 0, -pd, f.a, f.b - pd)
@@ -249,7 +233,7 @@ function honden(c: Ctx, s: Site, g: Group | null) {
 function sanmon(c: Ctx, s: Site) {
   const { w } = c
   const { b, f, g1, base, tone } = s
-  const red = b.part === 'garan.sanmon' || b.part === 'romon'
+  const red = b.part === 'garan.gate.sanmon' || b.part === 'romon'
   const col = red ? VERMILION : teraWood(c)
   const y0 = g1 + 0.4
   podium(c, f, 0.7, base, y0, STONE)
@@ -269,16 +253,10 @@ function sanmon(c: Ctx, s: Site) {
   w.face = MAT.hall
   block(w, rectOf(f), y1 - 0.4, y1)
   // 腰组与缘
-  w.face = MAT.dougong
-  w.style = 3
-  walls(w, rectOf(f, 0.25), y1, y1 + 0.45)
-  w.style = 0
+  bracketBand(w, rectOf(f, 0.25), y1, y1 + 0.45)
   w.face = MAT.plain
   block(w, rectOf(f, 0.7), y1 + 0.45, y1 + 0.6)
-  w.face = MAT.lattice
-  const q = rectOf(f, 0.62)
-  walls(w, q, y1 + 0.6, y1 + 1.3)
-  walls(w, [...q].reverse(), y1 + 0.6, y1 + 1.3)
+  railing(w, rectOf(f, 0.62), y1 + 0.6, y1 + 1.3)
   hallEA(c, {
     f: { ...f, a: f.a - 0.25, b: f.b - 0.25 },
     y0: y1 + 0.6,
@@ -536,10 +514,7 @@ function gojunoto(c: Ctx, s: Site) {
     walls(w, rectOf(sq), y - 0.05, y + h, { win: [i === 0, i === 0, i === 0, i === 0], door: -1 })
     w.style = 0
     // 斗拱：墙顶一圈
-    w.face = MAT.dougong
-    w.style = 3
-    walls(w, rectOf(sq, 0.3), y + h - 0.45, y + h)
-    w.style = 0
+    bracketBand(w, rectOf(sq, 0.3), y + h - 0.45, y + h)
     y += h
     const eo = (2.1 + r0 * 0.16) * (1 - i * 0.05)
     const last = i === tiers - 1
@@ -595,15 +570,14 @@ function azumaya(c: Ctx, s: Site) {
 /** 鸟居（明神鸟居）：两根圆柱，上翘的笠木与岛木，贯与额束 */
 function torii(c: Ctx, s: Site) {
   const { w } = c
-  const { f, g1, base, b } = s
+  const { f, g1, base } = s
   // 平面是一道横梁：长向是鸟居的面宽
   const span = f.a * 2
   const half = span * 0.36
   const h = clamp(span * 0.82, 2.2, 9.5)
   const r = h * 0.045 + 0.02
   const top = g1 + h
-  const stone = /石/.test(b.role ?? '')
-  w.c = stone ? STONE : VERMILION
+  w.c = VERMILION
   w.face = MAT.plain
   for (const sd of [-1, 1]) {
     const p0 = at(f, sd * half, 0)
@@ -611,7 +585,7 @@ function torii(c: Ctx, s: Site) {
     tube(w, p0, r * 1.08, r * 0.92, base, top - h * 0.1, 8)
     w.c = hex('#262422')
     lathe(w, p0, g1 - 0.05, [[r * 1.25, 0], [r * 1.25, h * 0.06], [r * 1.05, h * 0.065]], 8)
-    w.c = stone ? STONE : VERMILION
+    w.c = VERMILION
   }
   // 贯：穿过两柱的横枋，两端出头
   const th = h * 0.055
@@ -620,7 +594,7 @@ function torii(c: Ctx, s: Site) {
   block(w, rectOf(sub(f, 0, 0, r * 0.8, r * 0.6)), top - h * 0.3 + th * 1.5, top - h * 0.11)
   // 岛木与笠木：当中平、两端上翘
   const reach = half * 1.42
-  for (const [dy, hh, col, bw] of [[0, th * 1.4, stone ? STONE : VERMILION, r * 1.1], [th * 1.4, th * 1.2, stone ? shade(STONE, 0.8) : hex('#2a2725'), r * 1.45]] as const) {
+  for (const [dy, hh, col, bw] of [[0, th * 1.4, VERMILION, r * 1.1], [th * 1.4, th * 1.2, hex('#2a2725'), r * 1.45]] as const) {
     w.c = col
     const y0 = top - h * 0.1 + dy
     block(w, rectOf(sub(f, 0, 0, half * 0.75, bw)), y0, y0 + hh)

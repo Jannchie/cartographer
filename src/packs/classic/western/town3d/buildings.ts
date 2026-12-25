@@ -4,14 +4,13 @@
  * 城堡主楼与塔楼、宫殿的主体与圆厅。纯函数，在 Worker 中运行。
  */
 import { centroid, type P } from '../../../../settlement/geom'
-import { MAT, STYLE, WIN, at, block, cap, circle, cone, crenels, dome, flat, frameOf, gable, grow, hip, lathe, leanTo, leanToEnds, mixRGB, parapet, prism, rectOf, shade, slab, taper, tent, tube, turned, wall1, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
+import { MAT, STYLE, WIN, at, block, cap, circle, cone, crenels, dome, flat, flipped, frameOf, gable, grow, hip, lathe, leanTo, leanToEnds, parapet, prism, rectOf, shade, slab, taper, tent, tube, turned, wall1, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { chimney, dormer, finial, hashOf, type Site } from '../../../../render/town3d/kit'
 import { edgeFacing, mid, type Group } from '../../../../render/town3d/groups'
 import { house } from './houses'
 import { annex, hall } from './halls'
 import { WALL } from './look'
-import { ASHLAR, GILT, ROOF, STONE, STONE_DARK, TIMBER_DARK, pick, type Ctx } from '../../../../render/town3d/shared'
-
+import { ASHLAR, GILT, ROOF, STONE, STONE_DARK, pick, type Ctx } from '../../../../render/town3d/shared'
 
 export function western(c: Ctx, s: Site, g: Group | null) {
   if (g && part(c, s, g)) return
@@ -23,7 +22,7 @@ export function western(c: Ctx, s: Site, g: Group | null) {
     case 'hall':
     case 'civic':
       // 路边的小龛（苦路站）：一根石柱顶着小龛
-      return Math.max(s.f.a, s.f.b) < 1.2 ? pillarShrine(c, s) : hall(c, s, fleche)
+      return Math.max(s.f.a, s.f.b) < 1.2 ? pillarShrine(c, s) : hall(c, s)
     case 'temple':
       return chapel(c, s)
     case 'keep':
@@ -33,19 +32,6 @@ export function western(c: Ctx, s: Site, g: Group | null) {
     default:
       return gazebo(c, s)
   }
-}
-
-/** 屋脊上的小尖塔：方座、百叶的一段、细高的尖顶 */
-function fleche(c: Ctx, p: P, y: number, r: number, roof: RGB) {
-  const { w } = c
-  const f: Frame = { c: p, u: [1, 0], v: [0, 1], a: r, b: r }
-  w.c = TIMBER_DARK
-  w.face = MAT.board
-  walls(w, rectOf(f), y, y + r * 2.4)
-  w.roofFace = MAT.metal
-  w.c = ROOF.lead
-  tent(w, p, 4, Math.PI / 4, r * 1.75, y + r * 2.4, 0, y + r * 2.4 + r * 4.5, mixRGB(roof, ROOF.lead, 0.5), 'straight')
-  finial(w, p, y + r * 6.8, r * 0.14, r * 0.9, GILT)
 }
 
 /** 路边的小龛：石柱、龛、小两坡顶 */
@@ -104,7 +90,7 @@ function chapel(c: Ctx, s: Site) {
   const ridge = top + f.b * 1.15
   // 西山墙顶上的钟架
   const bc = at(f, -f.a + 0.3, 0)
-  const bf: Frame = { c: bc, u: f.v, v: [-f.u[0], -f.u[1]], a: Math.min(0.7, f.b * 0.35), b: 0.28 }
+  const bf: Frame = turned({ ...f, c: bc, a: 0.28, b: Math.min(0.7, f.b * 0.35) })
   w.c = stone
   w.face = MAT.stone
   walls(w, rectOf(bf), ridge - 0.5, ridge + (small ? 0.8 : 1.5))
@@ -334,7 +320,7 @@ function churchOf(c: Ctx, g: Group): Church | null {
       const m = mid(westParts[0].poly)
       sgn = (m[0] - nf.c[0]) * nf.u[0] + (m[1] - nf.c[1]) * nf.u[1] >= 0 ? -1 : 1
     }
-    if (sgn < 0) nf = { ...nf, u: [-nf.u[0], -nf.u[1]], v: [-nf.v[0], -nf.v[1]] }
+    if (sgn < 0) nf = flipped(nf)
     let G = -Infinity
     for (const p of nave.poly) G = Math.max(G, c.H(p[0], p[1]))
     const wn = nf.b
