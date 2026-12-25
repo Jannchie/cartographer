@@ -31,6 +31,8 @@ export const kit: TownKit = {
     // 石矮而稳
     rock: { base: 0.55, vary: 0.5, col: hex('#8f8c84') },
     haystack: { foot: 0.9, body: 0.7, top: 1.6 },
+    // 牛、马
+    herd: { len: 2, coats: [hex('#3a2e26'), hex('#6b4a30'), hex('#4a3527')] },
   },
   flora,
   mini: { roof: 'gable', plan: 'grid', walls: ['#8a7055', '#e2dccd', '#a08a6c'], roofs: ['#4a5057', '#565b61', '#6d5f4e'], landmark: 'keep', landmarkRoof: '#4d5f66', rampart: '#8c8a84', size: [0.064, 0.048, 0.05] },

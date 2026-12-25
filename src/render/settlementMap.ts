@@ -3,6 +3,7 @@ import { contours, simplify, type Ring } from '../gen/contour'
 import { DisplayList, rasterArea, rasterPoly, type BBox, type Fill, type Item, type LabelArea, type PathItem, type Stroke } from './atlas/svg/displayList'
 import { addTo, blur, interner } from '../gen/util'
 import { BoxGrid, bboxOf, centroid, circlePoly, dist, obb, pointAt, pointInPoly, polylineLength, rect, resample, segDist, signedArea, type P, type Poly } from '../settlement/geom'
+import { flock } from '../settlement/flock'
 import { buildingPalette, dioramaGround, settleThemes, type SettleStyleId, type SettleTheme } from '../settlement/themes'
 import { SegGrid } from '../settlement/roads'
 import { clearRoadCorners, roadCorners, type RoadCorner } from './roadCorners'
@@ -668,32 +669,8 @@ function furrows(R: Painter, st: Settlement, th: SettleTheme) {
       DisplayList.item(outline(of('pasture')), { stroke: { color: fc, alpha: fa * 2, width: 0.7, dash: [2.2, 1.6] } }, bb),
     ]
   }
-  const sheep = flock(st).map((q) => R.circleD(q, 0.95))
+  const sheep = st.fields.flatMap(flock).map((q) => R.circleD(q, 0.95))
   if (sheep.length) R.list.path('map', sheep.join(''), { fill: { color: th.paper, alpha: 1 }, stroke: { color: th.ink, alpha: 0.75, width: 0.5 } })
-}
-
-/** 牧场上的羊：每块牧场一两小群，各只的位置 */
-function flock(st: Settlement): P[] {
-  const out: P[] = []
-  for (const f of st.fields) {
-    if (f.kind !== 'pasture') continue
-    const a = signedArea(f.poly)
-    if (Math.abs(a) < 1500) continue
-    // 由田块自身的色调取确定的随机：同一块地总是同样的羊群
-    let h = Math.floor(f.tone * 1e9) >>> 0
-    const rnd = () => ((h = (Math.imul(h ^ (h >>> 15), 2246822507) + 0x9e3779b9) >>> 0) / 4294967296)
-    const c = centroid(f.poly)
-    const flocks = Math.abs(a) > 6000 ? 2 : 1
-    for (let g = 0; g < flocks; g++) {
-      const fc: P = [c[0] + (rnd() - 0.5) * Math.sqrt(Math.abs(a)) * 0.45, c[1] + (rnd() - 0.5) * Math.sqrt(Math.abs(a)) * 0.45]
-      const n = 3 + Math.floor(rnd() * 5)
-      for (let k = 0; k < n; k++) {
-        const q: P = [fc[0] + (rnd() - 0.5) * 9, fc[1] + (rnd() - 0.5) * 7]
-        if (pointInPoly(q, f.poly)) out.push(q)
-      }
-    }
-  }
-  return out
 }
 
 /** 树冠在图上画多大（相对生成时的半径）：与房子的比例更协调 */
@@ -1543,8 +1520,6 @@ function dioramaGroundLayers(G: GroundPen, st: Settlement) {
     out(1, outline((f) => f.kind === 'paddy'), { stroke: line(pal.bund, 0.9 * S) }, matLine(MAT.path, 0.9 * S))
     out(1, outline((f) => f.kind === 'pasture'), { stroke: line(pal.fence, 0.45 * S, 'butt', 0.5) }, matLine(MAT.wild, 0.9 * S))
   })
-  const sheep = flock(st).map((q) => R.circleD(q, 0.8))
-  if (sheep.length) G.put(sheep.join(''), { fill: solid('#ddd8cb'), stroke: { color: '#5a5145', alpha: 0.6, width: 0.3 * S } }, null)
 
   const greenMat = { park: MAT.lawn, garden: MAT.lawn, cemetery: MAT.cemetery, courtyard: MAT.lawn }
   const greens = (name: string, gs: Settlement['greens']) =>

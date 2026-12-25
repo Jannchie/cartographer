@@ -2,12 +2,13 @@
  * 小品：生成器给了点位或宅地、二维地图上画成符号的东西，在沙盘上立起来。
  * - 地标点：井、喷泉、雕像（有的文明立石灯笼、石碑）、水车；
  * - 交给这里盖的"建筑"：墓地里的墓（各文明的墓碑、坟丘、墓石）、广场上的市集摊棚、风车、灯塔、砖瓦窑、绞刑台、传送门；
- * - 园林的置石与假山；奇观（法阵、灵泉、浮空岛、灵脉的晶簇）；田里的草垛。
+ * - 园林的置石与假山；奇观（法阵、灵泉、浮空岛、灵脉的晶簇）；田里的草垛、牧场上的牲口。
  * 各文明不同的做法（墓、摊棚的棚顶、井栏、喷泉、雕像位上立什么……）读文明的沙盘套件（kits.ts 的 GraveKit、PropsKit）。
  * 都并进体块的网格、带各自的生卒。数量可能上千（墓、摊棚），每件只用几十个三角形。纯函数，在 Worker 中运行。
  */
 import { area, bboxOf, centroid, obb, pointInPoly, type P } from '../../settlement/geom'
 import type { Building, Field, Landmark, ParkPart, Settlement } from '../../settlement/types'
+import { flock } from '../../settlement/flock'
 import { MAT, mixRGB, shade, type RGB, type V3 } from './mesh'
 import { COPPER, STONE, TIMBER, TIMBER_DARK, hex } from './shared'
 import { archFace, archOutline, axOf, axUV, ball, beam, box, cbox, hash, l3, loft, lp, placeArch, ringUnder, wallTube, vault, type Ax } from './worksMesh'
@@ -743,10 +744,40 @@ export function wonder(c: WCtx, x: Settlement['wonders'][number], magic: RGB) {
   }
 }
 
-/** 田里的草垛：收过的大田与草甸上零星的几个（圆垛，草顶收尖） */
+/** 牧场上的牲口：不给套件时是黑脸的绵羊 */
+const HERD = { len: 1.25, coats: ['#d9d3c4', '#cfc8b6', '#e0dbcd'].map(hex), points: hex('#3f3831') }
+
+function beast(c: WCtx, q: P, herd: NonNullable<typeof c.kit.props.herd>) {
+  const { w, H } = c
+  const a = hash(q[0], q[1], 1) * Math.PI * 2
+  const u: P = [Math.cos(a), Math.sin(a)]
+  const f: Ax = { o: q, u, v: [-u[1], u[0]] }
+  const L = herd.len * (0.85 + 0.25 * hash(q[0], q[1], 2))
+  const g = H(q[0], q[1])
+  const coat = herd.coats[Math.floor(hash(q[0], q[1], 3) * herd.coats.length)]
+  const points = herd.points ?? shade(coat, 0.8)
+  w.at(q[0], q[1])
+  w.base = g - 0.3
+  w.face = MAT.plain
+  w.c = coat
+  // 躯干：前、中、后三团挤在一起，圆背圆臀
+  for (const [s, r] of [[-0.2, 0.22], [0, 0.245], [0.19, 0.215]]) ball(w, l3(f, s * L, 0, g + 0.57 * L), r * L, 6, 3, -Math.PI / 2, Math.PI / 2, 0.9)
+  // 低头吃草，或抬着头
+  const graze = hash(q[0], q[1], 4) < 0.65
+  const y = graze ? 0.12 : 0.66
+  w.c = points
+  box(w, f, 0.44 * L, 0.68 * L, -0.065 * L, 0.065 * L, g + y * L, g + (y + 0.16) * L, { inset: 0.03 * L })
+  w.c = mixRGB(coat, points, 0.4)
+  beam(w, l3(f, 0.36 * L, 0, g + 0.6 * L), l3(f, 0.52 * L, 0, g + (y + 0.12) * L), 0.075 * L)
+  w.c = points
+  for (const s of [-0.38, 0.32]) for (const t of [-0.12, 0.12]) box(w, f, (s - 0.03) * L, (s + 0.03) * L, (t - 0.025) * L, (t + 0.025) * L, g - 0.05, g + 0.46 * L, { top: false })
+}
+
+/** 牧场上的牲口；田里的草垛：收过的大田与草甸上零星的几个（圆垛，草顶收尖） */
 export function fieldProps(c: WCtx, fd: Field) {
   const { w, H, st } = c
   const stack = c.kit.props.haystack ?? HAYSTACK
+  for (const q of flock(fd)) if (q[0] > 2 && q[1] > 2 && q[0] < st.width - 2 && q[1] < st.height - 2 && !c.road(q, 1)) beast(c, q, c.kit.props.herd ?? HERD)
   if (fd.kind !== 'crop' && fd.kind !== 'meadow') return
   const ct = centroid(fd.poly)
   if (hash(ct[0], ct[1], 1) > (fd.kind === 'meadow' ? 0.5 : 0.22)) return

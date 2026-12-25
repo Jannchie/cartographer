@@ -115,6 +115,8 @@ export interface PropsKit {
   rock?: { base: number; vary: number; col: RGB }
   /** 草垛：垛脚半径、垛身高、垛顶高（均为垛半径的倍数）；不给时是高而尖的圆垛 */
   haystack?: { foot: number; body: number; top: number }
+  /** 牧场上的牲口：身长（米）、几种毛色、头与腿的颜色（不给时同身上的毛色）；不给时是羊 */
+  herd?: { len: number; coats: RGB[]; points?: RGB }
 }
 
 /** 植被 */
