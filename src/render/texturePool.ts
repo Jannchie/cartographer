@@ -1,5 +1,5 @@
 import type { World } from '../gen/types'
-import { physicalTexturePixels, textureRows, textureSource, textureSourceRows, type TexturePixels } from './texturePixels'
+import { TEXTURE_FIELDS, textureRows, textureSource, textureSourceRows, type TexturePixels, type TextureWorld } from './texturePixels'
 import type { TextureDone, TextureJob } from './texture.worker'
 
 /**
@@ -11,12 +11,11 @@ import type { TextureDone, TextureJob } from './texture.worker'
 /** 一段至少这么多像素行：再短的话分段与传递的开销比省下的时间多 */
 const MIN_BAND = 96
 
-type Pending = { resolve: (d: TextureDone) => void; reject: (e: Error) => void }
+/** 交出去还没回来的段；worker 是接手的线程（线程出错时找出要改由本线程算的段） */
+type Pending = { worker: Worker; resolve: (d: TextureDone) => void; reject: (e: Error) => void }
 
 let helpers: Worker[] | null = null
 const pending = new Map<number, Pending>()
-/** 各段交给了哪个线程（线程出错时找出要改由本线程算的段） */
-const owner = new Map<number, Worker>()
 let nextId = 0
 
 /** 建线程池（生成线程启动时先建好，等到要用时模块已经加载完） */
@@ -46,7 +45,7 @@ export function warmTexturePool() {
       helpers = helpers!.filter((h) => h !== w)
       w.terminate()
       for (const [id, p] of [...pending]) {
-        if (owner.get(id) !== w) continue
+        if (p.worker !== w) continue
         pending.delete(id)
         p.reject(new Error(e.message))
       }
@@ -58,32 +57,33 @@ export function warmTexturePool() {
 
 /** 一段像素行 */
 export type Px = { color: Uint8ClampedArray; roughness: Uint8ClampedArray }
-type TexWorld = Pick<World, 'W' | 'H' | 'kmPerCell' | 'elevation' | 'water' | 'temperature' | 'biome'>
+
+/** 像素行 [py0, py1) 由本线程算 */
+const rowsHere = (world: TextureWorld, scale: number, py0: number, py1: number): Px =>
+  textureRows(textureSource(world, ...textureSourceRows(world.W, world.H, scale, py0, py1), false), scale, py0, py1)
 
 /** 像素行 [py0, py1) 交给辅助线程，失败时本线程算 */
-function band(w: Worker | undefined, world: TexWorld, scale: number, py0: number, py1: number): Promise<Px> {
-  const local = () => textureRows(textureSource(world, ...textureSourceRows(world.W, world.H, scale, py0, py1), false), scale, py0, py1)
-  if (!w) return Promise.resolve(local())
+function band(w: Worker, world: TextureWorld, scale: number, py0: number, py1: number): Promise<Px> {
   const id = ++nextId
   const src = textureSource(world, ...textureSourceRows(world.W, world.H, scale, py0, py1))
   const job: TextureJob = { id, src, scale, py0, py1 }
   return new Promise<Px>((resolve, reject) => {
-    pending.set(id, { resolve, reject })
-    owner.set(id, w)
-    w.postMessage(job, [src.elevation.buffer, src.water.buffer, src.temperature.buffer, src.biome.buffer])
-  })
-    .catch(local)
-    .finally(() => owner.delete(id))
+    pending.set(id, { worker: w, resolve, reject })
+    w.postMessage(
+      job,
+      TEXTURE_FIELDS.map((k) => src[k].buffer),
+    )
+  }).catch(() => rowsHere(world, scale, py0, py1))
 }
 
 /** 贴图像素行 [py0, py1)（整行宽），分段并行 */
-export async function textureRowsParallel(world: TexWorld, scale: number, py0: number, py1: number): Promise<Px> {
+export async function textureRowsParallel(world: TextureWorld, scale: number, py0: number, py1: number): Promise<Px> {
   const pool = warmTexturePool()
   const parts = Math.max(1, Math.min(pool.length + 1, Math.floor((py1 - py0) / MIN_BAND)))
-  if (parts === 1) return textureRows(textureSource(world, ...textureSourceRows(world.W, world.H, scale, py0, py1), false), scale, py0, py1)
+  if (parts === 1) return rowsHere(world, scale, py0, py1)
   const cuts = Array.from({ length: parts + 1 }, (_, k) => py0 + Math.round(((py1 - py0) * k) / parts))
   // 先把各段发出去，最后一段本线程算
-  const jobs = cuts.slice(0, -1).map((a, k) => band(k < parts - 1 ? pool[k] : undefined, world, scale, a, cuts[k + 1]))
+  const jobs = cuts.slice(0, -1).map((a, k) => k < parts - 1 ? band(pool[k], world, scale, a, cuts[k + 1]) : rowsHere(world, scale, a, cuts[k + 1]))
   const done = await Promise.all(jobs)
   const row = world.W * scale * 4
   const color = new Uint8ClampedArray(row * (py1 - py0))
@@ -97,7 +97,6 @@ export async function textureRowsParallel(world: TexWorld, scale: number, py0: n
 
 /** 整张贴图，分段并行（physicalTexturePixels 的并行版，结果相同） */
 export async function physicalTexturePixelsParallel(world: World, scale = 2): Promise<TexturePixels> {
-  if (!warmTexturePool().length) return physicalTexturePixels(world, scale)
   const px = await textureRowsParallel(world, scale, 0, world.H * scale)
   return { width: world.W * scale, height: world.H * scale, ...px }
 }

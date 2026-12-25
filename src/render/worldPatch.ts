@@ -1,5 +1,5 @@
 import type { World } from '../gen/types'
-import { textureSourceRows, type TexturePixels } from './texturePixels'
+import { TEXTURE_FIELDS, textureSourceRows, type TexturePixels } from './texturePixels'
 import type { Px } from './texturePool'
 
 /**
@@ -11,9 +11,6 @@ import type { Px } from './texturePool'
 type Field = Float32Array | Uint8Array | Int16Array
 /** 世界里按格存的场，按名字列出（同一个数组的引用） */
 export type Fields = Record<string, Field>
-
-/** 贴图像素取用的场（见 texturePixels.ts 的 TextureSource） */
-const TEXTURE_FIELDS = ['elevation', 'water', 'temperature', 'biome']
 
 /** 列出世界的场；没有政区层的世界没有 county */
 export function fieldsOf(w: World): Fields {

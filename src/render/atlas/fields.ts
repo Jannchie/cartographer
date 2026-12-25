@@ -329,20 +329,6 @@ function maskedNum(c: Float32Array, mask: Float32Array, den: Float32Array, W: nu
   for (let i = 0; i < c.length; i++) num[i] = den[i] > 1e-4 ? num[i] / den[i] : c[i]
 }
 
-/**
- * 归一化卷积：只在 mask 为 1 的格之间模糊，mask 两侧的颜色互不渗透。
- * 返回新数组；mask 外、但在半径内的格得到 mask 内颜色的外推值（供岸线处双线性采样），更远的格保留原值。
- */
-export function maskedBlur(ch: Float32Array[], mask: Float32Array, W: number, H: number, radius: number, passes = 2): Float32Array[] {
-  const tmp = new Float32Array(W * H)
-  const den = blur(Float32Array.from(mask), W, H, radius, passes, tmp)
-  return ch.map((c) => {
-    const num = new Float32Array(c.length)
-    maskedNum(c, mask, den, W, H, radius, passes, num, tmp)
-    return num
-  })
-}
-
 /** 纸张纹理：细颗粒 + 大块晕染 */
 export function paperGrain(o: Float32Array, px: number, py: number, amt = 1) {
   const g = (hash(px, py) - 0.5) * 7 * amt

@@ -20,20 +20,20 @@ export function physicalTexturePixels(world: World, scale = 2): TexturePixels {
   return { width: world.W * scale, height: world.H * scale, ...px }
 }
 
+/** 贴图像素取用的场：分段传给辅助线程、编辑后判断哪些像素行要重算都按这张表 */
+export const TEXTURE_FIELDS = ['elevation', 'water', 'temperature', 'biome'] as const
+type TextureField = (typeof TEXTURE_FIELDS)[number]
+/** 贴图要用到的那部分世界 */
+export type TextureWorld = Pick<World, 'W' | 'H' | 'kmPerCell' | TextureField>
+
 /**
  * 算一段贴图像素行要用的格：整行的一段，从 row0 起 rows 行（行号按全图）。
  * 只把这一段交给辅助线程或局部重算，结果与整张图一起算逐字节相同（见 textureRows）
  */
-export interface TextureSource {
-  W: number
-  H: number
+export interface TextureSource extends Pick<World, 'W' | 'H' | TextureField> {
   km: number
   row0: number
   rows: number
-  elevation: Float32Array
-  water: Float32Array
-  temperature: Float32Array
-  biome: Uint8Array
 }
 
 /** 贴图像素行 [py0, py1) 依赖的格行 [r0, r1)：取样的两行格，加上羽化够得着的行（不少于坡度要用的上下各 1 行） */
@@ -48,7 +48,7 @@ function cellRow(H: number, scale: number, py: number) {
 }
 
 /** 取出格行 [r0, r1) 的输入。copy：复制一份（可转移给辅助线程）；否则是原数组的视图 */
-export function textureSource(world: Pick<World, 'W' | 'H' | 'kmPerCell' | 'elevation' | 'water' | 'temperature' | 'biome'>, r0: number, r1: number, copy = true): TextureSource {
+export function textureSource(world: TextureWorld, r0: number, r1: number, copy = true): TextureSource {
   const { W } = world
   const a = r0 * W
   const b = r1 * W
@@ -195,14 +195,14 @@ export function textureRows(src: TextureSource, scale: number, py0: number, py1:
   return { color: d, roughness: rd }
 }
 
-/** 羽化的遍数，与 atlas/fields.ts 的 maskedBlur 相同 */
+/** 羽化的遍数 */
 const BLUR_PASSES = 2
 /** 定点数的一个单位：2^-20。颜色不超过 255，放得进 32 位整数 */
 const FIXED = 1 << 20
 
 /**
- * 归一化卷积，与 atlas/fields.ts 的 maskedBlur 同义（mask 外、半径内的格得到外推值，更远的格保留原值）。
- * 那边的滑动窗口用浮点累加，舍入误差随起点变：分段算与整图算会差最后几位。这里用定点整数累加，每格的结果只取决于窗口里的值
+ * 归一化卷积：只在 mask 为 1 的格之间模糊，两侧的颜色互不渗透；mask 外、半径内的格得到外推值（供岸线处双线性采样），更远的格保留原值。
+ * 用定点整数累加：浮点的滑动窗口（atlas/fields.ts 的 maskedNum）舍入误差随起点变，分段算与整图算会差最后几位；这里每格的结果只取决于窗口里的值
  */
 function maskedBlurExact(ch: Float32Array[], mask: Float32Array, W: number, H: number, radius: number): Float32Array[] {
   const tmp = new Int32Array(W * H)
