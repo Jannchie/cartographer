@@ -154,9 +154,10 @@ export function fantasyPixel(p: Px, o: Float32Array, f: Fields) {
 const CHART_PAPER = hex('#f4f1e8')
 const CHART_LAND = hex('#ebdcb4')
 const CHART_SHOAL: [number, RGB][] = [[0, hex('#9fcbe0')], [0.02, hex('#b3d6e6')], [0.05, hex('#cde4ee')], [0.2, hex('#e3eff2')]]
-/** 航海图：陆地只上一层淡淡的晕渲 */
+/** 航海图：陆地只上一层淡淡的晕渲；打开晕滃线时再减半，山体交给晕滃线（见 render/atlas/hachures.ts） */
 const NAUTICAL_RELIEF: ReliefTone = { amt: 0.4, cool: hex('#5a5a66'), warm: hex('#fff6dc'), tint: 0.3 }
-export function nauticalPixel(p: Px, o: Float32Array) {
+const NAUTICAL_RELIEF_HACHURED: ReliefTone = { ...NAUTICAL_RELIEF, amt: 0.18 }
+export function nauticalPixel(p: Px, o: Float32Array, _f: Fields, opts: AtlasOpts) {
   if (p.h <= 0) {
     const d = -p.h
     set(o, CHART_PAPER)
@@ -170,7 +171,7 @@ export function nauticalPixel(p: Px, o: Float32Array) {
     set(o, CHART_LAND)
     // 海岸内侧一圈加深的色带
     mix(o, 214, 190, 140, Math.exp(-p.coast / 5) * 0.7)
-    reliefTone(o, p, NAUTICAL_RELIEF)
+    reliefTone(o, p, opts.hachures ? NAUTICAL_RELIEF_HACHURED : NAUTICAL_RELIEF)
     lakeFill(p, o, hex('#c7e0ea'), [40, 60, 80])
   }
   coastInk(p, o, [30, 30, 30], 0.95)

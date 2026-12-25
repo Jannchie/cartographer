@@ -51,7 +51,7 @@ export function fantasy(L: Layers, world: World, F: VectorFields) {
   L.line(F.land, 0, SEPIA, 2.6, 0.95)
 }
 
-export function nautical(L: Layers, world: World, F: VectorFields) {
+export function nautical(L: Layers, world: World, F: VectorFields, opts: AtlasOpts) {
   const N = world.W * world.H
   L.rect('rgb(244,241,232)')
   // 浅海分层：越浅越蓝
@@ -66,7 +66,8 @@ export function nautical(L: Layers, world: World, F: VectorFields) {
   const band = new Float32Array(N)
   for (let i = 0; i < N; i++) band[i] = world.elevation[i] > 0 ? -world.coastDist[i] : -99
   for (const d of [3, 1.5]) L.fill(band, -d, 'rgb(214,190,140)', 0.35)
-  hillshade(L, F, 'rgb(70,66,78)', 0.06, 0.06, { warm: 'rgb(255,246,220)' })
+  // 打开晕滃线时晕渲减半，山体交给晕滃线
+  hillshade(L, F, 'rgb(70,66,78)', opts.hachures ? 0.03 : 0.06, opts.hachures ? 0.04 : 0.06, { warm: 'rgb(255,246,220)' })
   L.fill(F.lake, 0.5, '#c7e0ea', 1, { stroke: { color: 'rgb(40,60,80)', width: 0.9, alpha: 1 } })
   L.line(F.land, 0, 'rgb(30,30,30)', 1.9, 0.92)
 }

@@ -169,7 +169,7 @@ export const ws = reactive({
   /** 全息沙盘的选项 */
   holo: loadHolo(),
   atlasStyle: (startView?.style ?? stored('atlasStyle', atlasStyles, startNotices)) as StyleId,
-  atlasOpts: { labels: true, contours: true, graticule: true },
+  atlasOpts: { labels: true, contours: true, graticule: true, hachures: false },
   /** 纸图的政区图：按国家或文化着色、画伯爵领界与国界 */
   political: stored<'off' | PoliticalMode>('atlasPolitical', ['realms', 'cultures'], 'off'),
   /** 人文层概览（没有人文层时为空） */

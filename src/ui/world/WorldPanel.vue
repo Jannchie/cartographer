@@ -126,13 +126,16 @@ const holoSwatches = HOLO_PALETTES.map((p) => ({ value: p.id, label: p.name }))
 const lookBase = computed(() => LOOKS.find((l) => l.id === ws.lookId)?.look ?? LOOKS[0].look)
 
 const atlasSwatches = atlasStyles.all().map((th) => ({ id: th.id, name: th.name, desc: th.desc, paper: `rgb(${th.paper.join(',')})`, ink: th.ink }))
+// 晕滃线只在能画它的风格（航海图）里出现
+const hasHachure = computed(() => !!themeById(ws.atlasStyle).hachure)
 const atlasToggles = computed(() => [
   { label: '注记', on: ws.atlasOpts.labels },
   { label: '等高线', on: ws.atlasOpts.contours },
   { label: '经纬网', on: ws.atlasOpts.graticule },
+  ...(hasHachure.value ? [{ label: '晕滃线', on: ws.atlasOpts.hachures, title: '用短线顺坡排出山体，晕渲随之减淡' }] : []),
   { label: '图饰', on: ws.ornaments, title: '标题框、指北针与图例（导出的图总是带着）' },
 ])
-const atlasKeys = ['labels', 'contours', 'graticule'] as const
+const atlasKeys = computed(() => (hasHachure.value ? (['labels', 'contours', 'graticule', 'hachures'] as const) : (['labels', 'contours', 'graticule'] as const)))
 const POLITICAL_OPTS = [
   { value: 'off', label: '无' },
   { value: 'realms', label: '国家' },

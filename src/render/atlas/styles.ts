@@ -59,6 +59,8 @@ export interface AtlasOpts {
   labels: boolean
   contours: boolean
   graticule: boolean
+  /** 晕滃线（只对带 hachure 的风格生效；默认关） */
+  hachures?: boolean
   /** 有名字的区域（大陆、海、湾……）：给了就按区域排这些地名（见 gen/areas.ts） */
   areas?: Area[]
   /** 政区图：按国家或文化着色、画伯爵领界与国界，标国名或文化名（生成的世界才有） */
@@ -122,6 +124,8 @@ export interface Theme {
   glyphs?: GlyphColors
   /** 【实验】符号的画法：不给就用现有的 drawGlyphs。符号套原型（./symbols）的比较图用它换画法，内置风格都不设 */
   glyphDraw?: (ctx: CanvasRenderingContext2D, f: Fields, colors: GlyphColors) => void
+  /** 晕滃线（见 ./hachures.ts）的颜色；给了且 opts.hachures 打开时用晕滃线表现山体 */
+  hachure?: string
   rhumb?: boolean
   soundings?: boolean
   realms?: boolean

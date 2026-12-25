@@ -19,6 +19,7 @@ import { drawRoads } from './roads'
 import { drawAdmin } from './admin'
 import { drawPolitical } from './political'
 import { drawGlyphs } from './glyphs'
+import { drawHachures } from './hachures'
 import { loadFonts } from '../fonts'
 import { LabelLayer } from './labels'
 import { atlasStyles, currentFontPreset, themeById, themeCjk, type AtlasOpts, type StyleId, type Theme } from './styles'
@@ -146,6 +147,7 @@ export function drawMapOverlays(ctx: CanvasRenderingContext2D, f: Fields, theme:
   const { r: compassR, cx, cy } = compassSpot(theme, S, MW, MH)
   if (theme.rhumb) drawRhumbLines(ctx, [[cx, cy], [MW * 0.3, MH * 0.35]], MW, MH, S)
   if (theme.soundings) drawSoundings(ctx, f)
+  if (theme.hachure && opts.hachures) drawHachures(ctx, f, theme.hachure)
   const rv = theme.river
   drawRivers(ctx, rv.fitCoast ? fitRiversToCoast(rivers, f) : rivers, W, S, rv.color, rv.width, rv.minFlow)
   if (theme.glyphs) (theme.glyphDraw ?? drawGlyphs)(ctx, f, theme.glyphs)

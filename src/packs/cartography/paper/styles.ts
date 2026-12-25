@@ -83,7 +83,7 @@ export const ATLAS_STYLES: Theme[] = [
     paper: hex('#efe9da'),
     ink: '#1f2a33',
     pixel: nauticalPixel,
-    vector: () => vector().then((m) => m.nautical),
+    vector: () => vector().then((m) => (L, world, F, { opts }) => m.nautical(L, world, F, opts)),
     river: { color: 'rgba(60, 110, 150, 0.85)', width: 0.8, minFlow: 3 },
     roads: { color: 'rgba(60, 60, 60, 0.6)', width: 0.9, sea: 'rgba(30, 70, 110, 0.7)', seaDash: [7, 4] },
     frame: 'atlas',
@@ -92,6 +92,7 @@ export const ATLAS_STYLES: Theme[] = [
     graticule: 'rgba(30, 40, 50, 0.28)',
     rhumb: true,
     soundings: true,
+    hachure: 'rgb(56, 46, 34)',
     labels: {
       display: CORMORANT,
       text: CORMORANT,
