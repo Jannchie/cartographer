@@ -168,6 +168,11 @@ export interface TownKit {
   facade: Facade3D
   /** 一栋建筑的体块（棚屋、法师塔由 buildings.ts 统一处理，不经这里）；g 为它所在的组合地标（没有为 null） */
   building(c: Ctx, s: Site, g: Group | null): void
+  /**
+   * 民居（house、large）主体的墙顶高度（绝对高度，米）：building 起墙与邻屋收束（neighbours.ts）读同一个值。
+   * 一栋里几块高低不同时取最高的
+   */
+  eave(c: Ctx, s: Site): number
   /** 戏台：f 的 v 朝观众、u 沿台口；不给时是带后台与布幕的木台（见 venues.ts） */
   stage?(c: Ctx, s: Site, f: Frame): void
   shed: ShedLook

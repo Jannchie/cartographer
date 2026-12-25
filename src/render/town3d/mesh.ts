@@ -6,7 +6,7 @@
  * 成长回放只改着色器里的人口，不重建几何。
  */
 import { signedArea, unit, type P, type Poly } from '../../settlement/geom'
-import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, type DetailSink, wallDetail } from './detail'
+import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, type DetailSink, type Fit, wallDetail } from './detail'
 import { DOOR, MAT, STYLE, WIN } from './materials'
 
 export { DOOR, MAT, STYLE, WIN }
@@ -98,6 +98,8 @@ export class Writer {
   born = 0
   died = NEVER
   id = -1
+  /** 顶点收束到邻屋的墙外（neighbours.ts）；为空时不收 */
+  fit: Fit | null = null
   /** 近景的立体细节（detail.ts）；为空时不收 */
   detail: DetailSink | null = null
   private ground = 0
@@ -147,9 +149,10 @@ export class Writer {
 
   private vert(B: Buf, p: V3, nx: number, ny: number, nz: number) {
     const k = B.n * 3
-    const x = p[0]
-    const y = p[1]
-    const z = p[2]
+    const at = this.fit ? this.fit(p) : p
+    const x = at[0]
+    const y = at[1]
+    const z = at[2]
     B.pos[k] = x
     B.pos[k + 1] = y
     B.pos[k + 2] = z

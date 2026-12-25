@@ -6,7 +6,7 @@
  * 转角斜接，墙顶随地形起伏，墙脚埋入地下，不留缝。墙圈统一成"左手法线朝外"的走向，截面的正偏移就是城外一侧。
  */
 import { addTo } from '../../gen/util'
-import { BoxGrid, type BBox, bboxOf, lerpP, pointInPoly, segDist, signedArea, type P } from '../../settlement/geom'
+import { BoxGrid, type BBox, bboxOf, lerpP, pointInPoly, polylineLength, segDist, signedArea, type P } from '../../settlement/geom'
 import type { Settlement, Wall } from '../../settlement/types'
 import { MAT, hip, mixRGB, shade, type Frame, type RGB } from './mesh'
 import { STONE, TILE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx, type Height } from './shared'
@@ -109,6 +109,52 @@ export function builtIndex(list: P[][]): WCtx['built'] {
     }
     return null
   }
+}
+
+/** 院墙离屋墙不到这么远（米）的一段由屋墙代替：再近墙就在屋檐底下、嵌进屋里 */
+const HUG = 0.95
+
+/** 院墙碰到、紧贴房子的地方断开，墙头拐进屋墙：返回剩下的各段 */
+function around(c: WCtx, path: P[], closed: boolean): { path: P[]; closed: boolean }[] {
+  const STEP = 0.4
+  const ring = closed ? [...path, path[0]] : path
+  const runs: P[][] = []
+  let cur: P[] | null = null
+  /** 刚离开的屋墙上的点：下一段从那里起头 */
+  let prev: P | null = null
+  for (let i = 0; i + 1 < ring.length; i++) {
+    const a = ring[i]
+    const b = ring[i + 1]
+    const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / STEP))
+    // 这条边上已经落了几个点：直段上只留两头
+    let on = 1
+    for (let k = i ? 1 : 0; k <= n; k++) {
+      const p: P = k === n ? b : lerpP(a, b, k / n)
+      const hug = c.built(p, HUG)
+      if (hug) {
+        cur?.push(hug)
+        cur = null
+        prev = hug
+        continue
+      }
+      if (!cur) {
+        runs.push((cur = prev ? [prev, p] : [p]))
+        on = 1
+      } else if (on > 1) cur[cur.length - 1] = p
+      else {
+        cur.push(p)
+        on++
+      }
+    }
+  }
+  if (!prev) return [{ path, closed }]
+  // 闭合的环从墙中间起头：首尾两段本是一段
+  const last = runs[runs.length - 1]
+  if (closed && runs.length > 1 && runs[0][0] === ring[0] && last[last.length - 1] === ring[ring.length - 1]) {
+    runs[0] = [...last, ...runs[0].slice(1)]
+    runs.pop()
+  }
+  return runs.filter((r) => polylineLength(r) > 0.8).map((r) => ({ path: r, closed: false }))
 }
 
 /** 一道墙的形制：石墙按文明的沙盘套件（WallKit.stone）与墙厚定，木栅各文明相同 */
@@ -736,7 +782,8 @@ export function enclosure(c: WCtx, ring: P[]) {
     for (const tt of [0.5, 0.3, 0.7]) {
       const m: P = [a[0] + (b[0] - a[0]) * tt, a[1] + (b[1] - a[1]) * tt]
       const r = c.road(m, 16)
-      if (!r) continue
+      // 门前不压着房子：贴着屋墙的地方不开门
+      if (!r || c.built(m, 1.7)) continue
       // 路在墙外一侧才算
       const ox = -(b[1] - a[1]) / L
       const oz = (b[0] - a[0]) / L
@@ -746,7 +793,6 @@ export function enclosure(c: WCtx, ring: P[]) {
       if (!gate || d < gate.d) gate = { i, t: tt, d }
     }
   }
-  // 门前不能压着房子：门心处两侧各 1.2 米内有建筑角点就不开门（那里本就由房子把口）
   const big = areaOf > 1500
   const gw = porch || (kind === 'hedge' ? 1.6 : big ? 1.9 : 1.4)
   const hgt = kind === 'tiled' ? (big ? fence.tiled!.hgt[0] : fence.tiled!.hgt[1]) : kind === 'tall' ? (big ? 3.6 : 3.0) : kind === 'hedge' ? 1.3 : kind === 'rail' ? 1.2 : wt === 'noble' || wt === 'castle' || wt === 'temple' ? 2.4 : wt === 'cemetery' ? 1.5 : 1.7
@@ -773,12 +819,20 @@ export function enclosure(c: WCtx, ring: P[]) {
     closed = false
   } else path = loop
 
+  for (const r of around(c, path, closed)) fenceRun(c, kind, r.path, r.closed, hgt, half, hash(cx, cz, 9))
+  if (gf && !porch) fenceGate(c, gf, gw, hgt, half, kind, big)
+}
+
+/** 一段院墙；tone 定同一座院子的墙色 */
+function fenceRun(c: WCtx, kind: FenceKind, path: P[], closed: boolean, hgt: number, half: number, tone: number) {
+  const { w, H } = c
+  const fence = c.kit.fence
   const sts = stationsOf(path, closed, 10, H, half, 0.5, 60)
   if (sts.length < 2) return
   const caps = !closed
   if (kind === 'tiled') {
     // 墙身：浅色的是抹灰，深色的是露砖
-    const body: RGB = fence.tiled!.body ?? (hash(cx, cz, 9) < 0.45 ? hex('#d9d4c8') : hex('#b3aca0'))
+    const body: RGB = fence.tiled!.body ?? (tone < 0.45 ? hex('#d9d4c8') : hex('#b3aca0'))
     const bm = body[0] > 200 ? MAT.plaster : MAT.brick
     w.c = body
     // 墙身两面（墙顶压在墙帽下，不另做）；墙帽：两坡小瓦顶与檐下的底板
@@ -797,7 +851,7 @@ export function enclosure(c: WCtx, ring: P[]) {
       }
     }
   } else if (kind === 'tall') {
-    const body = mixRGB(hex('#dccaa4'), hex('#e8dbbd'), hash(cx, cz, 9))
+    const body = mixRGB(hex('#dccaa4'), hex('#e8dbbd'), tone)
     w.c = body
     sweep(w, sts, [[half + 0.06, LO], [half, hgt]], { faces: [MAT.plaster], caps: false })
     sweep(w, sts, [[-half, hgt], [-half - 0.06, LO]], { faces: [MAT.plaster], caps: false })
@@ -830,13 +884,12 @@ export function enclosure(c: WCtx, ring: P[]) {
     }
   } else {
     // 西式的石墙：毛石墙身、挑出的压顶石
-    w.c = shade(STONE, 0.92 + hash(cx, cz, 9) * 0.14)
+    w.c = shade(STONE, 0.92 + tone * 0.14)
     sweep(w, sts, [[half + 0.04, LO], [half, hgt]], { faces: [MAT.stone], caps: false })
     sweep(w, sts, [[-half, hgt], [-half - 0.04, LO]], { faces: [MAT.stone], caps: false })
     w.c = shade(STONE, 1.08)
     sweep(w, sts, [[half + 0.07, hgt - 0.02], [half + 0.07, hgt + 0.08], [0, hgt + 0.2], [-half - 0.07, hgt + 0.08], [-half - 0.07, hgt - 0.02]], { faces: [MAT.plain, MAT.plain, MAT.plain, MAT.plain], caps })
   }
-  if (gf && !porch) fenceGate(c, gf, gw, hgt, half, kind, big)
 }
 
 /** 院门：门柱与门扇；瓦顶墙是带瓦顶的小门楼，抹灰高墙是墙上开的尖拱门洞，石墙为石门柱与木门，栏杆为石柱 */

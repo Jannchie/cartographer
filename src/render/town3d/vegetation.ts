@@ -355,6 +355,18 @@ export function treeInstances(st: Settlement, life: Map<object, Life>, H: (x: nu
   for (const g of st.greens) gGrid.addPoly(g.poly, 0, g)
   const wGrid = new Grid<{ poly: Pt[]; type: string }>(W, D, 64)
   for (const w of st.wards) wGrid.addPoly(w.poly, 0, w)
+  // 院墙与城墙：树干、灌木让开墙身（hw 为墙的半厚）
+  const sGrid = new Grid<{ a: Pt; b: Pt; hw: number; life: Span }>(W, D, 16)
+  const addWall = (loop: Pt[], hw: number, l: Span, solid?: boolean[]) => {
+    for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+      const a = loop[j]
+      const b = loop[i]
+      const pad = hw + 2
+      if (!solid || solid[j]) sGrid.add(Math.min(a[0], b[0]) - pad, Math.min(a[1], b[1]) - pad, Math.max(a[0], b[0]) + pad, Math.max(a[1], b[1]) + pad, { a, b, hw, life: l })
+    }
+  }
+  for (const e of st.enclosures) addWall(e, 0.3, span(e))
+  for (const w of st.walls) addWall(w.loop, w.thickness / 2 + 0.4, span(w), w.solid)
   const pGrid = new Grid<{ poly: Pt[]; life: Span }>(W, D, 32)
   for (const p of st.plazas) pGrid.addPoly(p, 0, { poly: p, life: span(p) })
 
@@ -421,13 +433,32 @@ export function treeInstances(st: Settlement, life: Map<object, Life>, H: (x: nu
   /** 留下的乔木（位置、冠的半径、环境）：补灌木时用 */
   const kept: { x: number; z: number; r: number; ctx: Ctx; life: Span; crowd: number }[] = []
 
+  /** 树干贴着墙的挪开一点（不到一米），树皮不嵌进墙里 */
+  const offWalls = (p: Pt, l: Span): Pt => {
+    let [x, z] = p
+    for (const s of sGrid.at(x, z) ?? []) {
+      if (s.life.born >= l.died || s.life.died <= l.born) continue
+      const d = segD(x, z, s.a, s.b)
+      const need = s.hw + 0.75 - d
+      if (need <= 0 || d < 1e-3) continue
+      // 朝离开墙线的方向挪
+      const dx = s.b[0] - s.a[0]
+      const dz = s.b[1] - s.a[1]
+      const L = Math.hypot(dx, dz) || 1
+      const side = (x - s.a[0]) * -dz + (z - s.a[1]) * dx > 0 ? 1 : -1
+      x += ((-dz * side) / L) * need
+      z += ((dx * side) / L) * need
+    }
+    return [x, z]
+  }
+
   for (const t of st.trees) {
-    const [x, z] = t.p
+    const l0 = span(t)
+    const [x, z] = offWalls(t.p, l0)
     if (x < 1 || z < 1 || x > W - 1 || z > D - 1) continue
     const wd = water(x, z)
     // 树干不站在水边线上（树冠可以探到水面上）
     if (wd < 0.8 + t.r * 0.15) continue
-    const l0 = span(t)
     let born = l0.born
     let died = l0.died
 
@@ -564,7 +595,7 @@ export function treeInstances(st: Settlement, life: Map<object, Life>, H: (x: nu
     kept.push({ x, z, r: r * CROWN[v.sp], ctx, life: lf, crowd })
   }
 
-  lowPlants(st, low, { H, water, span, kept, season, seed, temp, bGrid, rGrid, wGrid, fGrid, gGrid, pGrid })
+  lowPlants(st, low, { H, water, span, kept, season, seed, temp, bGrid, rGrid, sGrid, wGrid, fGrid, gGrid, pGrid })
   const species: [string, number][] = []
   SPECIES_NAMES.forEach((n, i) => {
     const c = bag.counts[i] + low.counts[i]
@@ -635,6 +666,7 @@ interface LowEnv {
   temp: number
   bGrid: Grid<{ poly: Pt[]; life: Span }>
   rGrid: Grid<{ a: Pt; b: Pt; hw: number; id: number; main: boolean; life: Span }>
+  sGrid: Grid<{ a: Pt; b: Pt; hw: number; life: Span }>
   wGrid: Grid<{ poly: Pt[]; type: string }>
   fGrid: Grid<{ poly: Pt[]; kind: string; id: number }>
   gGrid: Grid<{ poly: Pt[]; kind: string }>
@@ -666,7 +698,7 @@ function scan(poly: Pt[], ux: number, uz: number, t: number): [number, number][]
  * 都要离房子、路面、水留出空隙：房子后来才盖的只截短寿命
  */
 function lowPlants(st: Settlement, low: Bag, env: LowEnv) {
-  const { H, water, span, season, seed, temp, bGrid, rGrid, wGrid, fGrid, gGrid } = env
+  const { H, water, span, season, seed, temp, bGrid, rGrid, sGrid, wGrid, fGrid, gGrid } = env
   const flora = townKits.get(st.params.culture).flora
   const W = st.width
   const D = st.height
@@ -694,6 +726,13 @@ function lowPlants(st: Settlement, low: Bag, env: LowEnv) {
       if (r.life.born >= died || r.life.died <= l.born) continue
       if (segD(x, z, r.a, r.b) - r.hw < rad * 0.8 + 0.2) {
         if (r.life.born > l.born) died = Math.min(died, r.life.born)
+        else return null
+      }
+    }
+    for (const s of sGrid.at(x, z) ?? []) {
+      if (s.life.born >= died || s.life.died <= l.born) continue
+      if (segD(x, z, s.a, s.b) - s.hw < rad * 0.9) {
+        if (s.life.born > l.born) died = Math.min(died, s.life.born)
         else return null
       }
     }

@@ -14,9 +14,9 @@ import type { Use } from './uses'
 import { venue } from './venues'
 import { EARTH, GILT, ROOF, STONE, STONE_DARK, TIMBER, frac, hex, pick, type Ctx } from './shared'
 
-/** 一栋建筑。st 用来把带部件名的建筑并成组（见 groups.ts） */
-export function building(c: Ctx, b: Building, fac: Facade, st: Settlement, use: Use) {
-  const { w, H } = c
+/** 一栋建筑的地基、框与派生的随机数 */
+export function siteOf(c: Ctx, b: Building, fac: Facade, use: Use): Site {
+  const { H } = c
   const poly = b.poly
   // 地基：脚下最低处往下埋 0.6 米，墙顶按最高处算（坡地上的房子不悬空）
   let g0 = Infinity
@@ -29,8 +29,7 @@ export function building(c: Ctx, b: Building, fac: Facade, st: Settlement, use: 
   const tone = b.tone
   // 按色调错开一两厘米：着色器由地基高度派生每栋房子的随机数，平地上的房子地基同高
   const base = g0 - 0.6 + (tone - 0.5) * 0.02
-  w.base = base
-  const s: Site = {
+  return {
     b,
     fac,
     f: frameOf(poly, b.ridge),
@@ -46,6 +45,30 @@ export function building(c: Ctx, b: Building, fac: Facade, st: Settlement, use: 
     floors: b.floors ?? 0,
     use,
   }
+}
+
+/** 一栋建筑檐口与屋面的大致高度（绝对高度，米） */
+export interface Rise {
+  eave: number
+  top: number
+}
+/**
+ * 邻屋收束（neighbours.ts）用的高度：民居与棚屋取各自起墙的高度，屋脊按最陡的坡度（约 45 度）估；
+ * 厅堂、塔与组合地标高低不一，按无限高算（邻屋的出檐总是让开，自己的只按邻屋的高度让）
+ */
+export function riseOf(c: Ctx, s: Site): Rise {
+  const { b, f } = s
+  const home = (b.kind === 'house' || b.kind === 'large') && !b.part && !s.use.mark
+  if (!home && b.kind !== 'shed') return { eave: Infinity, top: Infinity }
+  const eave = home ? c.kit.eave(c, s) : shedEave(c, s)
+  return { eave, top: eave + Math.min(f.a, f.b) }
+}
+
+/** 一栋建筑。st 用来把带部件名的建筑并成组（见 groups.ts） */
+export function building(c: Ctx, s: Site, st: Settlement) {
+  const { w } = c
+  const { b } = s
+  w.base = s.base
   if (venue(c, s)) return
   if (b.kind === 'shed') return shed(c, s)
   if (b.kind === 'magic') return magic(c, s)
@@ -53,6 +76,11 @@ export function building(c: Ctx, b: Building, fac: Facade, st: Settlement, use: 
   c.kit.building(c, s, groupOf(st, b))
   w.closed = false
 }
+
+/** 进深够大的一部分棚屋盖成土藏 */
+const isKura = (c: Ctx, s: Site) => !c.kit.shed.adobe && !!c.kit.shed.kura && s.f.b > 2.2 && s.t3 > 0.55
+/** 棚屋的墙顶 */
+const shedEave = (c: Ctx, s: Site) => s.g1 + (isKura(c, s) ? 4.4 : (c.kit.shed.adobe ? 2.3 : 2.5) + s.t2 * 0.5)
 
 /** 棚屋、仓房；很小的是墓碑（墓地里一块块的"棚"） */
 function shed(c: Ctx, s: Site) {
@@ -62,8 +90,8 @@ function shed(c: Ctx, s: Site) {
   const look = c.kit.shed
   if (look.adobe) return mudShed(c, s)
   // 土藏：白壁、瓦顶、厚墙的仓，下半常是海鼠壁
-  if (look.kura && f.b > 2.2 && t3 > 0.55) {
-    const y = g1 + 4.4
+  const y = shedEave(c, s)
+  if (isKura(c, s)) {
     w.c = hex('#e6e1d4')
     w.face = (t4 > 0.4 ? MAT.namako : MAT.plaster) | WIN
     walls(w, b.poly, base, y, { win: [], door: fac.door })
@@ -76,7 +104,6 @@ function shed(c: Ctx, s: Site) {
     return
   }
   const wood = shade(TIMBER, 0.85 + t3 * 0.35)
-  const y = g1 + 2.5 + t2 * 0.5
   w.roofFace = t2 > look.roof.split ? look.roof.hi : look.roof.lo
   const thatch = w.roofFace === MAT.thatch
   const roof = w.roofFace === MAT.tileEast ? pick(look.tile, tone) : thatch ? pick(ROOF.thatch, tone) : pick(ROOF.shingle, tone)
@@ -125,8 +152,8 @@ function shed(c: Ctx, s: Site) {
 /** 土坯的棚屋：平顶、筒拱或一座小穹顶 */
 function mudShed(c: Ctx, s: Site) {
   const { w } = c
-  const { b, f, fac, g1, base, t2, t3, t4 } = s
-  const y = g1 + 2.3 + t2 * 0.5
+  const { b, f, fac, base, t3, t4 } = s
+  const y = shedEave(c, s)
   const col = pick(EARTH, t3)
   w.c = col
   w.face = MAT.adobe | WIN

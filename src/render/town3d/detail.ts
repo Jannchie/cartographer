@@ -11,7 +11,9 @@
 import type { P } from '../../settlement/geom'
 import { MAT, STYLE } from './materials'
 
-type V3 = readonly [number, number, number]
+export type V3 = readonly [number, number, number]
+/** 收束一个顶点（neighbours.ts）：不必挪时原样返回同一个数组 */
+export type Fit = (p: V3) => V3
 type RGB = readonly [number, number, number]
 
 /** 实例的形状：长方体（缺朝下的一面）、半圆筒（沿局部 x，圆面朝局部 y） */
@@ -84,8 +86,13 @@ export class DetailSink {
   /**
    * 一件：中心 c，局部 x 轴 X、y 轴 Y（都是单位向量，互相垂直；Y 朝外，远处沿它缩进去），半尺寸 (hx, hy, hz)
    */
-  add(shape: number, cx: number, cy: number, cz: number, X: V3, Y: V3, hx: number, hy: number, hz: number, col: RGB, grain: number, reach: number, w: { born: number; died: number; base: number; seed: number }) {
+  add(shape: number, cx: number, cy: number, cz: number, X: V3, Y: V3, hx: number, hy: number, hz: number, col: RGB, grain: number, reach: number, w: { born: number; died: number; base: number; seed: number; fit: Fit | null }) {
     if (hx <= 0.004) return
+    // 落在隔壁屋里的不要
+    if (w.fit) {
+      const p: [number, number, number] = [cx, cy, cz]
+      if (w.fit(p) !== p) return
+    }
     if (this.n >= this.shape.length) this.grow()
     const i = this.n++
     const f = i * DET_F
@@ -217,6 +224,7 @@ export class DetailSink {
 /** 写入器里细节要用到的状态（mesh.ts 的 Writer） */
 interface Host {
   detail: DetailSink | null
+  fit: Fit | null
   c: RGB
   born: number
   died: number
@@ -238,7 +246,8 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
   const D = w.detail!
   const rib = mat === MAT.tile || mat === MAT.tileEast
   if (!rib && mat !== MAT.slate && mat !== MAT.shingle) return
-  const [a, b, c, d] = quad
+  // 与屋面的顶点同样收束（neighbours.ts），瓦垄不伸出收短了的檐口
+  const [a, b, c, d] = w.fit ? quad.map(w.fit) : quad
   // 法线：两条对角线的叉积，朝上
   const ux = c[0] - a[0]
   const uy = c[1] - a[1]

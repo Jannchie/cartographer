@@ -6,6 +6,7 @@ import { COPPER, PLASTER, ROOF, STONE, TIMBER, TIMBER_DARK, hex } from '../../..
 import type { TownKit } from '../../../../render/town3d/kits'
 import { wa } from './buildings'
 import { flora } from './flora'
+import { eave } from './houses'
 import { graveMarker, gravePlot, lantern, ship } from './props'
 import { wall } from './works'
 import { yard } from './yard'
@@ -14,6 +15,7 @@ export const kit: TownKit = {
   storey: 3.4,
   facade: 2,
   building: wa,
+  eave,
   // 木板棚屋与土藏：木瓦顶或瓦顶
   shed: { kura: true, roof: { split: 0.5, hi: MAT.shingle, lo: MAT.tileEast }, tile: ROOF.kawara, pitch: 0.5 },
   grave: { marker: graveMarker, plot: gravePlot },

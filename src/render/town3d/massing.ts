@@ -9,8 +9,9 @@ import { buildingPalette, dioramaOf, type SettleStyleId } from '../../settlement
 import type { Settlement, Wall } from '../../settlement/types'
 import { NEVER, Writer, type TownChunk } from './mesh'
 import { facades } from './facade'
+import { neighbours } from './neighbours'
 import { yards } from './yards'
-import { building } from './buildings'
+import { building, riseOf, siteOf } from './buildings'
 import { builtIndex, cityWall, enclosure, roadIndex, type WCtx } from './works'
 import { crossing, moatBridge } from './bridges'
 import { boat, pier } from './harbor'
@@ -99,6 +100,8 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   const fac = facades(st, life)
   // 墓、摊棚、风车这类"建筑"不按房子盖（见 props.ts）
   const props = propIndex(st)
+  const sites = st.buildings.map((b, i) => siteOf(c, b, fac[i], useOf(st, b)))
+  const fits = neighbours(st, life, sites.map((s) => riseOf(c, s)))
   st.buildings.forEach((b, i) => {
     if (!within(b.poly, 1.6)) return
     setLife(b)
@@ -106,10 +109,12 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     w.at(ct[0], ct[1])
     w.id = i
     const prop = props.of(b)
+    w.fit = fits(i)
     if (prop) propBuilding(c, b, prop)
-    else building(c, b, fac[i], st, useOf(st, b))
+    else building(c, sites[i], st)
   })
   w.id = -1
+  w.fit = null
   for (const wall of st.walls) {
     setLife(wall)
     cityWall(c, framed(wall, (p) => inside(p, wall.thickness + 3)))

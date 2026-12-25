@@ -6,6 +6,7 @@ import { ADOBE, COPPER, hex } from '../../../../render/town3d/shared'
 import type { TownKit } from '../../../../render/town3d/kits'
 import { islamic } from './buildings'
 import { flora } from './flora'
+import { eave } from './houses'
 import { gravePlot, ship } from './props'
 import { wall } from './works'
 import { yard } from './yard'
@@ -14,6 +15,7 @@ export const kit: TownKit = {
   storey: 3.1,
   facade: 3,
   building: islamic,
+  eave,
   shed: { adobe: true },
   grave: { stone: hex('#d9d2c0'), plot: gravePlot },
   wall,

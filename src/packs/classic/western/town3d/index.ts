@@ -6,6 +6,7 @@ import { ROOF, STONE, hex } from '../../../../render/town3d/shared'
 import type { TownKit } from '../../../../render/town3d/kits'
 import { western } from './buildings'
 import { flora } from './flora'
+import { eave } from './houses'
 import { gravePlot, ship } from './props'
 import { wall } from './works'
 import { yard } from './yard'
@@ -14,6 +15,7 @@ export const kit: TownKit = {
   storey: 3.1,
   facade: 0,
   building: western,
+  eave,
   // 木板棚屋：草顶或木瓦顶
   shed: { roof: { split: 0.6, hi: MAT.thatch, lo: MAT.shingle }, tile: ROOF.grey, pitch: 0.75 },
   grave: { plot: gravePlot },
