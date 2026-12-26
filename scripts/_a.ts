@@ -19,7 +19,7 @@ async function open(hash: string, i: number) {
   await p.goto('http://localhost:5190/' + hash)
   await wait(11000)
   await p.evaluate(FR)
-  await p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
+  await p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
   await wait(14000)
   return p
 }

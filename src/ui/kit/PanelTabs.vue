@@ -1,27 +1,20 @@
 <script setup lang="ts" generic="K extends string">
 import type { Icon as IconDef } from '@jannchie/icons'
+import { RTabs } from '@roku-ui/vue'
+import { computed } from 'vue'
+import { defineStrings } from '../../i18n'
 import { t } from '../i18n'
-import Icon from './Icon.vue'
+import { drawn } from './drawn'
+import { releaseFocus } from './focus'
 
-/** 侧边栏顶部的分页：图标 + 短名称，选中的一页墨色、下方一道强调色短线 */
-defineProps<{ tabs: { id: K; label: string; icon: IconDef<string>; title?: string }[]; modelValue: K }>()
-const emit = defineEmits<{ 'update:modelValue': [id: K] }>()
+defineStrings([['面板分页', 'Panel sections', 'パネルの分類']])
+
+/** 侧边栏顶部的分页：图标在上、短名称在下，等宽排满 */
+const props = defineProps<{ tabs: { id: K; label: string; icon: IconDef<string> }[] }>()
+const model = defineModel<K>({ required: true })
+const options = computed(() => props.tabs.map((tb) => ({ value: tb.id, label: t(tb.label), icon: drawn(tb.icon) })))
 </script>
 
 <template>
-  <nav class="ptabs" role="tablist">
-    <button
-      v-for="tb in tabs"
-      :key="tb.id"
-      type="button"
-      role="tab"
-      :aria-selected="tb.id === modelValue"
-      :class="{ on: tb.id === modelValue }"
-      :title="tb.title ? t(tb.title) : undefined"
-      @click="emit('update:modelValue', tb.id)"
-    >
-      <Icon :icon="tb.icon" :size="18" />
-      <span>{{ t(tb.label) }}</span>
-    </button>
-  </nav>
+  <RTabs v-model="model" class="ptabs" :options="options" :label="t('面板分页')" @click="releaseFocus" />
 </template>

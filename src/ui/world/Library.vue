@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { IconDownload, IconFolderOpen, IconSave, IconTrash, IconX } from '@jannchie/icons'
+import { IconDownload, IconFolderOpen, IconSave, IconTrash } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { nextTick, ref } from 'vue'
 import { lang } from '../../i18n'
 import { t } from '../i18n'
-import Icon from '../kit/Icon.vue'
+import { drawn } from '../kit/drawn'
+import Seg from '../kit/Seg.vue'
 import Sheet from '../kit/Sheet.vue'
 import * as W from './world'
 import { ws } from './world'
@@ -33,16 +35,19 @@ async function finishRename(apply: boolean) {
 </script>
 
 <template>
-  <Sheet :open="ws.library.open" label="新建与世界库" @close="W.openLibrary(false)">
+  <Sheet :open="ws.library.open" label="世界库" size="xl" @close="W.openLibrary(false)">
+      <template #actions>
+        <RButton size="sm" :icon="drawn(IconSave)" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()">{{ t('保存') }}</RButton>
+        <RButton v-if="ws.entry" size="sm" :icon="drawn(IconSave)" :disabled="ws.busy" @click="W.saveWorld(true)">{{ t('另存为新世界') }}</RButton>
+        <RButton size="sm" :icon="drawn(IconFolderOpen)" @click="emit('import')">{{ t('导入文件…') }}</RButton>
+      </template>
       <div class="library-body">
       <aside class="new-world">
         <h2>{{ t('新建世界') }}</h2>
         <p class="new-world-note">{{ t('新世界只生成自然地理；城镇、政区与交通在人文页添加。') }}</p>
         <div class="new-world-styles">
           <span>{{ t('地形风格') }}</span>
-          <div>
-            <button v-for="(x, i) in W.PRESETS" :key="x.name" type="button" :class="{ on: style === i }" :title="t(x.desc)" @click="style = i">{{ t(x.name) }}</button>
-          </div>
+          <Seg :cols="3" label="地形风格" :options="W.PRESETS.map((x, i) => ({ value: i, label: x.name, title: x.desc }))" :model-value="style" @update:model-value="(i) => (style = i)" />
         </div>
         <button v-for="src in W.SOURCES" :key="src.id" type="button" class="new-world-source" :disabled="ws.busy" @click="W.createWorld(src.id, style)">
           <strong>{{ t(src.name) }}<small v-if="!src.p"> · {{ t(W.PRESETS[style].name) }}</small></strong>
@@ -50,15 +55,6 @@ async function finishRename(apply: boolean) {
         </button>
       </aside>
       <div class="library-main">
-      <header class="modal-head">
-        <h2>{{ t('世界库') }}</h2>
-        <div class="modal-actions">
-          <button type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()"><Icon :icon="IconSave" :size="14" />{{ t('保存') }}</button>
-          <button v-if="ws.entry" type="button" class="link" :disabled="ws.busy" @click="W.saveWorld(true)"><Icon :icon="IconSave" :size="14" />{{ t('另存为新世界') }}</button>
-          <button type="button" class="link" @click="emit('import')"><Icon :icon="IconFolderOpen" :size="14" />{{ t('导入文件…') }}</button>
-          <button type="button" class="modal-close" :title="t('关闭')" @click="W.openLibrary(false)"><Icon :icon="IconX" :size="16" /></button>
-        </div>
-      </header>
       <p v-if="!ws.library.items.length" class="library-empty">{{ t('还没有保存的世界。生成满意后点「保存」，世界会连同全部数据存进这里。') }}</p>
       <ul v-else class="library-grid">
         <li v-for="m in ws.library.items" :key="m.id" class="library-card" :class="{ current: ws.entry?.id === m.id }">
@@ -70,6 +66,7 @@ async function finishRename(apply: boolean) {
             <input
               v-if="editing === m.id"
               ref="input"
+              class="input input--sm"
               v-model="draft"
               spellcheck="false"
               @keydown.enter.prevent="finishRename(true)"
@@ -80,9 +77,9 @@ async function finishRename(apply: boolean) {
             <small>{{ fmtTime(m.savedAt) }} · {{ m.W }}×{{ m.H }} · {{ m.seed }}</small>
           </div>
           <div class="library-card-actions">
-            <button type="button" class="link" @click="W.openEntry(m.id)">{{ t('打开') }}</button>
-            <button type="button" class="link" @click="W.exportEntry(m.id)"><Icon :icon="IconDownload" :size="13" />{{ t('导出') }}</button>
-            <button type="button" class="link danger-link" @click="W.deleteEntry(m.id)"><Icon :icon="IconTrash" :size="13" />{{ t('删除') }}</button>
+            <RButton variant="ghost" size="sm" @click="W.openEntry(m.id)">{{ t('打开') }}</RButton>
+            <RButton variant="ghost" size="sm" :icon="drawn(IconDownload)" @click="W.exportEntry(m.id)">{{ t('导出') }}</RButton>
+            <RButton variant="ghost" size="sm" :icon="drawn(IconTrash)" @click="W.deleteEntry(m.id)">{{ t('删除') }}</RButton>
           </div>
         </li>
       </ul>

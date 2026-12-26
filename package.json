@@ -45,6 +45,7 @@
   },
   "dependencies": {
     "@jannchie/icons": "^0.5.0",
+    "@roku-ui/vue": "1.0.0-alpha.21",
     "three": "^0.186.1",
     "vue": "^3.5.43"
   },

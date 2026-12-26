@@ -61,7 +61,7 @@ const shortcuts = computed(() => (ss.mode === 'sandbox' ? orbitShortcuts(false) 
       <p>{{ t('浏览器没能创建 WebGL，多半是显卡加速被停用了。完全退出浏览器再重新打开通常就能恢复；在 Chrome 里可以打开 chrome://gpu 查看状态。地图与区域不受影响。') }}</p>
     </div>
     <div class="neatline" aria-hidden="true"></div>
-    <nav class="tabs" role="tablist">
+    <nav class="view-tabs" role="tablist">
       <button v-for="m in MODES" :key="m.id" type="button" role="tab" :aria-selected="ss.mode === m.id" :class="{ on: ss.mode === m.id }" :title="t(m.label)" @click="setMode(m.id)">
         <Icon :icon="m.icon" :size="16" /><span>{{ t(m.label) }}</span>
       </button>

@@ -26,6 +26,7 @@ import {
   IconWaves,
   type Icon as IconDef,
 } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { computed, ref } from 'vue'
 import type { EditTool, EditView } from '../../editor/editor'
 import type { Label, WorldParams } from '../../gen/types'
@@ -39,9 +40,9 @@ import { DEFAULT_TIME, fmtTime } from '../../render/aerial/daylight'
 import { placeName } from '../../i18n'
 import { langRef, t } from '../i18n'
 import Dropdown from '../kit/Dropdown.vue'
+import { drawn } from '../kit/drawn'
 import Field from '../kit/Field.vue'
 import Fold from '../kit/Fold.vue'
-import Icon from '../kit/Icon.vue'
 import Legend from '../kit/Legend.vue'
 import Scale from '../kit/Scale.vue'
 import Section from '../kit/Section.vue'
@@ -62,11 +63,11 @@ const x100 = (v: number) => v.toFixed(2)
 const signed = (d: number) => (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`
 
 type NumKey = Exclude<keyof WorldParams, 'seed' | 'naming' | 'setting' | 'width' | 'height' | 'globe' | 'earth' | 'earthReal' | 'earthRes'>
-type ScaleDef = { key: NumKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string; inputScale?: number }
+type ScaleDef = { key: NumKey; label: string; min: number; max: number; step: number; fmt: (v: number) => string }
 /** 滑杆的范围与地址里读来的参数共用一份（见 world.ts 的 PARAM_RANGE） */
 const range = (k: keyof typeof W.PARAM_RANGE) => ({ min: W.PARAM_RANGE[k][0], max: W.PARAM_RANGE[k][1] })
 const terrainScales: ScaleDef[] = [
-  { key: 'landRatio', label: '陆地比例', ...range('landRatio'), step: 0.01, fmt: pct, inputScale: 100 },
+  { key: 'landRatio', label: '陆地比例', ...range('landRatio'), step: 0.01, fmt: pct },
   { key: 'plates', label: '板块数量', ...range('plates'), step: 1, fmt: (v) => String(v) },
   { key: 'mountains', label: '造山强度', ...range('mountains'), step: 0.05, fmt: x100 },
   { key: 'coastRoughness', label: '海岸破碎', ...range('coastRoughness'), step: 0.05, fmt: x100 },
@@ -103,16 +104,16 @@ const toggles3d = computed(() => [
   { label: '地名', on: v.labels },
 ])
 const toggleKeys = ['clouds', 'haze', 'roads', 'stage', 'labels'] as const
-const lookScales: { key: keyof Look; label: string; min: number; max: number; step: number; fmt: (v: number) => string; inputScale?: number }[] = [
+const lookScales: { key: keyof Look; label: string; min: number; max: number; step: number; fmt: (v: number) => string }[] = [
   { label: '曝光', key: 'ev', min: -2, max: 2, step: 0.05, fmt: (x) => `${signed(2)(x)} EV` },
   { label: '色温', key: 'temp', min: -1, max: 1, step: 0.05, fmt: signed(2) },
-  { label: '饱和度', key: 'saturation', min: 0, max: 2, step: 0.01, fmt: pct, inputScale: 100 },
-  { label: '对比度', key: 'contrast', min: 0.5, max: 2, step: 0.01, fmt: pct, inputScale: 100 },
+  { label: '饱和度', key: 'saturation', min: 0, max: 2, step: 0.01, fmt: pct },
+  { label: '对比度', key: 'contrast', min: 0.5, max: 2, step: 0.01, fmt: pct },
   { label: '褪色', key: 'fade', min: 0, max: 0.15, step: 0.005, fmt: (x) => pct(x / 0.15) },
   { label: '泛光', key: 'bloom', min: 0, max: 0.4, step: 0.01, fmt: (x) => pct(x / 0.4) },
-  { label: '光晕', key: 'halation', min: 0, max: 1, step: 0.01, fmt: pct, inputScale: 100 },
+  { label: '光晕', key: 'halation', min: 0, max: 1, step: 0.01, fmt: pct },
   { label: '色差', key: 'aberration', min: 0, max: 4, step: 0.1, fmt: (x) => `${x.toFixed(1)} px` },
-  { label: '暗角', key: 'vignette', min: 0, max: 1, step: 0.01, fmt: pct, inputScale: 100 },
+  { label: '暗角', key: 'vignette', min: 0, max: 1, step: 0.01, fmt: pct },
   { label: '颗粒', key: 'grain', min: 0, max: 0.15, step: 0.005, fmt: (x) => pct(x / 0.15) },
   { label: '颗粒大小', key: 'grainSize', min: 1, max: 3, step: 0.1, fmt: (x) => `${x.toFixed(1)} px` },
 ]
@@ -235,7 +236,7 @@ const found = computed(() => {
       <div v-if="ws.frozen && ws.tab === 'terrain'" class="frozen-note">
         <h3>{{ t('已定稿') }}<template v-if="ws.entry"> · {{ ws.entry.name }}</template></h3>
         <p>{{ t('地形已是数据，与种子无关：种子与地形参数不再起作用，地形画笔直接修改这份地形；气候、水系与人文层仍可调整与重算。') }}</p>
-        <button type="button" class="link" :title="t('去掉定稿地形，重新由种子、参数与草图生成')" @click="W.unfreeze()">{{ t('解除定稿') }}</button>
+        <RButton variant="ghost" size="sm" :title="t('去掉定稿地形，重新由种子、参数与草图生成')" @click="W.unfreeze()">{{ t('解除定稿') }}</RButton>
       </div>
       <div class="seed" :class="{ locked: ws.frozen }">
         <input
@@ -251,7 +252,7 @@ const found = computed(() => {
       </div>
       <div v-if="ws.tab === 'terrain'" class="source">
         <span>{{ t('来源') }} · <b>{{ t(sourceName) }}</b></span>
-        <button type="button" class="link" :title="t('换一种来源，或打开世界库里保存的世界')" @click="W.openLibrary()"><Icon :icon="IconPlus" :size="13" />{{ t('新建…') }}</button>
+        <RButton variant="ghost" size="sm" :icon="drawn(IconPlus)" :title="t('换一种来源，或打开世界库里保存的世界')" @click="W.openLibrary()">{{ t('新建…') }}</RButton>
       </div>
     </div>
 
@@ -265,8 +266,8 @@ const found = computed(() => {
         <template v-if="!ws.sketch">
           <p class="plan-note">{{ t('画出大陆轮廓与山脉走向，其余细节按种子随机生成；之后随时改草图重算。') }}</p>
           <div class="pair">
-            <button type="button" :title="t('从一片汪洋开始，圈出大陆')" @click="W.startSketch('blank')"><Icon :icon="IconShapes" :size="14" />{{ t('空白画布') }}</button>
-            <button type="button" :title="t('以当前世界的海陆与主要山脉为底稿，在上面修改')" @click="W.startSketch('world')"><Icon :icon="IconMap" :size="14" />{{ t('当前世界') }}</button>
+            <RButton :icon="drawn(IconShapes)" :title="t('从一片汪洋开始，圈出大陆')" @click="W.startSketch('blank')">{{ t('空白画布') }}</RButton>
+            <RButton :icon="drawn(IconMap)" :title="t('以当前世界的海陆与主要山脉为底稿，在上面修改')" @click="W.startSketch('world')">{{ t('当前世界') }}</RButton>
           </div>
         </template>
         <template v-else>
@@ -275,11 +276,11 @@ const found = computed(() => {
           <div v-if="ws.range && ws.tool === 'ridge'" class="sub">
             <Scale label="山脉高度" :min="0.2" :max="2" :step="0.05" :reset="1" :fmt="x100" :model-value="ws.range.height" @update:model-value="(x) => W.setRange({ height: x })" />
             <Scale label="山体宽度" :min="20" :max="500" :step="10" :reset="140" :fmt="(x) => `${Math.round(x)} km`" :model-value="ws.range.width" @update:model-value="(x) => W.setRange({ width: x })" />
-            <button type="button" class="danger" :title="t('删除（Delete）')" @click="W.deleteRange()"><Icon :icon="IconTrash" :size="14" />{{ t('删除这条山脉') }}</button>
+            <RButton variant="danger" wide :icon="drawn(IconTrash)" :title="t('删除（Delete）')" @click="W.deleteRange()">{{ t('删除这条山脉') }}</RButton>
           </div>
           <div class="pair">
-            <button type="button" :title="t('地点编辑过后会固定不动；按当前的海陆重新生成全部城镇与地名')" @click="W.regenPlaces()"><Icon :icon="IconDices" :size="14" />{{ t('重排地点') }}</button>
-            <button type="button" :title="t('移除草图，大陆回到按陆地比例随机生成')" @click="W.endSketch()"><Icon :icon="IconReset" :size="14" />{{ t('移除草图') }}</button>
+            <RButton :icon="drawn(IconDices)" :title="t('地点编辑过后会固定不动；按当前的海陆重新生成全部城镇与地名')" @click="W.regenPlaces()">{{ t('重排地点') }}</RButton>
+            <RButton :icon="drawn(IconReset)" :title="t('移除草图，大陆回到按陆地比例随机生成')" @click="W.endSketch()">{{ t('移除草图') }}</RButton>
           </div>
         </template>
       </div>
@@ -305,9 +306,9 @@ const found = computed(() => {
           reset-tip="双击回到当前生成的值"
           @update:model-value="(x) => W.setParam(s.key, x)"
         />
-        <button type="button" class="link" @click="W.resetParams()">{{ t('恢复默认参数') }}</button>
+        <RButton variant="ghost" size="sm" @click="W.resetParams()">{{ t('恢复默认参数') }}</RButton>
       </Fold>
-      <button v-if="!ws.frozen && !p.earthReal" type="button" class="wide" :disabled="ws.busy" :title="t('把当前地形存成数据：之后与种子和地形参数无关，地形画笔直接修改这份地形。可撤销，也可解除定稿')" @click="W.freezeTerrain()"><Icon :icon="IconLock" :size="14" />{{ t('定稿地形') }}</button>
+      <RButton v-if="!ws.frozen && !p.earthReal" wide :icon="drawn(IconLock)" :disabled="ws.busy" :title="t('把当前地形存成数据：之后与种子和地形参数无关，地形画笔直接修改这份地形。可撤销，也可解除定稿')" @click="W.freezeTerrain()">{{ t('定稿地形') }}</RButton>
       <div class="tool-group">
         <h3>{{ t('地形笔刷') }}</h3>
         <Seg :cols="4" :options="TERRAIN_TOOLS" :model-value="ws.tool" @update:model-value="W.pickTool" />
@@ -335,12 +336,12 @@ const found = computed(() => {
       </div>
       <div v-if="ws.mode === 'edit' && regionTool" class="sub">
         <Scale label="地峡宽度" :min="2" :max="40" :step="1" :fmt="(x) => t('{n} 格', { n: Math.round(x) })" v-model="ws.neck" />
-        <button type="button" class="wide" :title="t('在窄于「地峡宽度」的地方把陆地切开，每块大陆核心各成一洲')" @click="W.autoRegions()"><Icon :icon="IconWand" :size="14" />{{ t('自动划分大洲') }}</button>
+        <RButton wide :icon="drawn(IconWand)" :title="t('在窄于「地峡宽度」的地方把陆地切开，每块大陆核心各成一洲')" @click="W.autoRegions()">{{ t('自动划分大洲') }}</RButton>
         <div v-if="ws.region" class="inspector">
-          <Field label="原名"><input :value="ws.region.name" spellcheck="false" @input="W.editRegionName('name', val($event))" /></Field>
-          <Field label="中文名"><input :value="ws.region.zh" spellcheck="false" @input="W.editRegionName('zh', val($event))" /></Field>
-          <Field label="日文名"><input :value="ws.region.ja" spellcheck="false" @input="W.editRegionName('ja', val($event))" /></Field>
-          <button type="button" class="danger" @click="W.deleteRegion()"><Icon :icon="IconTrash" :size="14" />{{ t('删除这个大洲') }}</button>
+          <Field label="原名"><input class="input input--sm" :value="ws.region.name" spellcheck="false" @input="W.editRegionName('name', val($event))" /></Field>
+          <Field label="中文名"><input class="input input--sm" :value="ws.region.zh" spellcheck="false" @input="W.editRegionName('zh', val($event))" /></Field>
+          <Field label="日文名"><input class="input input--sm" :value="ws.region.ja" spellcheck="false" @input="W.editRegionName('ja', val($event))" /></Field>
+          <RButton variant="danger" wide :icon="drawn(IconTrash)" @click="W.deleteRegion()">{{ t('删除这个大洲') }}</RButton>
         </div>
       </div>
       <div class="tool-group">
@@ -350,11 +351,11 @@ const found = computed(() => {
         </Field>
         <template v-if="ws.mode === 'areas'">
           <AreaPanel />
-          <button type="button" class="wide" @click="W.setMode('2d')">{{ t('完成区域编辑') }}</button>
+          <RButton wide @click="W.setMode('2d')">{{ t('完成区域编辑') }}</RButton>
         </template>
         <template v-else>
           <p class="plan-note">{{ t('大陆、海、湖、山脉、盆地、沙漠与森林的范围和名称：自动推断，可在纸图上改边界与名字。') }}</p>
-          <button type="button" class="wide" @click="W.setMode('areas')"><Icon :icon="IconRegion" :size="14" />{{ t('编辑地理区域') }}</button>
+          <RButton wide :icon="drawn(IconRegion)" @click="W.setMode('areas')">{{ t('编辑地理区域') }}</RButton>
         </template>
       </div>
     </Section>
@@ -373,7 +374,7 @@ const found = computed(() => {
       <p v-if="p.earthReal" class="plan-note">{{ t('真实地球的地形与气候取自观测数据，不生成人文层。') }}</p>
       <template v-else-if="!hasHuman">
         <p class="plan-note">{{ t('人文层包括城镇、政区与交通。地形与自然地理定下后再添加，之后改动地形时随之重算。') }}</p>
-        <button type="button" class="wide" :title="t('地理定下后，放置城镇、划分政区、修建道路与航线')" @click="W.setSettlements(true)"><Icon :icon="IconMapPinPlus" :size="14" />{{ t('添加人文层') }}</button>
+        <RButton wide :icon="drawn(IconMapPinPlus)" :title="t('地理定下后，放置城镇、划分政区、修建道路与航线')" @click="W.setSettlements(true)">{{ t('添加人文层') }}</RButton>
       </template>
       <template v-else>
         <dl v-if="ws.human" class="human-stats">
@@ -384,7 +385,7 @@ const found = computed(() => {
           <div><dt>{{ t('国家') }}</dt><dd>{{ ws.human.realms.length }}</dd></div>
         </dl>
         <Variant label="人文方案" title="地形不变，换一套城镇选址、政区划分与道路" :model-value="p.placeVariant ?? 0" @update:model-value="W.setPlaceVariant" />
-        <button v-if="ws.human" type="button" class="wide" :title="t('切到纸图，按国家着色并画出政区界线')" @click="W.viewPolitical()"><Icon :icon="IconMap" :size="14" />{{ t('在纸图中查看政区') }}</button>
+        <RButton v-if="ws.human" wide :icon="drawn(IconMap)" :title="t('切到纸图，按国家着色并画出政区界线')" @click="W.viewPolitical()">{{ t('在纸图中查看政区') }}</RButton>
         <div v-if="ws.human?.realms.length" class="tool-group">
           <h3>{{ t('国家') }}</h3>
           <ul class="realm-list">
@@ -397,7 +398,7 @@ const found = computed(() => {
         </div>
         <div class="tool-group">
           <h3>{{ t('城镇') }}</h3>
-          <input v-model="townQuery" class="find" inputmode="search" enterkeyhint="search" spellcheck="false" autocomplete="off" :placeholder="t('查找城镇')" :aria-label="t('查找城镇')" @keydown.enter="found[0] && W.gotoPlace(found[0].i)" @keydown.esc="townQuery = ''" />
+          <input v-model="townQuery" class="input input--sm" inputmode="search" enterkeyhint="search" spellcheck="false" autocomplete="off" :placeholder="t('查找城镇')" :aria-label="t('查找城镇')" @keydown.enter="found[0] && W.gotoPlace(found[0].i)" @keydown.esc="townQuery = ''" />
           <ul v-if="townQuery.trim()" class="realm-list">
             <li v-for="f in found" :key="f.i">
               <button type="button" :class="{ on: f.i === ws.place }" @click="W.gotoPlace(f.i)">
@@ -408,7 +409,7 @@ const found = computed(() => {
           </ul>
           <Seg :cols="4" :options="TOWN_TOOLS" :model-value="ws.tool" @update:model-value="W.pickTool" />
         </div>
-        <button type="button" class="link" :title="t('去掉城镇、政区与交通，继续修改自然地理')" @click="W.setSettlements(false)">{{ t('移除人文层') }}</button>
+        <RButton variant="ghost" size="sm" :title="t('去掉城镇、政区与交通，继续修改自然地理')" @click="W.setSettlements(false)">{{ t('移除人文层') }}</RButton>
       </template>
     </Section>
 
@@ -423,16 +424,16 @@ const found = computed(() => {
       </div>
       <Legend :items="[{ label: '显示地名', on: ws.showNames }]" @toggle="W.setShowNames(!ws.showNames)" />
       <UndoPair :stack="W.undoStack" @undo="W.undo()" @redo="W.redo()" />
-      <button type="button" class="link" :title="t('清除全部编辑')" @click="W.clearEdits()">{{ t('清除编辑') }}</button>
+      <RButton variant="ghost" size="sm" :title="t('清除全部编辑')" @click="W.clearEdits()">{{ t('清除编辑') }}</RButton>
       <div v-if="ws.insp" class="inspector">
         <h3>{{ t('地点') }}</h3>
-        <Field label="原名"><input :value="ws.insp.name" spellcheck="false" @input="W.editLabelName('name', val($event))" @change="W.endLabelEdit()" /></Field>
-        <Field label="中文名"><input :value="ws.insp.zh" spellcheck="false" @input="W.editLabelName('zh', val($event))" @change="W.endLabelEdit()" /></Field>
-        <Field label="日文名"><input :value="ws.insp.ja" spellcheck="false" @input="W.editLabelName('ja', val($event))" @change="W.endLabelEdit()" /></Field>
+        <Field label="原名"><input class="input input--sm" :value="ws.insp.name" spellcheck="false" @input="W.editLabelName('name', val($event))" @change="W.endLabelEdit()" /></Field>
+        <Field label="中文名"><input class="input input--sm" :value="ws.insp.zh" spellcheck="false" @input="W.editLabelName('zh', val($event))" @change="W.endLabelEdit()" /></Field>
+        <Field label="日文名"><input class="input input--sm" :value="ws.insp.ja" spellcheck="false" @input="W.editLabelName('ja', val($event))" @change="W.endLabelEdit()" /></Field>
         <Field label="类型">
           <Dropdown :options="KINDS.map(([k, n]) => ({ value: k, label: n }))" :model-value="ws.insp.kind" @update:model-value="W.setLabelKind" />
         </Field>
-        <button type="button" class="danger" :title="t('删除（Delete）')" @click="W.deleteSelected()"><Icon :icon="IconTrash" :size="14" />{{ t('删除地点') }}</button>
+        <RButton variant="danger" wide :icon="drawn(IconTrash)" :title="t('删除（Delete）')" @click="W.deleteSelected()">{{ t('删除地点') }}</RButton>
       </div>
     </Section>
 
@@ -507,7 +508,7 @@ const found = computed(() => {
         :model-value="h.sectionHeight"
         @update:model-value="(x) => W.setHolo({ sectionHeight: x })"
       />
-      <button type="button" class="link" @click="W.resetHoloView()">{{ t('复位视角') }}</button>
+      <RButton variant="ghost" size="sm" @click="W.resetHoloView()">{{ t('复位视角') }}</RButton>
     </Section>
 
     <Section v-if="ws.mode === '2d'" v-show="ws.tab === 'look'">

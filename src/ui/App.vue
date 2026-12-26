@@ -2,6 +2,7 @@
 import { defineStrings } from '../i18n'
 
 defineStrings([
+  ['保存（有未保存的编辑）', 'Save (unsaved edits)', '保存（未保存の編集あり）'],
   ['复制链接', 'Copy link', 'リンクをコピー'],
   ['已复制', 'Copied', 'コピーしました'],
   ['有编辑的世界请导出世界文件', 'Edited world: export the world file', '編集した世界はワールドファイルで共有'],
@@ -9,12 +10,13 @@ defineStrings([
 </script>
 
 <script setup lang="ts">
-import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconLink, IconMountain, IconPalette, IconRegion, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
+import { IconCastle, IconChartBar, IconDatabase, IconDiorama, IconFlag, IconImage, IconLeaf, IconLibrary, IconLink, IconMountain, IconPalette, IconRegion, IconSave, IconShapes, IconSliders, IconSprout } from '@jannchie/icons'
+import { RButton, RMenuHost, RToastHost } from '@roku-ui/vue'
 import { computed, ref, watchEffect } from 'vue'
 import { app, copyLink, storeGet, storeSet } from './app'
 import { langRef, t } from './i18n'
+import { drawn } from './kit/drawn'
 import ExportMenu, { type ExportItem } from './kit/ExportMenu.vue'
-import Icon from './kit/Icon.vue'
 import PanelTabs from './kit/PanelTabs.vue'
 import Home from './Home.vue'
 import LangSelect from './LangSelect.vue'
@@ -36,17 +38,17 @@ import { narrow, useSheet } from './sheet'
 const linkItem = (off?: ExportItem['off']): ExportItem => ({ label: '复制链接', icon: IconLink, run: copyLink, done: '已复制', off })
 // 导出格式：纸图才有矢量版本
 const worldExports = computed<ExportItem[]>(() => [
-  { label: 'PNG', title: '导出当前视图的图片', icon: IconImage, run: W.exportPng },
-  ...(ws.mode === '2d' || ws.mode === 'areas' ? [{ label: 'SVG', title: '纸图的矢量版本，可无损放大', icon: IconShapes, run: W.exportSvg }] : []),
-  { label: '世界文件', title: '整个世界的数据（.json），导入后直接显示，与种子无关', icon: IconDatabase, run: W.exportWorldFile },
+  { label: 'PNG', icon: IconImage, run: W.exportPng },
+  ...(ws.mode === '2d' || ws.mode === 'areas' ? [{ label: 'SVG', icon: IconShapes, run: W.exportSvg }] : []),
+  { label: '世界文件', icon: IconDatabase, run: W.exportWorldFile },
   linkItem(() => !W.linkable() && '有编辑的世界请导出世界文件'),
 ])
 const settleExports = computed<ExportItem[]>(() => [
   ...(S.ss.mode === 'sandbox'
-    ? [{ label: 'PNG', title: '导出当前视图的图片', icon: IconImage, run: S.exportPng }]
+    ? [{ label: 'PNG', icon: IconImage, run: S.exportPng }]
     : [
-        { label: 'PNG', title: '按 2 倍分辨率导出', icon: IconImage, run: S.exportPng },
-        { label: 'SVG', title: '矢量版本，可无损放大', icon: IconShapes, run: S.exportSvg },
+        { label: 'PNG', icon: IconImage, run: S.exportPng },
+        { label: 'SVG', icon: IconShapes, run: S.exportSvg },
       ]),
   linkItem(),
 ])
@@ -54,9 +56,9 @@ const settleExports = computed<ExportItem[]>(() => [
 // 侧边栏分页：按生成阶段（地形 → 自然 → 人文），外观页的内容随舞台模式
 const worldTabs = [
   { id: 'terrain' as const, label: '地形', icon: IconMountain },
-  { id: 'nature' as const, label: '自然', icon: IconLeaf, title: '气候、大洲与地理区域' },
-  { id: 'human' as const, label: '人文', icon: IconFlag, title: '城镇、政区与交通' },
-  { id: 'look' as const, label: '外观', icon: IconPalette, title: '当前视图的显示选项' },
+  { id: 'nature' as const, label: '自然', icon: IconLeaf },
+  { id: 'human' as const, label: '人文', icon: IconFlag },
+  { id: 'look' as const, label: '外观', icon: IconPalette },
   { id: 'stats' as const, label: '统计', icon: IconChartBar },
 ]
 // 区域视图里多出一页"区域"；沙盘模式下绘图风格页换成沙盘选项
@@ -69,13 +71,13 @@ const settleTabs = computed(() => [
 ])
 
 const growExports = [
-  { label: 'PNG', title: '按 2 倍分辨率导出', icon: IconImage, run: G.exportPng },
-  { label: 'SVG', title: '矢量版本，可无损放大', icon: IconShapes, run: G.exportSvg },
-  { label: '生长状态', title: '这一局的生长状态（.json）：路、地块、地形笔画', icon: IconDatabase, run: G.exportState },
+  { label: 'PNG', icon: IconImage, run: G.exportPng },
+  { label: 'SVG', icon: IconShapes, run: G.exportSvg },
+  { label: '生长状态', icon: IconDatabase, run: G.exportState },
 ]
 const growTabs = [
-  { id: 'info' as const, label: '属性', icon: IconSprout, title: '人口、选中的东西与统计' },
-  { id: 'map' as const, label: '地图', icon: IconMountain, title: '新建地图与绘图风格' },
+  { id: 'info' as const, label: '属性', icon: IconSprout },
+  { id: 'map' as const, label: '地图', icon: IconMountain },
 ]
 
 const file = ref<HTMLInputElement>()
@@ -151,11 +153,13 @@ watchEffect(() => {
 </script>
 
 <template>
+  <RMenuHost />
+  <RToastHost />
   <Home v-show="app.module === 'home'" @open="openLibrary" />
   <Library @import="openFile" />
   <Plugins />
   <div v-show="app.module !== 'home'" class="app" :class="{ resizing, [`sheet-${sheet.snap.value}`]: narrow, 'sheet-drag': sheet.dragging.value }" :style="appStyle">
-    <aside ref="panel" class="panel">
+    <aside ref="panel" class="side">
       <!-- 窄屏抽屉的把手：拖动换档，轻点开合 -->
       <div
         class="sheet-grip"
@@ -174,10 +178,13 @@ watchEffect(() => {
         <div class="masthead-top">
           <button type="button" class="wordmark" :title="t('回到首页')" @click="app.module = 'home'">Cartographer</button>
           <div class="file">
-            <button v-show="app.module === 'world'" type="button" class="link" :title="t('保存的世界、导入与导出')" @click="W.openLibrary()">{{ t('世界库') }}</button>
-            <button v-show="app.module === 'world'" type="button" class="link" :disabled="ws.busy" :title="t('保存到世界库：存下整个世界的数据，打开时直接显示')" @click="W.saveWorld()">
-              {{ t('保存') }}<i v-if="ws.unsaved" class="unsaved-dot" role="img" :aria-label="t('有未保存的编辑')" :title="t('有未保存的编辑')"></i>
-            </button>
+            <template v-if="app.module === 'world'">
+              <RButton size="sm" :icon="drawn(IconLibrary)" :label="t('世界库')" @click="W.openLibrary()" />
+              <span class="save">
+                <RButton size="sm" :icon="drawn(IconSave)" :disabled="ws.busy" :label="t(ws.unsaved ? '保存（有未保存的编辑）' : '保存')" @click="W.saveWorld()" />
+                <i v-if="ws.unsaved" class="unsaved-dot" aria-hidden="true"></i>
+              </span>
+            </template>
             <LangSelect />
           </div>
         </div>
@@ -193,21 +200,21 @@ watchEffect(() => {
       <!-- 生成常驻在底部：改完参数点它才重新生成；导出是旁边的图标按钮，点开选格式 -->
       <footer class="panel-foot">
         <template v-if="app.module === 'world'">
-          <button type="button" class="primary" :class="{ dirty: ws.dirty }" :disabled="ws.busy" @click="W.generate()">
+          <RButton variant="primary" size="lg" :class="{ dirty: ws.dirty }" :disabled="ws.busy" @click="W.generate()">
             {{ t(ws.dirty ? '按新参数生成' : '生成世界') }}
-          </button>
+          </RButton>
           <ExportMenu :items="worldExports" />
         </template>
         <template v-else-if="app.module === 'grow'">
-          <button type="button" class="primary" :title="t('换一张地图从头来：当前这张清空（可撤销）')" @click="G.openNewMap()">
+          <RButton variant="primary" size="lg" :title="t('换一张地图从头来：当前这张清空（可撤销）')" @click="G.openNewMap()">
             {{ t('新建地图') }}
-          </button>
+          </RButton>
           <ExportMenu :items="growExports" />
         </template>
         <template v-else>
-          <button type="button" class="primary" :class="{ dirty: S.dirty.value }" @click="S.run()">
+          <RButton variant="primary" size="lg" :class="{ dirty: S.dirty.value }" @click="S.run()">
             {{ t(S.dirty.value ? '按新参数生成' : '生成聚落') }}
-          </button>
+          </RButton>
           <ExportMenu :items="settleExports" />
         </template>
       </footer>

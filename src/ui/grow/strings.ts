@@ -75,7 +75,6 @@ defineStrings([
   ['重做', 'Redo', 'やり直し'],
   ['正在规划', 'Planning', '計画中'],
   ['生长状态', 'Growth state', '成長データ'],
-  ['这一局的生长状态（.json）：路、地块、地形笔画', 'The state of this game (.json): roads, lots and terrain strokes', 'この回のデータ（.json）：道・区画・地形の筆跡'],
   [
     '从一片荒地长成聚落：按规划自己长，也可以随时动手画路、摆建筑、改地形',
     'From wild land to a settlement: it grows along its plan, and you can draw roads, place buildings and reshape terrain at any time',
@@ -83,8 +82,6 @@ defineStrings([
   ],
   ['村落生长', 'Village builder', '村づくり'],
   ['属性', 'Properties', 'プロパティ'],
-  ['人口、选中的东西与统计', 'Population, selection and statistics', '人口・選択中のもの・統計'],
-  ['新建地图与绘图风格', 'New map and drawing style', '新しい地図と描画スタイル'],
   ['新建地图', 'New map', '新しい地図'],
   ['换一张地图从头来：当前这张清空（可撤销）', 'Start a new map from scratch: the current one is cleared (undoable)', '新しい地図で最初から：いまの地図は消去される（元に戻せます）'],
   ['空白平地', 'Blank land', '何もない平地'],

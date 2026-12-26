@@ -1,0 +1,47 @@
+/*
+ * 组件库（@roku-ui/vue）的主题：只改它的设计变量，换成纸、墨与本应用的字体、小圆角，不改它的类。
+ * 在 main.ts 里排在 tokens.css 之后；选择器与它的亮色方案同样具体，后来的生效。
+ */
+:root[data-scheme='light'] {
+  --font-sans: var(--ui);
+  --font-mono: var(--mono);
+  font-feature-settings: normal;
+
+  --bg: var(--paper);
+  --surface: var(--paper);
+  --surface-2: var(--paper-2);
+  --surface-3: #dfd4bd;
+  --surface-4: #d3c6aa;
+  --pop: #f7f2e7;
+  --scrim: rgba(20, 18, 15, 0.55);
+
+  --fill: var(--paper-2);
+  --fill-hover: #dfd4bd;
+  --fill-active: #cfc1a3;
+  --groove: #cfc1a3;
+  --placeholder: var(--paper-2);
+  --raised-fill: #ebe2cf;
+  --raised-fill-hover: #dfd4bd;
+  --raised-fill-active: #cfc1a3;
+
+  --line: var(--rule);
+  --line-2: var(--rule-2);
+  --line-3: var(--ink-3);
+
+  --text: var(--ink);
+  --text-2: var(--ink-2);
+  --text-3: var(--ink-3);
+  --text-disabled: #a29785;
+
+  /* 强调色与警示色本应用自己也用；ease 同名同义 */
+  --accent: #3f6e62;
+  --accent-hover: var(--accent-2);
+  --accent-contrast: var(--accent-ink);
+  --danger: #a3412c;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --shadow-pop: 0 10px 28px rgba(30, 26, 21, 0.18);
+}

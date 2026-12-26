@@ -43,11 +43,11 @@ try {
   await page.evaluateOnNewDocument(() => localStorage.setItem('lang', 'zh'))
   await page.goto(`${server.resolvedUrls!.local[0]}#/world?${query}`, { waitUntil: 'load' })
   // 世界模块默认停在纸图：切到沙盘，场景这时才装入世界
-  await page.waitForSelector('.tabs button:nth-child(2)')
+  await page.waitForSelector('.view-tabs button:nth-child(2)')
   await page.waitForFunction("!document.querySelector('.stage .loading')", { timeout: 120_000, polling: 300 })
   await new Promise((r) => setTimeout(r, 500))
   await page.waitForFunction("!document.querySelector('.stage .loading')", { timeout: 120_000, polling: 300 })
-  await page.evaluate("document.querySelector('.stage .tabs button:nth-child(2)').click()")
+  await page.evaluate("document.querySelector('.stage .view-tabs button:nth-child(2)').click()")
   await page.waitForFunction('window.__scene?.world', { timeout: 120_000, polling: 300 })
   await page.evaluate('window.__scene.warm')
   if (!flags.includes('--ui'))

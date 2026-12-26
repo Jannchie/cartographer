@@ -10,7 +10,7 @@ watch(open, (v) => storeSet(props.id, v ? '1' : '0'))
 </script>
 
 <template>
-  <div class="fold" :class="{ open }">
+  <div class="folder" :class="{ open }">
     <button type="button" class="fold-head" :aria-expanded="open" @click="open = !open">
       <span>{{ t(label) }}</span><i></i>
     </button>

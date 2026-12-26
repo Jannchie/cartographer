@@ -10,7 +10,7 @@ for (const [name, hash, i] of [['town', '#/settlement?seed=birch&population=3000
   await p.goto('http://localhost:5190/' + hash)
   await wait(12000)
   await p.evaluate(`window.__f = []; (() => { let l = performance.now(); const t = () => { const n = performance.now(); window.__f.push([n, n - l]); l = n; requestAnimationFrame(t) }; t() })()`)
-  await p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
+  await p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
   const t0 = Date.now()
   for (let k = 0; k < 60; k++) {
     await wait(1500)

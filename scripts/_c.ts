@@ -9,7 +9,7 @@ for (const [name, hash, i] of [['town', '#/settlement?seed=birch&population=6000
   await p.goto('http://localhost:5190/' + hash)
   await wait(10000)
   await p.screenshot({ path: `${S}/${name}-1.png` })
-  await p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
+  await p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
   await wait(12000)
   await p.screenshot({ path: `${S}/${name}-2.png` })
   const c = await p.createCDPSession()

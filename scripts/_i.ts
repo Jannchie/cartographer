@@ -6,7 +6,7 @@ for (const [n, h, i] of [['world', '#/world?seed=saffron&settlements=1', 1], ['t
   const p = await b.newPage(); p.on('pageerror', (e) => console.log('ERR', String(e).slice(0, 200)))
   await p.setViewport({ width: 1000, height: 640 })
   await p.goto('http://localhost:5190/' + h); await wait(11000)
-  await p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`); await wait(12000)
+  await p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[${i}].click()`); await wait(12000)
   const st = async (k: string) => { await wait(500); console.log(n, k, await p.evaluate(`JSON.stringify([...document.querySelectorAll('.probe')].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return [e.className, Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] }))`)) }
   await p.mouse.move(600, 300); await st('远处')
   await p.mouse.move(740, 400); await st('移到卡下'); await p.screenshot({ path: `${S}/pb/${n}.png` })

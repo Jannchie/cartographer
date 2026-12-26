@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { IconPlus, IconTrash } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { computed } from 'vue'
 import { polylineLength } from '../../settlement/geom'
 import { settleThemes } from '../../settlement/themes'
 import { t } from '../i18n'
-import Icon from '../kit/Icon.vue'
+import { drawn } from '../kit/drawn'
 import Section from '../kit/Section.vue'
 import Swatches from '../kit/Swatches.vue'
 import * as G from './grow'
@@ -51,7 +52,7 @@ const terrainName = computed(() => {
           <dl class="grow-rows">
             <div v-for="[k, v] in G.lotRows(sel.lot)" :key="k"><dt>{{ t(k) }}</dt><dd>{{ v }}</dd></div>
           </dl>
-          <button type="button" class="wide" :title="t('拆掉这块地（Delete）')" @click="G.removeSel()"><Icon :icon="IconTrash" :size="14" />{{ t('拆掉') }}</button>
+          <RButton wide :icon="drawn(IconTrash)" :title="t('拆掉这块地（Delete）')" @click="G.removeSel()">{{ t('拆掉') }}</RButton>
         </template>
         <template v-else-if="sel.kind === 'road'">
           <dl class="grow-rows">
@@ -60,7 +61,7 @@ const terrainName = computed(() => {
             <div><dt>{{ t('长度') }}</dt><dd>{{ roadLength(sel.road.pts) }} m</dd></div>
             <div><dt>{{ t('临街的地块') }}</dt><dd>{{ frontage(sel.road.id) }}</dd></div>
           </dl>
-          <button v-if="!G.planned(sel.road.id)" type="button" class="wide" :title="t('连同临街的手动地块一起拆（Delete）')" @click="G.removeSel()"><Icon :icon="IconTrash" :size="14" />{{ t('拆掉这条路') }}</button>
+          <RButton v-if="!G.planned(sel.road.id)" wide :icon="drawn(IconTrash)" :title="t('连同临街的手动地块一起拆（Delete）')" @click="G.removeSel()">{{ t('拆掉这条路') }}</RButton>
         </template>
       </div>
       <p v-else class="counter-note">{{ t('点选地图上的地块、路查看详情。') }}</p>
@@ -85,7 +86,7 @@ const terrainName = computed(() => {
         <div><dt>{{ t('地形') }}</dt><dd>{{ terrainName }}</dd></div>
         <div><dt>{{ t('地图大小') }}</dt><dd>{{ t(G.sizeName(gs.state.plan!.horizon)) }} · {{ t('约 {n} 人', { n: gs.state.plan!.horizon.toLocaleString() }) }}</dd></div>
       </dl>
-      <button type="button" class="wide" :title="t('换一张地图从头来：当前这张清空（可撤销）')" @click="G.openNewMap()"><Icon :icon="IconPlus" :size="14" />{{ t('新建地图') }}</button>
+      <RButton wide :icon="drawn(IconPlus)" :title="t('换一张地图从头来：当前这张清空（可撤销）')" @click="G.openNewMap()">{{ t('新建地图') }}</RButton>
       <div class="tool-group">
         <h3>{{ t('绘图风格') }}</h3>
         <Swatches :items="swatches" :model-value="gs.style" @update:model-value="G.setStyle" />

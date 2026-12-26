@@ -125,8 +125,6 @@ defineStrings([
   ['启用或停用随应用提供的内容。改动在重新载入页面后生效；已经生成的世界不受影响。', 'Enable or disable the content shipped with the app. Changes take effect after the page reloads; worlds already generated are not affected.', 'アプリに同梱の内容を有効・無効にします。変更はページの再読み込み後に反映され、生成済みの世界には影響しません。'],
   ['不可停用', 'Always on', '無効化不可'],
   ['不可停用：默认的选择用到它的内容', 'Always on: the default choices use its content', '無効化不可：既定の選択がこの内容を使います'],
-  ['已启用', 'Enabled', '有効'],
-  ['已停用', 'Disabled', '無効'],
   ['依赖的「{names}」没有启用，应用后它也不会启用', 'It depends on "{names}", which is not enabled, so it will stay off after applying', '依存する「{names}」が無効のため、適用しても有効になりません'],
   ['应用并重新载入', 'Apply and reload', '適用して再読み込み'],
   ['没有待应用的改动', 'No changes to apply', '適用する変更はありません'],

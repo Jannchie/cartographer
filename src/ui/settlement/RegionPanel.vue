@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { IconLocate, IconPlus, IconTrash } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { computed } from 'vue'
 import { lang } from '../../i18n'
 import { langRef, t } from '../i18n'
+import { drawn } from '../kit/drawn'
 import Field from '../kit/Field.vue'
-import Icon from '../kit/Icon.vue'
 import UndoPair from '../kit/UndoPair.vue'
 import { oncePerFocus } from '../undo'
 import * as S from './settlement'
@@ -36,18 +37,18 @@ function pick(id: string) {
 <template>
   <div class="area-panel">
     <div class="area-actions">
-      <button type="button" class="wide" @click="S.addRegion()"><Icon :icon="IconPlus" :size="14" />{{ t('新建区域') }}</button>
-      <button v-if="ss.regionsEdited" type="button" class="link" :title="t('丢掉这座城的区域改动，回到按片区划分的区域与名字')" @click="S.resetRegions()">{{ t('恢复默认区域') }}</button>
+      <RButton wide :icon="drawn(IconPlus)" @click="S.addRegion()">{{ t('新建区域') }}</RButton>
+      <RButton v-if="ss.regionsEdited" variant="ghost" size="sm" :title="t('丢掉这座城的区域改动，回到按片区划分的区域与名字')" @click="S.resetRegions()">{{ t('恢复默认区域') }}</RButton>
     </div>
     <UndoPair :stack="S.regionUndo" @undo="S.undoRegions()" @redo="S.redoRegions()" />
 
     <div v-if="sel" class="inspector">
-      <Field label="原名"><input :value="sel.name.en" spellcheck="false" @focus="naming.begin" @input="editName('en', val($event))" @change="S.commitRegions()" /></Field>
-      <Field label="中文名"><input :value="sel.name.zh" spellcheck="false" @focus="naming.begin" @input="editName('zh', val($event))" @change="S.commitRegions()" /></Field>
-      <Field label="日文名"><input :value="sel.name.ja" spellcheck="false" @focus="naming.begin" @input="editName('ja', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="原名"><input class="input input--sm" :value="sel.name.en" spellcheck="false" @focus="naming.begin" @input="editName('en', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="中文名"><input class="input input--sm" :value="sel.name.zh" spellcheck="false" @focus="naming.begin" @input="editName('zh', val($event))" @change="S.commitRegions()" /></Field>
+      <Field label="日文名"><input class="input input--sm" :value="sel.name.ja" spellcheck="false" @focus="naming.begin" @input="editName('ja', val($event))" @change="S.commitRegions()" /></Field>
       <div class="pair">
-        <button type="button" @click="S.focusRegion(sel.id)"><Icon :icon="IconLocate" :size="14" />{{ t('定位') }}</button>
-        <button type="button" @click="S.deleteRegion(sel.id)"><Icon :icon="IconTrash" :size="14" />{{ t('删除区域') }}</button>
+        <RButton :icon="drawn(IconLocate)" @click="S.focusRegion(sel.id)">{{ t('定位') }}</RButton>
+        <RButton :icon="drawn(IconTrash)" @click="S.deleteRegion(sel.id)">{{ t('删除区域') }}</RButton>
       </div>
     </div>
     <p v-else class="counter-note">{{ t('在地图上点一个区域，或从下面的清单里选') }}</p>

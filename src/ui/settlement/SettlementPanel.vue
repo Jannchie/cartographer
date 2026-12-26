@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RButton } from '@roku-ui/vue'
 import { computed } from 'vue'
 import { settleThemes } from '../../settlement/themes'
 import { FEATURES, FUNCTIONS, GROUPS, featureEnv, featureName as nameOf, resolveCounts, type FeatureDef } from '../../settlement/features'
@@ -143,7 +144,7 @@ const zoningLegend = computed(() =>
       </Field>
       <p v-if="p.terrainSeed" class="counter-note">
         {{ t('地形已固定：换种子、换文明，山河海岸都不变') }} ·
-        <button type="button" class="link" @click="S.unpinTerrain()">{{ t('解除') }}</button>
+        <RButton variant="ghost" size="sm" @click="S.unpinTerrain()">{{ t('解除') }}</RButton>
       </p>
       <Scale
         :label="sizeName"
@@ -161,7 +162,7 @@ const zoningLegend = computed(() =>
       <Field label="功效" title="城市的主要功能：改变各要素的默认数量与城墙样式">
         <Dropdown :options="FUNCTIONS.map((f) => ({ value: f.id, label: f.name, desc: f.desc }))" :model-value="p.function" @update:model-value="(v) => S.setParam('function', v)" />
       </Field>
-      <Field label="文明"><Seg :options="CULTURE_OPTS" :model-value="p.culture" @update:model-value="(v) => S.setCulture(v)" /></Field>
+      <Field label="文明"><Seg :cols="3" :options="CULTURE_OPTS" :model-value="p.culture" @update:model-value="(v) => S.setCulture(v)" /></Field>
       <Field label="布局" title="有机生长、方格、放射三种街道格局的混合比例（与文明无关）">
         <LayoutPicker :regularity="p.regularity" :radial="p.radial" :reset="{ regularity: gen.regularity, radial: gen.radial }" @update="S.setLayout" />
       </Field>
@@ -260,7 +261,7 @@ const zoningLegend = computed(() =>
           />
         </template>
       </div>
-      <button v-if="manualCount" type="button" class="link" @click="S.resetCounts()">{{ t('全部恢复自动') }}（{{ manualCount }}）</button>
+      <RButton v-if="manualCount" variant="ghost" size="sm" @click="S.resetCounts()">{{ t('全部恢复自动') }}（{{ manualCount }}）</RButton>
     </Section>
 
     <Section v-if="ss.mode === 'areas'" v-show="ss.tab === 'areas'">

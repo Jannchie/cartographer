@@ -3,10 +3,12 @@ import {
   IconArrowDown, IconArrowUp, IconCursor, IconDices, IconDroplet, IconDropletOff, IconEqual, IconEraser, IconFastForward, IconHand, IconHome, IconMountain, IconPause, IconPlay, IconRedo, IconRoute, IconUndo,
   type Icon as IconDef,
 } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { cultures } from '../../settlement/culture'
 import type { GrowBrush, GrowP } from '../../settlement/grow'
 import { t } from '../i18n'
+import { drawn } from '../kit/drawn'
 import Field from '../kit/Field.vue'
 import Icon from '../kit/Icon.vue'
 import Legend from '../kit/Legend.vue'
@@ -180,7 +182,7 @@ const canCancel = computed(() => G.undos.undoCount > 0 || gs.state.lots.length >
         <template v-if="land === 'random'">
           <div class="seed">
             <input v-model="p.seed" spellcheck="false" autocomplete="off" :placeholder="t('输入种子')" :title="t('同一种子总是得到同一片地形')" />
-            <button type="button" class="dice" :title="t('换一个随机种子')" @click="G.rollSeed()"><Icon :icon="IconDices" :size="14" />{{ t('随机') }}</button>
+            <RButton size="sm" :icon="drawn(IconDices)" :title="t('换一个随机种子')" @click="G.rollSeed()">{{ t('随机') }}</RButton>
           </div>
           <Legend :items="envToggles" @toggle="(i) => (p[envKeys[i]] = !p[envKeys[i]])" />
           <Scale label="地形起伏" :min="0" :max="1" :step="0.05" :fmt="(x) => x.toFixed(2)" :reset="0.3" v-model="p.relief" />
@@ -188,8 +190,8 @@ const canCancel = computed(() => G.undos.undoCount > 0 || gs.state.lots.length >
         <Field label="地图大小"><Seg :options="SIZE_OPTS" :cols="3" :model-value="p.horizon" @update:model-value="(v) => (p.horizon = v)" /></Field>
         <Field label="文明"><Seg :options="CULTURE_OPTS" :cols="3" :model-value="p.culture" @update:model-value="(v) => (p.culture = v)" /></Field>
         <div class="pair">
-          <button type="submit" class="primary">{{ t('新建') }}</button>
-          <button v-if="canCancel" type="button" @click="G.closeNewMap()">{{ t('继续当前这张') }}</button>
+          <RButton variant="primary" type="submit">{{ t('新建') }}</RButton>
+          <RButton v-if="canCancel" @click="G.closeNewMap()">{{ t('继续当前这张') }}</RButton>
         </div>
       </form>
     </div>
@@ -430,10 +432,6 @@ polyline.hot.erase {
 }
 .grow-new .pair button {
   flex: 1;
-  padding: 8px 10px;
-}
-.grow-new .pair button:not(.primary) {
-  border: 1px solid var(--rule-2);
 }
 /* 再生成会重新布局的提示 */
 .grow-reflow {

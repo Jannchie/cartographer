@@ -14,7 +14,7 @@ for (const [name, w, h, hash] of [['world', 1440, 900, '#/world?seed=saffron&set
   const audit = `(() => { const out = []; for (const e of document.querySelectorAll('button,input,select,a[href],[role=button],[role=slider]')) { if (!e.offsetParent) continue; const r = e.getBoundingClientRect(); if (!r.width) continue; const n = (e.getAttribute('aria-label') || e.title || e.innerText || e.labels?.[0]?.innerText || '').trim().slice(0, 20); const c = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const w = []; if (!n) w.push('无名'); if (r.width < 22 || r.height < 22) w.push('小' + r.width.toFixed(0) + 'x' + r.height.toFixed(0)); if (r.right > innerWidth + 1 || r.left < -1) w.push('出界'); if (r.top >= 0 && r.bottom <= innerHeight && c && !e.contains(c) && !c.contains(e) && !e.labels?.[0]?.contains(c)) w.push('被盖:' + c.className); if (w.length) out.push(e.tagName + ' ' + (n || e.className) + ' ' + w.join(' ')) } return out })()`
   console.log(name, 'plan', await p.evaluate(audit))
   if (name !== 'world') {
-    await p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[2].click()`)
+    await p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[2].click()`)
     await wait(6000)
     await p.screenshot({ path: `${OUT}/${name}-2.png` })
     console.log(name, '3d', await p.evaluate(audit))

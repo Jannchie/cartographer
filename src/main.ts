@@ -1,5 +1,9 @@
 import { createApp } from 'vue'
+// 顺序有讲究：style.css 先定下层叠层的次序（元素默认样式在组件库之下、其余在它之上），主题排在组件库的设计变量之后
 import './style.css'
+import '@roku-ui/vue/components.css'
+import '@roku-ui/vue/tokens.css'
+import './ui/theme.css'
 // 世界生成的线程先建起来：它载入脚本、启动插件与下面主线程的启动并行
 import './ui/world/genWorker'
 import { bootPlugins } from './packs/boot'

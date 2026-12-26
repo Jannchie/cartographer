@@ -11,6 +11,9 @@ importers:
       '@jannchie/icons':
         specifier: ^0.5.0
         version: 0.5.0
+      '@roku-ui/vue':
+        specifier: 1.0.0-alpha.21
+        version: 1.0.0-alpha.21(vue@3.5.43(typescript@7.0.2))
       three:
         specifier: ^0.186.1
         version: 0.186.1
@@ -337,6 +340,19 @@ packages:
       proxy-agent:
         optional: true
       yauzl:
+        optional: true
+
+  '@roku-ui/vue@1.0.0-alpha.21':
+    resolution: {integrity: sha512-mDeAn6U2/ntbDV0M5yEIVplf/2s6jWBgzUtNHtlS35GJaRDEa7PnTfz0yJ7xdrid9bX4CsvwjZTLv9AHzENWWQ==}
+    hasBin: true
+    peerDependencies:
+      '@jannchie/iconify-json': '>=0.21.0'
+      unocss: '>=66.0.0'
+      vue: ^3.5.0
+    peerDependenciesMeta:
+      '@jannchie/iconify-json':
+        optional: true
+      unocss:
         optional: true
 
   '@rolldown/binding-android-arm-eabi@1.2.11':
@@ -1138,6 +1154,10 @@ snapshots:
     dependencies:
       modern-tar: 0.8.5
       yargs: 18.2.0
+
+  '@roku-ui/vue@1.0.0-alpha.21(vue@3.5.43(typescript@7.0.2))':
+    dependencies:
+      vue: 3.5.43(typescript@7.0.2)
 
   '@rolldown/binding-android-arm-eabi@1.2.11':
     optional: true

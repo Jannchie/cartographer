@@ -34,11 +34,8 @@
   --ink-3: #70675a;
   --rule: rgba(30, 26, 21, 0.14);
   --rule-2: rgba(30, 26, 21, 0.32);
-  --accent: #3f6e62;
   --accent-2: #30574d;
   --accent-ink: #fbf4e8;
-  /* 警示：删除、不可用的提示 */
-  --danger: #a3412c;
   --night: #1a1815;
   --night-2: #221f1b;
   --night-line: rgba(242, 236, 223, 0.2);
@@ -51,8 +48,6 @@
 
   /* 纸纹：极淡的分形噪声，只让底色不那么"平" */
   --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .12 0 0 0 0 .1 0 0 0 0 .08 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
-  --caret: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6'%3E%3Cpath d='M.5.5 4.5 5 8.5.5' fill='none' stroke='%231e1a15' stroke-width='1.2'/%3E%3C/svg%3E");
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 :root {
   /* 字段名称列宽：随语言调整（英文词长，日文略长） */
@@ -68,6 +63,9 @@
   --ui: 'Archivo', 'Noto Sans JP', 'Noto Sans SC', sans-serif;
 }
 
+/* 层叠次序：元素默认样式 < 组件库 < 下面不进层的规则 */
+@layer base, roku;
+
 * {
   box-sizing: border-box;
 }
@@ -80,6 +78,8 @@ body {
   font-family: var(--ui);
   font-size: 13px;
   font-stretch: 94%;
+  line-height: normal;
+  letter-spacing: normal;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
@@ -90,25 +90,25 @@ body {
   background: var(--accent);
   color: var(--accent-ink);
 }
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-button {
-  font: inherit;
-  color: inherit;
-  background: none;
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  cursor: pointer;
-}
-input,
-select {
-  font: inherit;
-  color: inherit;
-  border-radius: 0;
+@layer base {
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  input {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+  }
 }
 
 /* ———————————————————— 外壳 ———————————————————— */
@@ -117,7 +117,7 @@ select {
   height: 100vh;
   height: 100dvh;
 }
-.panel {
+.side {
   position: relative;
   width: var(--panel-w, 320px);
   flex: none;
@@ -169,7 +169,7 @@ select {
 }
 .masthead-top {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
@@ -186,68 +186,50 @@ select {
 .file {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   white-space: nowrap;
 }
 /* 「保存」旁的点：有没保存的编辑 */
+.save {
+  position: relative;
+}
 .unsaved-dot {
-  display: inline-block;
+  position: absolute;
+  top: 2px;
+  right: 2px;
   width: 6px;
   height: 6px;
-  margin-left: 4px;
   border-radius: 50%;
   background: var(--accent);
-  vertical-align: 0.12em;
+  pointer-events: none;
 }
 /*
  * 分页：品牌名下面一排等宽的图标页签，名称写在图标下。
  * 与底栏对称：固定的页头、页脚与中间滚动区之间用墨线，页头内部（品牌名与页签之间）用淡线
  */
 .ptabs {
-  display: flex;
   margin: 12px -24px 0;
-  padding: 0 16px;
+  padding: 6px 16px;
   border-top: 1px solid var(--rule-2);
   border-bottom: 1px solid var(--ink);
 }
-.ptabs button {
-  position: relative;
+.ptabs .tabs__tab {
   flex: 1 1 0;
-  min-width: 0;
-  display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 10px 2px 9px;
-  color: var(--ink-3);
+  gap: 3px;
+  min-width: 0;
+  height: auto;
+  padding: 5px 2px;
   font-size: 11px;
   line-height: 1.15;
   text-align: center;
-  transition: color 0.2s;
+  white-space: normal;
 }
-.ptabs span {
-  max-width: 100%;
-  overflow-wrap: anywhere;
+.ptabs .tabs__tab:focus-visible {
+  outline-offset: -2px;
 }
-.ptabs button::after {
-  content: '';
-  position: absolute;
-  left: 30%;
-  right: 30%;
-  bottom: 0;
-  height: 2px;
-  background: var(--accent);
-  transform: scaleX(0);
-  transition: transform 0.25s var(--ease);
-}
-.ptabs button:hover {
-  color: var(--ink);
-}
-.ptabs button.on {
-  color: var(--ink);
-}
-.ptabs button.on::after {
-  transform: none;
+.ptabs .glyph {
+  font-size: 18px;
 }
 
 .panel-scroll {
@@ -268,76 +250,21 @@ select {
   padding: 14px 24px 18px;
   border-top: 1px solid var(--ink);
 }
-.panel-foot .primary {
+.panel-foot > .btn--primary {
   flex: 1;
-  min-width: 0;
 }
-/* 导出：生成按钮右侧的方形图标按钮，点开向上弹出格式菜单 */
-.export-menu {
+/* 参数改了还没重算：按钮上走一道斜纹，像待复核的图稿 */
+.panel-foot .dirty {
   position: relative;
-  flex: none;
+  overflow: hidden;
 }
-.export-btn {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 100%;
-  border: 1px solid var(--ink);
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.export-btn:hover,
-.export-menu.open .export-btn {
-  background: var(--ink);
-  color: var(--paper);
-}
-.export-list {
+.panel-foot .dirty::before {
+  content: '';
   position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  /* 绝对定位贴右：不给宽度的话按钮那一格的宽度会把每一项挤成一词一行 */
-  width: max-content;
-  min-width: 96px;
-  max-width: min(260px, calc(100vw - 32px));
-  padding: 4px 0;
-  background: var(--grain), var(--paper);
-  border: 1px solid var(--ink);
-  box-shadow:
-    0 0 0 3px var(--paper),
-    0 0 0 4px var(--rule-2),
-    0 10px 28px rgba(30, 26, 21, 0.18);
-}
-.export-list button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  font-family: var(--ui);
-  font-size: 12px;
-  text-align: left;
-  transition: background 0.15s;
-}
-.export-list button:hover {
-  background: var(--paper-2);
-}
-/* 现在做不了的项（点它在原处说明原因） */
-.export-list button.off {
-  color: var(--ink-3);
-}
-.pop-enter-active,
-.pop-leave-active {
-  transition:
-    opacity 0.15s,
-    transform 0.15s var(--ease);
-}
-.pop-enter-from,
-.pop-leave-to {
-  opacity: 0;
-  transform: translateY(4px);
+  inset: 0;
+  background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.13) 0 6px, transparent 6px 12px);
+  background-size: 17px 17px;
+  animation: hatch 0.9s linear infinite;
 }
 
 /* ———————————————————— 分节 ———————————————————— */
@@ -374,7 +301,7 @@ select {
 .sec > * + * {
   margin-top: 12px;
 }
-.sec > .scale + .scale {
+.sec > .dial + .dial {
   margin-top: 4px;
 }
 .sec h3 {
@@ -387,21 +314,20 @@ select {
 }
 
 /* ———————————————————— 字段 ———————————————————— */
-.field {
+.field-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
 }
-.field > .field-name {
+.field-row > .field-name {
   flex: 0 0 var(--label-w);
 }
 /* 控件放不下（例如英文的长分段）时整行换到名称下方 */
-.field > .field-body {
+.field-row > .field-body {
   flex: 1 1 170px;
 }
-.field-name,
-.scale-name {
+.field-name {
   color: var(--ink-2);
   font-size: 12px;
   line-height: 1.2;
@@ -411,60 +337,8 @@ select {
 .field-body {
   min-width: 0;
 }
-.field + .field {
+.field-row + .field-row {
   margin-top: 8px;
-}
-
-input:not([type]),
-input[type='text'] {
-  width: 100%;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--ink);
-  padding: 5px 0;
-  font-family: var(--ui);
-  font-size: 12.5px;
-  outline: none;
-  transition: border-color 0.2s;
-}
-input:not([type]):focus,
-input[type='text']:focus {
-  border-color: var(--accent);
-  box-shadow: 0 1px 0 var(--accent);
-}
-input::placeholder {
-  color: var(--ink-3);
-}
-select {
-  width: 100%;
-  appearance: none;
-  background: var(--caret) no-repeat right 1px center;
-  border: 0;
-  border-bottom: 1px solid var(--ink);
-  padding: 5px 16px 5px 0;
-  font-size: 12.5px;
-  cursor: pointer;
-  outline: none;
-}
-select:focus-visible {
-  border-color: var(--accent);
-  outline: none;
-  box-shadow: 0 1px 0 var(--accent);
-}
-select.lang {
-  width: auto;
-  height: 28px;
-  /* 宽度跟着当前语言走，不按最长的一项留 */
-  field-sizing: content;
-  border: 0;
-  padding: 0 13px 0 0;
-  font-size: 11.5px;
-  color: var(--ink-2);
-  background-position: right center;
-}
-select.lang:hover {
-  color: var(--ink);
 }
 
 /* 种子：一条下划线式的大字段，像图签里的填写栏 */
@@ -478,41 +352,22 @@ select.lang:hover {
   font-family: var(--mono);
   font-size: 17px;
   padding: 3px 0 5px;
+  border-bottom: 1px solid var(--ink);
   letter-spacing: 0.02em;
-}
-.dice {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: 1px solid var(--ink);
-  font-size: 12px;
-  transition:
-    background 0.15s,
-    color 0.15s;
 }
 .dice-pair {
   flex: none;
   display: flex;
   gap: 6px;
 }
-.dice:disabled {
-  border-color: var(--rule-2);
-  color: var(--rule-2);
-  pointer-events: none;
-}
-.dice:hover {
-  background: var(--ink);
-  color: var(--paper);
-}
-.dice:active {
-  transform: translateY(1px);
+.seed input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 1px 0 var(--accent);
 }
 
 /* ———————————————————— 滑杆 ———————————————————— */
-/* 一条细墨线轨道，已走过的一段加粗；朱红指针；默认值在轨道下方用小刻度标出 */
-.scale {
+/* 名称、滑杆（组件库的 RSlider）、读数；复位值在轨道上是一个小点 */
+.dial {
   display: grid;
   grid-template-columns: var(--label-w) minmax(0, 1fr) 58px;
   align-items: center;
@@ -520,132 +375,14 @@ select.lang:hover {
   min-height: 26px;
   user-select: none;
 }
-.scale-name {
-  cursor: default;
-}
-.scale:not(.at-default) .scale-name {
-  cursor: pointer;
-}
-.scale-track {
-  position: relative;
-  height: 24px;
-  cursor: pointer;
-  /* 竖着划留给面板滚动，横着划才是拖滑杆（见 kit/Scale.vue） */
-  touch-action: pan-y;
-  outline: none;
-}
-.scale.dragging .scale-track {
-  cursor: grabbing;
-}
-/* 轨道：两端与四分点有短刻度 */
-.scale-rail {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 7px;
-  transform: translateY(-3px);
-  background:
-    linear-gradient(var(--rule-2), var(--rule-2)) 0 3px / 100% 1px no-repeat,
-    linear-gradient(var(--ink-3), var(--ink-3)) 0 0 / 1px 7px no-repeat,
-    linear-gradient(var(--rule-2), var(--rule-2)) 25% 1px / 1px 5px no-repeat,
-    linear-gradient(var(--rule-2), var(--rule-2)) 50% 1px / 1px 5px no-repeat,
-    linear-gradient(var(--rule-2), var(--rule-2)) 75% 1px / 1px 5px no-repeat,
-    linear-gradient(var(--ink-3), var(--ink-3)) 100% 0 / 1px 7px no-repeat;
-}
-.scale-fill {
-  position: absolute;
-  top: 50%;
-  height: 2px;
-  transform: translateY(-1px);
-  background: var(--ink);
-}
-.scale-def {
-  position: absolute;
-  top: calc(50% + 5px);
-  width: 0;
-  height: 0;
-  margin-left: -3.5px;
-  border: 3.5px solid transparent;
-  border-top: 0;
-  border-bottom: 4px solid var(--ink-3);
-  pointer-events: none;
-  transition: border-color 0.2s;
-}
-.scale.at-default .scale-def {
-  border-bottom-color: var(--accent);
-}
-.scale-thumb {
-  position: absolute;
-  top: 50%;
-  width: 3px;
-  height: 15px;
-  margin-left: -1.5px;
-  transform: translateY(-50%);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--paper);
-  transition:
-    height 0.15s var(--ease),
-    width 0.15s var(--ease),
-    margin 0.15s var(--ease);
-}
-.scale-track:hover .scale-thumb,
-.scale.dragging .scale-thumb {
-  height: 19px;
-}
-.scale.dragging .scale-thumb {
-  width: 4px;
-  margin-left: -2px;
-}
-.scale-track:focus-visible .scale-thumb {
-  box-shadow:
-    0 0 0 2px var(--paper),
-    0 0 0 3.5px var(--accent);
-}
-/* 拖动与键盘调节时，指针上方的读数气泡 */
-.scale-bubble {
-  position: absolute;
-  bottom: calc(50% + 13px);
-  transform: translateX(-50%);
-  padding: 2px 6px 3px;
-  background: var(--ink);
-  color: var(--paper);
-  font-family: var(--ui);
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 2;
-}
-.scale-bubble::after {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: 100%;
-  margin-left: -3px;
-  border: 3px solid transparent;
-  border-top-color: var(--ink);
-}
-.bubble-enter-active,
-.bubble-leave-active {
-  transition:
-    opacity 0.15s,
-    transform 0.15s var(--ease);
-}
-.bubble-enter-from,
-.bubble-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 3px);
-}
-.scale output,
-.scale-input {
-  font-family: var(--ui);
+.dial output,
+.dial-input {
   font-size: 11.5px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.scale output {
+.dial output {
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: text;
@@ -653,169 +390,17 @@ select.lang:hover {
   border-bottom: 1px solid transparent;
   transition: border-color 0.15s;
 }
-.scale output:hover {
+.dial output:hover {
   border-bottom-color: var(--rule-2);
 }
-.scale .scale-input {
+.dial-input {
   width: 100%;
   padding: 2px 0;
-  border: 0;
   border-bottom: 1px solid var(--accent);
-  background: transparent;
-  outline: none;
-  user-select: text;
 }
-
-/* ———————————————————— 分段选择 ———————————————————— */
-/* 放不下时自动折行：格与格之间 1px 的缝露出底色当分隔线，每行等分铺满 */
-.seg {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1px;
-  min-width: 0;
-  background: var(--rule-2);
-  border: 1px solid var(--ink);
-}
-.seg button {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 5px 7px;
-  background: var(--paper);
-  font-size: 12px;
-  color: var(--ink-2);
-  white-space: nowrap;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-/* 指定列数时每格固定宽度（例如编辑工具三列、滤镜四列）；仍放不下的名称在格内折行，不溢出 */
-.seg.cols button {
-  flex: 1 1 calc(100% / var(--cols) - 1px);
-  white-space: normal;
-  line-height: 1.2;
-}
-.seg button:hover {
-  background: var(--paper-2);
-  color: var(--ink);
-}
-.seg button.on {
-  background: var(--ink);
-  color: var(--paper);
-}
-/* 带图标的分段（编辑工具栏）：图标在上、名称在下 */
-.seg.iconic button {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 7px 4px 6px;
-}
-
-/* ———————————————————— 下拉选择 ———————————————————— */
-.dd {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 1px 5px 0;
-  border-bottom: 1px solid var(--ink);
-  font-size: 12.5px;
-  text-align: left;
-  transition: border-color 0.15s;
-}
-.dd span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.dd.empty span {
-  color: var(--ink-3);
-}
-.dd i {
-  flex: none;
-  width: 9px;
-  height: 6px;
-  background: var(--caret) no-repeat center;
-  transition: transform 0.2s var(--ease);
-}
-.dd.open i {
-  transform: rotate(180deg);
-}
-.dd:hover,
-.dd.open {
-  border-color: var(--accent);
-}
-.dd:focus-visible {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 1px 0 var(--accent);
-}
-.dd-list {
-  position: fixed;
-  z-index: 50;
-  max-width: 340px;
-  overflow-y: auto;
-  padding: 4px 0;
-  background: var(--grain), var(--paper);
-  border: 1px solid var(--ink);
-  box-shadow:
-    0 0 0 3px var(--paper),
-    0 0 0 4px var(--rule-2),
-    0 10px 28px rgba(30, 26, 21, 0.18);
-  color: var(--ink);
-  font-family: var(--ui);
-  scrollbar-width: thin;
-}
-.dd-list.up {
-  transform: translateY(-100%);
-}
-.dd-item {
-  position: relative;
-  display: grid;
-  gap: 2px;
-  padding: 6px 14px 6px 24px;
-  cursor: pointer;
-}
-.dd-item.active {
-  background: var(--paper-2);
-}
-/* 当前值：左侧一枚朱红小方印 */
-.dd-item.on::before {
-  content: '';
-  position: absolute;
-  left: 10px;
-  top: 12px;
-  width: 6px;
-  height: 6px;
-  background: var(--accent);
-}
-.dd-label {
-  font-size: 12.5px;
-}
-.dd-item.on .dd-label {
-  font-weight: 600;
-}
-.dd-desc {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--ink-3);
-}
-.dd-enter-active,
-.dd-leave-active {
-  transition:
-    opacity 0.15s,
-    margin 0.18s var(--ease);
-}
-.dd-enter-from,
-.dd-leave-to {
-  opacity: 0;
-  margin-top: -4px;
-}
-.dd-list.up.dd-enter-from,
-.dd-list.up.dd-leave-to {
-  margin-top: 4px;
+/* 复位值只画刻度，不留标签的一行 */
+.dial .scale__marks {
+  display: none;
 }
 
 /* ———————————————————— 图例开关 ———————————————————— */
@@ -1053,129 +638,32 @@ select.lang:hover {
 }
 
 /* ———————————————————— 按钮 ———————————————————— */
-.primary {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 11px 12px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.18em;
-  overflow: hidden;
-  transition: background 0.2s;
-}
-.primary:hover {
-  background: var(--accent-2);
-}
-.primary:active {
-  transform: translateY(1px);
-}
-.primary:disabled {
-  cursor: progress;
-  background: var(--ink-2);
-}
-/* 参数改了还没重算：按钮上走一道斜纹，像待复核的图稿 */
-.primary.dirty::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.13) 0 6px, transparent 6px 12px);
-  background-size: 17px 17px;
-  animation: hatch 0.9s linear infinite;
+/* 字号跟着面板的正文 */
+.btn {
+  font-size: 12.5px;
 }
 @keyframes hatch {
   to {
     background-position: 17px 0;
   }
 }
-/* 小号的文字按钮与步进箭头：看着不变，可点的范围往外放 */
-.link,
+/* 步进箭头：看着不变，可点的范围往外放 */
 .counter-ctl button {
   position: relative;
 }
-.link::after,
 .counter-ctl button::after {
   content: '';
   position: absolute;
   inset: -6px -3px;
-}
-
-.link {
-  font-size: 11.5px;
-  color: var(--ink-2);
-  text-decoration: underline;
-  text-decoration-color: var(--rule-2);
-  text-underline-offset: 3px;
-  transition:
-    color 0.15s,
-    text-decoration-color 0.15s;
-}
-.link:hover {
-  color: var(--ink);
-  text-decoration-color: var(--ink);
-}
-/* 带图标的文字链接：图标不带下划线，和文字留一点间距 */
-.link:has(> .icon) {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-/* 带图标的按钮：图标在文字左边，整体居中 */
-.pair button,
-.wide,
-.danger {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.pair button,
-.wide {
-  padding: 8px 10px;
-  border: 1px solid var(--ink);
-  font-size: 12.5px;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.pair button:hover:not(:disabled),
-.wide:hover:not(:disabled) {
-  background: var(--ink);
-  color: var(--paper);
-}
-.pair button:disabled,
-.wide:disabled {
-  opacity: 0.4;
-  cursor: default;
 }
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
-.wide {
-  width: 100%;
-}
-.danger {
-  width: 100%;
-  margin-top: 10px;
-  padding: 7px 10px;
-  border: 1px solid var(--accent);
-  color: var(--accent);
-  font-size: 12.5px;
-  transition:
-    background 0.15s,
-    color 0.15s;
-}
-.danger:hover {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
 
 /* ———————————————————— 折叠栏 ———————————————————— */
-.fold {
+.folder {
   border-top: 1px solid var(--rule-2);
 }
 .fold-head {
@@ -1210,7 +698,7 @@ select.lang:hover {
 .fold-head i::after {
   transform: rotate(90deg);
 }
-.fold.open .fold-head i::after {
+.folder.open .fold-head i::after {
   transform: rotate(0deg);
 }
 .fold-body {
@@ -1218,7 +706,7 @@ select.lang:hover {
   grid-template-rows: 0fr;
   transition: grid-template-rows 0.35s var(--ease);
 }
-.fold.open .fold-body {
+.folder.open .fold-body {
   grid-template-rows: 1fr;
 }
 .fold-inner {
@@ -1231,7 +719,7 @@ select.lang:hover {
 .fold-inner > * + * {
   margin-top: 8px;
 }
-.fold-inner > .scale + .scale {
+.fold-inner > .dial + .dial {
   margin-top: 2px;
 }
 .fold-inner > :last-child {
@@ -1248,7 +736,7 @@ select.lang:hover {
   align-items: flex-start;
   gap: 6px;
 }
-.area-actions .field {
+.area-actions .field-row {
   width: 100%;
 }
 .area-group h3 small {
@@ -1469,6 +957,9 @@ select.lang:hover {
   font-size: 12px;
   line-height: 1.55;
   color: var(--ink-3);
+}
+.field-row + .plan-note {
+  margin-top: 10px;
 }
 /* 世界页签上方常驻的种子与命名：与各页内容用分隔线隔开 */
 .world-head {
@@ -1760,7 +1251,7 @@ select.lang:hover {
 }
 
 /* 视图切换：挂在上图廓上的纸签 */
-.tabs {
+.view-tabs {
   position: absolute;
   top: 14px;
   left: 50%;
@@ -1774,7 +1265,7 @@ select.lang:hover {
   border: 1px solid var(--ink);
   box-shadow: 0 0 0 4px var(--night);
 }
-.tabs button {
+.view-tabs button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1786,21 +1277,21 @@ select.lang:hover {
     background 0.15s,
     color 0.15s;
 }
-.tabs button + button {
+.view-tabs button + button {
   box-shadow: -1px 0 0 var(--rule-2);
 }
-.tabs button:hover {
+.view-tabs button:hover {
   color: var(--ink);
   background: var(--paper-2);
 }
-.tabs button.on {
+.view-tabs button.on {
   background: var(--ink);
   color: var(--paper);
   box-shadow: none;
 }
 
 /* 聚落的成长时间轴：地图下方的一条刻度尺（对数人口），播放键在左、读数在右 */
-.timeline {
+.growth-line {
   position: absolute;
   left: 42px;
   right: 88px;
@@ -1814,7 +1305,7 @@ select.lang:hover {
   user-select: none;
 }
 /* 沙盘拉近时画面铺到时间轴底下：垫一块深色底板，刻度与读数在亮处也看得清，地名也不会叠上来 */
-.timeline::before {
+.growth-line::before {
   content: '';
   position: absolute;
   inset: -10px -12px -14px;
@@ -1846,7 +1337,7 @@ select.lang:hover {
   touch-action: none;
   outline: none;
 }
-.timeline.dragging .tl-track {
+.growth-line.dragging .tl-track {
   cursor: grabbing;
 }
 .tl-rail,
@@ -1925,8 +1416,8 @@ select.lang:hover {
 }
 
 /* 有时间轴的舞台：说明与悬停读数让到时间轴上面 */
-.stage:has(> .timeline) > .probe,
-.stage:has(> .timeline) > .hint {
+.stage:has(> .growth-line) > .probe,
+.stage:has(> .growth-line) > .hint {
   bottom: 92px;
 }
 
@@ -2202,7 +1693,7 @@ select.lang:hover {
   .stage:has(> .hint) > .probe.away {
     bottom: 76px;
   }
-  .stage:has(> .timeline):has(> .hint) > .probe.away {
+  .stage:has(> .growth-line):has(> .hint) > .probe.away {
     bottom: 146px;
   }
 }
@@ -2213,7 +1704,7 @@ select.lang:hover {
   .stage:has(> .hint) > .probe {
     bottom: 76px;
   }
-  .stage:has(> .timeline):has(> .hint) > .probe {
+  .stage:has(> .growth-line):has(> .hint) > .probe {
     bottom: 146px;
   }
 }
@@ -2721,7 +2212,7 @@ select.lang:hover {
   .panel-resize {
     display: none;
   }
-  .panel {
+  .side {
     position: absolute;
     left: 0;
     right: 0;
@@ -2734,7 +2225,7 @@ select.lang:hover {
       inset 0 1px 0 var(--ink),
       0 -10px 30px rgba(0, 0, 0, 0.35);
   }
-  .app.sheet-drag .panel,
+  .app.sheet-drag .side,
   .app.sheet-drag > .stage {
     transition: none;
   }
@@ -2772,9 +2263,6 @@ select.lang:hover {
     padding: 0 8px;
     border-top: 0;
   }
-  .ptabs button {
-    padding: 6px 2px 8px;
-  }
   .masthead-top {
     order: 2;
     flex: 0 1 auto;
@@ -2804,12 +2292,6 @@ select.lang:hover {
     flex: none;
     padding: 10px 16px max(10px, env(safe-area-inset-bottom));
   }
-  .panel-foot .primary {
-    min-height: 44px;
-  }
-  .export-btn {
-    width: 48px;
-  }
   /* 收起时内容区不接触摸，免得手指扫过页签下沿时滚到它 */
   .app.sheet-peek .panel-scroll,
   .app.sheet-peek .masthead-top {
@@ -2832,16 +2314,16 @@ select.lang:hover {
   .neatline {
     inset: 8px;
   }
-  .tabs {
+  .view-tabs {
     top: 8px;
     transform: translate(-50%, 0);
     max-width: calc(100% - 24px);
   }
-  .tabs button {
+  .view-tabs button {
     padding: 7px 11px;
     white-space: nowrap;
   }
-  .tabs button:not(.on) span {
+  .view-tabs button:not(.on) span {
     display: none;
   }
   .tour,
@@ -2906,7 +2388,7 @@ select.lang:hover {
   .place-acts {
     margin-top: 8px;
   }
-  .timeline {
+  .growth-line {
     left: 28px;
     right: 80px;
     bottom: 30px;
@@ -2968,11 +2450,10 @@ select.lang:hover {
   touch-action: none;
 }
 @media (pointer: coarse) {
-  .scale {
+  .dial {
     min-height: 34px;
   }
   /* 文字按钮与步进按钮字小：外面垫一圈看不见的点击区 */
-  .link::after,
   .counter-ctl button::after {
     inset: -10px -5px;
   }
@@ -2985,13 +2466,8 @@ select.lang:hover {
     inset: -10px -5px;
   }
   .legend button,
-  .seg button,
-  .dice,
   .area-list button {
     min-height: 34px;
-  }
-  .scale-track {
-    height: 34px;
   }
   .tl-play {
     width: 34px;
@@ -2999,14 +2475,6 @@ select.lang:hover {
   }
   .tl-track {
     height: 40px;
-  }
-}
-/* iOS 会放大字号小于 16px 的输入框，聚焦时整页跳动 */
-@supports (-webkit-touch-callout: none) {
-  input:not([type]),
-  input[type='text'],
-  select {
-    font-size: 16px;
   }
 }
 
@@ -3259,61 +2727,6 @@ select.lang:hover {
 }
 
 /* ———————————————————— 浮层（kit/Sheet.vue）与世界库 ———————————————————— */
-.modal {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: rgba(20, 18, 15, 0.55);
-  animation: rise 0.25s var(--ease);
-}
-.modal-sheet {
-  display: flex;
-  flex-direction: column;
-  width: min(1120px, 100%);
-  max-height: min(720px, 100%);
-  padding: 22px 24px 24px;
-  background: var(--paper);
-  background-image: var(--grain);
-  color: var(--ink);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
-}
-/* 打开时焦点落在浮层本身（见 kit/Sheet.vue）：它不是控件，不画焦点框 */
-.modal-sheet:focus {
-  outline: none;
-}
-.modal-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--rule-2);
-}
-.modal-head h2 {
-  margin: 0;
-  font-family: var(--cjk-serif);
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-}
-.modal-actions {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.modal-close {
-  display: inline-flex;
-  padding: 2px;
-  color: var(--ink-2);
-}
-.modal-close:hover {
-  color: var(--ink);
-}
 /* 左栏新建、右栏世界库；窄屏上下排列、整体滚动 */
 .library-body {
   display: grid;
@@ -3356,27 +2769,6 @@ select.lang:hover {
   font-weight: 600;
   letter-spacing: 0.14em;
   color: var(--ink-3);
-}
-.new-world-styles > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.new-world-styles button {
-  padding: 3px 9px;
-  border: 1px solid var(--rule-2);
-  font-size: 12px;
-  transition:
-    border-color 0.15s,
-    background 0.15s;
-}
-.new-world-styles button:hover {
-  border-color: var(--ink);
-}
-.new-world-styles button.on {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--paper);
 }
 .new-world-source {
   display: flex;
@@ -3421,7 +2813,7 @@ select.lang:hover {
 /* 页签上方的世界来源与新建入口 */
 .source {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
@@ -3506,13 +2898,11 @@ select.lang:hover {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* 按钮自带内边距：往左收，文字与上面的名称对齐 */
 .library-card-actions {
   display: flex;
-  gap: 14px;
-}
-.danger-link:hover {
-  color: var(--danger);
-  text-decoration-color: var(--danger);
+  gap: 2px;
+  margin-left: -10px;
 }
 /* 侧边栏里的定稿说明 */
 .frozen-note {
@@ -3535,9 +2925,6 @@ select.lang:hover {
 }
 
 /* ———————————————————— 插件 ———————————————————— */
-.plugins .modal-sheet {
-  width: min(640px, 100%);
-}
 .plugins-note {
   margin: 14px 0 4px;
   font-size: 12.5px;
@@ -3583,8 +2970,7 @@ select.lang:hover {
   font-size: 11.5px;
   color: var(--danger);
 }
-.plugin-locked,
-.plugin-switch {
+.plugin-locked {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -3593,34 +2979,9 @@ select.lang:hover {
   color: var(--ink-2);
   white-space: nowrap;
 }
-.plugin-switch {
-  cursor: pointer;
-}
-.plugin-switch input {
-  margin: 0;
-  accent-color: var(--accent);
-}
-.plugins-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  padding-top: 16px;
+.plugins-idle {
   font-size: 12px;
   color: var(--ink-3);
-}
-.plugins-apply {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  width: auto;
-  padding: 9px 18px;
-  letter-spacing: 0.08em;
-}
-.plugins-apply:disabled {
-  cursor: default;
-  opacity: 0.5;
 }
 /* 舞台上的提示（地址里引用了没有启用的内容）：点一下收起 */
 .notice {

@@ -59,7 +59,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div v-if="tl.until > tl.from" class="timeline" :class="{ dragging }">
+  <div v-if="tl.until > tl.from" class="growth-line" :class="{ dragging }">
     <button type="button" class="tl-play" :class="{ on: ss.growing }" :title="t(ss.growing ? '停止' : '从时间轴上的当前时刻播放城市的成长')" @click="playGrowth()">
       <Icon :icon="ss.growing ? IconStop : IconPlay" :size="14" />
     </button>

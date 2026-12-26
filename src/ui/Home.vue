@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { IconArrowRight, IconLibrary, IconPuzzle, IconSprout } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { app } from './app'
 import { langRef, t } from './i18n'
+import { drawn } from './kit/drawn'
 import Icon from './kit/Icon.vue'
 import LangSelect from './LangSelect.vue'
 import { openPlugins } from './plugins'
@@ -51,8 +53,8 @@ const plates = [
         <button type="button" class="home-grow" :title="t('从一片荒地长成聚落：按规划自己长，也可以随时动手画路、摆建筑、改地形')" @click="app.module = 'grow'">
           <Icon :icon="IconSprout" :size="15" />{{ t('村落生长') }}<Icon :icon="IconArrowRight" :size="14" />
         </button>
-        <button type="button" class="link" @click="emit('open')"><Icon :icon="IconLibrary" :size="14" />{{ t('世界库…') }}</button>
-        <button type="button" class="link" data-open="plugins" @click="openPlugins()"><Icon :icon="IconPuzzle" :size="14" />{{ t('插件…') }}</button>
+        <RButton variant="ghost" size="sm" :icon="drawn(IconLibrary)" @click="emit('open')">{{ t('世界库…') }}</RButton>
+        <RButton variant="ghost" size="sm" :icon="drawn(IconPuzzle)" data-open="plugins" @click="openPlugins()">{{ t('插件…') }}</RButton>
       </footer>
     </div>
   </div>

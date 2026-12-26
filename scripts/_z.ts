@@ -7,7 +7,7 @@ p.on('console', (m) => m.type() === 'error' && console.log('ERR', m.text().slice
 await p.setViewport({ width: 1440, height: 900 })
 await p.goto('http://localhost:5190/#/world?seed=saffron&settlements=1')
 await wait(10000)
-const tab = (i: number) => p.evaluate(`[...document.querySelectorAll('.stage .tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
+const tab = (i: number) => p.evaluate(`[...document.querySelectorAll('.stage .view-tabs button')].filter((e) => e.offsetParent)[${i}].click()`)
 const st = async (n: string) => console.log(n, await p.evaluate(`({ 加载层: !!document.querySelector('.stage .loading'), warming: window.__scene.warming, 帧: window.__scene.post.samples, 程序: window.__scene.renderer.info.programs.length })`))
 await tab(1); await wait(60); await tab(0); await wait(3000); await st('进去立刻切走')
 await tab(1); await wait(6000); await st('再进沙盘')

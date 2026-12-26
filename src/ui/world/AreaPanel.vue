@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { IconLocate, IconTrash } from '@jannchie/icons'
+import { RButton } from '@roku-ui/vue'
 import { computed } from 'vue'
 import type { AreaKind } from '../../gen/areas'
 import { placeName } from '../../i18n'
 import { langRef, t } from '../i18n'
+import { drawn } from '../kit/drawn'
 import Dropdown from '../kit/Dropdown.vue'
 import Field from '../kit/Field.vue'
-import Icon from '../kit/Icon.vue'
 import UndoPair from '../kit/UndoPair.vue'
 import { oncePerFocus } from '../undo'
 import * as W from './world'
@@ -60,21 +61,21 @@ function pick(id: string) {
       <Field label="新建">
         <Dropdown :options="KINDS" :model-value="null" placeholder="选择类型" @update:model-value="(k) => W.addArea(k)" />
       </Field>
-      <button v-if="ws.areasEdited" type="button" class="link" :title="t('丢掉全部区域改动，回到自动推断的边界与名字')" @click="W.resetAreas()">{{ t('恢复自动推断') }}</button>
+      <RButton v-if="ws.areasEdited" variant="ghost" size="sm" :title="t('丢掉全部区域改动，回到自动推断的边界与名字')" @click="W.resetAreas()">{{ t('恢复自动推断') }}</RButton>
     </div>
     <UndoPair :stack="W.areaUndo" @undo="W.undoAreas()" @redo="W.redoAreas()" />
 
     <div v-if="sel" class="inspector">
       <h3>{{ t(kindLabel(sel.kind)) }}</h3>
-      <Field label="原名"><input :value="sel.name" spellcheck="false" @focus="naming.begin" @input="editName('name', val($event))" @change="W.commitAreas()" /></Field>
-      <Field label="中文名"><input :value="sel.zh" spellcheck="false" @focus="naming.begin" @input="editName('zh', val($event))" @change="W.commitAreas()" /></Field>
-      <Field label="日文名"><input :value="sel.ja ?? ''" spellcheck="false" @focus="naming.begin" @input="editName('ja', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="原名"><input class="input input--sm" :value="sel.name" spellcheck="false" @focus="naming.begin" @input="editName('name', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="中文名"><input class="input input--sm" :value="sel.zh" spellcheck="false" @focus="naming.begin" @input="editName('zh', val($event))" @change="W.commitAreas()" /></Field>
+      <Field label="日文名"><input class="input input--sm" :value="sel.ja ?? ''" spellcheck="false" @focus="naming.begin" @input="editName('ja', val($event))" @change="W.commitAreas()" /></Field>
       <Field label="类型">
         <Dropdown :options="KINDS" :model-value="sel.kind" @update:model-value="setKind" />
       </Field>
       <div class="pair">
-        <button type="button" @click="W.focusArea(sel.id)"><Icon :icon="IconLocate" :size="14" />{{ t('定位') }}</button>
-        <button type="button" @click="W.deleteArea(sel.id)"><Icon :icon="IconTrash" :size="14" />{{ t('删除区域') }}</button>
+        <RButton :icon="drawn(IconLocate)" @click="W.focusArea(sel.id)">{{ t('定位') }}</RButton>
+        <RButton :icon="drawn(IconTrash)" @click="W.deleteArea(sel.id)">{{ t('删除区域') }}</RButton>
       </div>
     </div>
     <p v-else class="counter-note">{{ t('在地图上点一个区域，或从下面的清单里选') }}</p>
