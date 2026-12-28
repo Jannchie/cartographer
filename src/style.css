@@ -572,6 +572,7 @@ body {
   box-shadow: 0 1px 0 var(--accent);
 }
 .counter-ctl button {
+  position: relative;
   width: 20px;
   height: 20px;
   font-family: var(--ui);
@@ -648,9 +649,6 @@ body {
   }
 }
 /* 步进箭头：看着不变，可点的范围往外放 */
-.counter-ctl button {
-  position: relative;
-}
 .counter-ctl button::after {
   content: '';
   position: absolute;
@@ -2453,7 +2451,7 @@ body {
   .dial {
     min-height: 34px;
   }
-  /* 文字按钮与步进按钮字小：外面垫一圈看不见的点击区 */
+  /* 步进按钮字小：外面垫一圈看不见的点击区 */
   .counter-ctl button::after {
     inset: -10px -5px;
   }

@@ -10,7 +10,7 @@
   --bg: var(--paper);
   --surface: var(--paper);
   --surface-2: var(--paper-2);
-  --surface-3: #dfd4bd;
+  --surface-3: var(--fill-hover);
   --surface-4: #d3c6aa;
   --pop: #f7f2e7;
   --scrim: rgba(20, 18, 15, 0.55);
@@ -18,11 +18,11 @@
   --fill: var(--paper-2);
   --fill-hover: #dfd4bd;
   --fill-active: #cfc1a3;
-  --groove: #cfc1a3;
+  --groove: var(--fill-active);
   --placeholder: var(--paper-2);
   --raised-fill: #ebe2cf;
-  --raised-fill-hover: #dfd4bd;
-  --raised-fill-active: #cfc1a3;
+  --raised-fill-hover: var(--fill-hover);
+  --raised-fill-active: var(--fill-active);
 
   --line: var(--rule);
   --line-2: var(--rule-2);

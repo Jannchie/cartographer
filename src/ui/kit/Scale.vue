@@ -26,7 +26,7 @@ const props = withDefaults(
   }>(),
   { resetTip: '双击恢复默认' },
 )
-const emit = defineEmits<{ 'update:modelValue': [v: number]; change: [v: number] }>()
+const emit = defineEmits<{ 'update:modelValue': [v: number] }>()
 
 const show = (v: number) => (props.fmt ? props.fmt(v) : String(v))
 const tip = computed(() => {
@@ -44,13 +44,9 @@ const value = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', round(v)),
 })
-function put(v: number) {
-  value.value = v
-  emit('change', round(v))
-}
 function restore() {
   clearTimeout(editTimer)
-  if (props.reset !== undefined && props.reset !== props.modelValue) put(props.reset)
+  if (props.reset !== undefined && props.reset !== props.modelValue) value.value = props.reset
 }
 
 /** 滚轮的一格等于键盘的一步：交给滑块自己的按键处理 */
@@ -85,7 +81,7 @@ function finishEdit(apply: boolean) {
   const n = parseFloat(draft.value.replace(/[^\d.eE+-]/g, ''))
   if (!apply || !Number.isFinite(n)) return
   const steps = Math.round((n / unit.value - props.min) / props.step)
-  put(Math.min(props.max, Math.max(props.min, +(props.min + steps * props.step).toFixed(decimals.value))))
+  value.value = Math.min(props.max, Math.max(props.min, +(props.min + steps * props.step).toFixed(decimals.value)))
 }
 onBeforeUnmount(() => clearTimeout(editTimer))
 </script>
@@ -104,7 +100,6 @@ onBeforeUnmount(() => clearTimeout(editTimer))
       :marks="reset === undefined ? undefined : [reset]"
       :reset-to="reset"
       :format="show"
-      @change="(v) => emit('change', round(v as number))"
       @wheel="onWheel"
       @keydown.enter.prevent="startEdit"
     />
