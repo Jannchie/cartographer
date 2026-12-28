@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { COVE_GLSL } from './glsl'
+import { GBUFFER_KEEP, GBUFFER_PARS } from './gbuffer'
 
 /**
  * 展厅的弧形背景墙：贴着地平线最亮，向上按指数衰减到 uTop；
@@ -35,6 +36,7 @@ export function createSky() {
       }
     `,
     fragmentShader: /* glsl */ `
+      ${GBUFFER_PARS}
       uniform vec3 uTop;
       uniform vec3 uHorizon;
       uniform vec3 uSun;
@@ -96,6 +98,7 @@ export function createSky() {
           col += vec3(0.25, 0.32, 0.5) * (pow(max(mu, 0.0), 600.0) * 0.08 + pow(max(mu, 0.0), 40.0) * 0.012) * uMoonK;
         }
         gl_FragColor = vec4(col, 1.0);
+        ${GBUFFER_KEEP}
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

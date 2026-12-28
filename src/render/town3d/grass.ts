@@ -324,7 +324,7 @@ export class GrassLayer {
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);')
     }
     this.mat.customProgramCacheKey = () => 'town-grass-1'
-    painted(this.mat)
+    painted(this.mat, ground.uniforms.uPaint)
     const fine = patchGeometry(false)
     const coarse = patchGeometry(true)
     this.levels = LEVELS.map((l) => {

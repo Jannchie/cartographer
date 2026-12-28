@@ -50,6 +50,11 @@ export class TownLabels {
     container.appendChild(this.layer)
   }
 
+  /** 浅底上用墨色的字 */
+  setInk(on: boolean) {
+    this.layer.classList.toggle('on-paper', on)
+  }
+
   /**
    * 换一批注记。place 把聚落米坐标换成世界坐标并给出地面高度；K：世界单位 / 米
    */

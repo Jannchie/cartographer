@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SURFACE, surfaced } from './surfaceMaps'
 import { hashString, mulberry32 } from '../../gen/rng'
 import { Biome, isSettlement, type Label, type World } from '../../gen/types'
 import type { SmoothRiver } from '../rivers'
@@ -298,6 +299,7 @@ uniform float uNightGlow;`,
       )
   }
   mat.customProgramCacheKey = () => (lit ? 'mini-house' : 'mini-tree')
+  surfaced(mat, { layer: lit ? SURFACE.plaster : SURFACE.leaf, scale: 14, amount: '0.8' })
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   depth.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms)

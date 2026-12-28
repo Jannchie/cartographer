@@ -118,6 +118,10 @@ export interface Quality {
   cloudScale: number
   /** 泛光降采样级数 */
   bloomLevels: number
+  /** 屏幕空间反射、接触阴影的步进数，运动模糊的取样数（0 不画） */
+  reflectSteps: number
+  contactSteps: number
+  blurTaps: number
   /** 静止时的累积帧上限（越多越干净，但动态的水、云越拖影） */
   accumulate: number
   /** 动态分辨率：镜头移动时渲染缩放的下限（静止时总是全分辨率） */
@@ -129,8 +133,8 @@ export interface Quality {
 }
 
 export const QUALITIES: { id: QualityId; name: string; q: Quality }[] = [
-  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, accumulate: 6, minScale: 0.45, trees: 0.35, detail: 0.35 } },
-  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, accumulate: 8, minScale: 0.5, trees: 0.6, detail: 0.7 } },
-  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, accumulate: 12, minScale: 0.55, trees: 1, detail: 1 } },
-  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, accumulate: 24, minScale: 0.7, trees: 1, detail: 1.25 } },
+  { id: 'low', name: '低', q: { pixelRatio: 1, msaa: 0, shadowMap: 1024, cloudSteps: 24, cloudScale: 0.34, bloomLevels: 4, reflectSteps: 0, contactSteps: 0, blurTaps: 0, accumulate: 6, minScale: 0.45, trees: 0.35, detail: 0.35 } },
+  { id: 'medium', name: '中', q: { pixelRatio: 1.25, msaa: 2, shadowMap: 2048, cloudSteps: 34, cloudScale: 0.5, bloomLevels: 5, reflectSteps: 18, contactSteps: 8, blurTaps: 6, accumulate: 8, minScale: 0.5, trees: 0.6, detail: 0.7 } },
+  { id: 'high', name: '高', q: { pixelRatio: 1.5, msaa: 4, shadowMap: 4096, cloudSteps: 44, cloudScale: 0.5, bloomLevels: 6, reflectSteps: 28, contactSteps: 12, blurTaps: 8, accumulate: 12, minScale: 0.55, trees: 1, detail: 1 } },
+  { id: 'ultra', name: '极高', q: { pixelRatio: 2, msaa: 8, shadowMap: 8192, cloudSteps: 64, cloudScale: 0.75, bloomLevels: 6, reflectSteps: 44, contactSteps: 20, blurTaps: 12, accumulate: 24, minScale: 0.7, trees: 1, detail: 1.25 } },
 ]

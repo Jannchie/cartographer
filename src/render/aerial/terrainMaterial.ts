@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SURFACE, surfaced } from './surfaceMaps'
 import { BICUBIC_GLSL, CLOUD_SHADOW_GLSL, NOISE_GLSL } from './glsl'
 import { BAKED_GLSL } from './bake'
 import { HEIGHT_GLSL } from './heightGLSL'
@@ -81,6 +82,13 @@ vRoughnessMapUv = tUv;`
         (isPatch ? '\ntransformed.y -= skirt * (0.03 + uPatch.z * 0.03);' : ''),
     )
     .replace('#include <project_vertex>', '#include <project_vertex>\nvWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+}
+
+/** 细部贴图：陡处用岩、平处用土，坡度取扰动后的法线；水下看不见，不加 */
+const GROUND_SURFACE = {
+  layer: `(inverseTransformDirection(normal, viewMatrix).y < 0.78 ? ${SURFACE.rock}.0 : ${SURFACE.soil}.0)`,
+  scale: 3.2,
+  amount: '(vWorld.y > 0.0 ? 0.55 : 0.0)',
 }
 
 /**
@@ -472,6 +480,7 @@ if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow 
   }
   mat.customProgramCacheKey = () => 'terrain'
   mat.onBeforeCompile = compile(uniforms, false)
+  surfaced(mat, GROUND_SURFACE)
   /**
    * 阴影深度材质：与画出来的表面同样的顶点位移，否则阴影与地形错位。挖空与裁切也要一致——
    * 近处的阴影贴图纹素只有几毫米，粗网格（折线近似）与高清块（多几层侵蚀细节）的高低差比它大，
@@ -507,6 +516,7 @@ if (uNightGlow > 0.0) totalEmissiveRadiance += vec3(1.0, 0.52, 0.2) * gRoadGlow 
     }
     pm.customProgramCacheKey = () => 'terrain-patch'
     pm.onBeforeCompile = compile(pu, true)
+    surfaced(pm, GROUND_SURFACE)
     return { mat: pm, uniforms: pu, depth: makeDepth(pu, true) }
   }
   return { mat, uniforms, depth: makeDepth(uniforms, false), makePatch }

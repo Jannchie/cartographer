@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SURFACE, layerTable } from '../aerial/surfaceMaps'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { MAT, STYLE } from './materials'
 
@@ -58,6 +59,8 @@ const FRAG_HEAD = /* glsl */ `
   float gLit;
   float gRough;
   float gMetal;
+  // 材质编号（MAT_*），供细部贴图选层
+  float gMat;
 
   /** 线宽 w 的抗锯齿边：d 为到边的距离（米） */
   float edgeMask(float d, float w, float aa) { return 1.0 - smoothstep(w - aa, w + aa, d); }
@@ -164,6 +167,7 @@ const FRAG_BODY = /* glsl */ `
     float m = win ? mf - 128.0 : mf;
     bool door = m >= 63.5;
     if (door) m -= 64.0;
+    gMat = m;
     vec3 N = normalize(vLocalN);
     vec3 col = diffuseColor.rgb;
     // 一个像素对应的米数：细节按它淡出（远看不闪）
@@ -1146,6 +1150,23 @@ const FRAG_BODY = /* glsl */ `
 
 type Uniforms = Record<string, THREE.IUniform>
 
+/** 各种表面材质用哪一层细部贴图，其余的用抹灰 */
+const LAYER_OF: Partial<Record<keyof typeof MAT, number>> = {
+  tile: SURFACE.ceramic, tileEast: SURFACE.ceramic, glaze: SURFACE.ceramic, namako: SURFACE.ceramic,
+  stone: SURFACE.stone, brick: SURFACE.stone, slate: SURFACE.stone, marble: SURFACE.stone, paving: SURFACE.stone,
+  board: SURFACE.wood, hall: SURFACE.wood, dougong: SURFACE.wood, rafter: SURFACE.wood, shingle: SURFACE.wood, lattice: SURFACE.wood, clap: SURFACE.wood, plank: SURFACE.wood,
+  metal: SURFACE.metal, gilt: SURFACE.metal,
+  thatch: SURFACE.fibre, straw: SURFACE.fibre, cloth: SURFACE.fibre,
+  adobe: SURFACE.soil, rock: SURFACE.rock,
+}
+const LAYERS_GLSL = layerTable('SURF_LAYER', MAT, LAYER_OF, SURFACE.plaster)
+
+/** 建筑表面的细部：玻璃、水面、灯火上不加 */
+export const BUILDING_SURFACE = {
+  layer: 'SURF_LAYER[int(gMat)]',
+  amount: '(gGlass > 0.5 || gMat == MAT_glow || gMat == MAT_lamp || gMat == MAT_pool ? 0.0 : 0.55)',
+}
+
 /**
  * 建筑顶点的成长升降（以地基为支点压缩高度），细节、简化、深度三种材质共用。
  * decl、body：各自追加的声明，与 begin_vertex 之后、升降之前的语句
@@ -1180,7 +1201,7 @@ export function patchBuilding(mat: THREE.Material, u: Uniforms, depth: boolean) 
       // 顶点指向镜头的方向（模型空间，只用方向）：洞口的视差按它算
       .replace('#include <project_vertex>', '#include <project_vertex>\nvCam = -(transpose(mat3(modelViewMatrix)) * mvPosition.xyz);')
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n#define BLD_KIND ${Math.round(Number(u.uCulture.value))}\n${DEFINES}${FRAG_HEAD}`)
+      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n#define BLD_KIND ${Math.round(Number(u.uCulture.value))}\n${DEFINES}${LAYERS_GLSL}${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gRough >= 0.0) roughnessFactor = gRough;\nroughnessFactor = mix(roughnessFactor, 0.18, gGlass);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = max(metalnessFactor, gMetal);')

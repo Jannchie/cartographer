@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { mulberry32 } from '../../gen/rng'
+import { GBUFFER_KEEP, GBUFFER_PARS } from './gbuffer'
 import { isSettlement, type World } from '../../gen/types'
 
 /**
@@ -50,6 +51,7 @@ const VERT = /* glsl */ `
 `
 
 const FRAG = /* glsl */ `
+  ${GBUFFER_PARS}
   varying float vB;
   varying float vHalo;
   varying float vWarm;
@@ -64,6 +66,7 @@ const FRAG = /* glsl */ `
       ? (1.0 - r2) * (1.0 - r2) * 0.5
       : exp(-r2 * 12.0) * 3.0 + exp(-r2 * 3.0) * 0.4;
     gl_FragColor = vec4(warm * i * vB, 0.0);
+    ${GBUFFER_KEEP}
   }
 `
 

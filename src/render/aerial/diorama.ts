@@ -3,6 +3,8 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { COVE_GLSL, NOISE_GLSL } from './glsl'
 import { createSky } from './sky'
+import { GBUFFER_KEEP, GBUFFER_PARS } from './gbuffer'
+import { SURFACE, surfaced } from './surfaceMaps'
 import { cjkFont, lang } from '../../i18n'
 import { smoothstep } from '../../gen/util'
 import type { Daylight } from './daylight'
@@ -25,6 +27,9 @@ const WHITE = new THREE.Color(1, 1, 1)
 const FLOOR_NIGHT = new THREE.Color().setRGB(0.0022, 0.0028, 0.0055)
 /** 背景墙亮带向上衰减的尺度（仰角的正弦） */
 const COVE_FALL = 0.22
+
+/** 底座一带的细部贴图：每个世界单位平铺几次 */
+const GRAIN = 0.55
 
 /**
  * onBeforeCompile 的公共部分：顶点着色器传出世界坐标 vWp，片元着色器带上噪声函数，
@@ -102,6 +107,7 @@ function createStrataMaterial() {
     })
   }
   mat.customProgramCacheKey = () => 'strata-2'
+  surfaced(mat, { layer: SURFACE.rock, scale: GRAIN * 1.4, amount: '0.6' })
   return { mat, uniforms }
 }
 
@@ -129,6 +135,7 @@ function createSeaSectionMaterial() {
       }
     `,
     fragmentShader: /* glsl */ `
+      ${GBUFFER_PARS}
       uniform float uTime;
       uniform float uLight;
       uniform vec3 uSunColor;
@@ -168,6 +175,7 @@ function createSeaSectionMaterial() {
         c = mix(c, vec3(0.75, 0.9, 0.95) * uLight, top * 0.8);
         float a = mix(0.72, 0.93, 1.0 - exp(-d * 1.5));
         gl_FragColor = vec4(c * a, a);
+        ${GBUFFER_KEEP}
       }
     `,
     // 预乘：与后期管线一致
@@ -215,6 +223,7 @@ function walnutMaterial(PW: number, PD: number) {
     })
   }
   mat.customProgramCacheKey = () => 'walnut-3'
+  surfaced(mat, { layer: SURFACE.wood, scale: GRAIN, amount: '0.35' })
   return mat
 }
 
@@ -263,7 +272,8 @@ function tableMaterial(radius: number, cove: CoveUniforms) {
       #include <opaque_fragment>`,
     )
   }
-  mat.customProgramCacheKey = () => 'table-2'
+  mat.customProgramCacheKey = () => 'table-3'
+  surfaced(mat, { layer: SURFACE.plaster, scale: GRAIN, amount: '0.2' })
   return mat
 }
 
@@ -365,9 +375,9 @@ export class Diorama {
    * 按时刻铺开展台的光照：海水剖面（自发光的着色器）跟着太阳变；背景是一面自下而上打光的弧形墙——
    * 贴地一条亮带（取天色，去掉大半饱和度），向上暗下去；桌面在掠射角上映出这条亮带。
    * 日出日落时太阳方位上一团暖光，入夜变成深藏青的星空（带月亮）。任何机位的背景都有明暗，不会是一片死黑。
-   * paper：白天的背景改用这种纸色（彩绘的沙盘），日出日落随天色变暖，入夜仍是夜空
+   * backdrop：白天的背景改用室外的天空（'sky'，与照亮场景的环境图同色），或这种纸色（手绘的画风）；日出日落随天色变暖，入夜仍是夜空
    */
-  setDaylight(dl: Daylight, paper?: THREE.Color) {
+  setDaylight(dl: Daylight, backdrop?: THREE.Color | 'sky') {
     this.seaSection.uniforms.uLight.value = dl.light
     this.seaSection.uniforms.uSunColor.value.copy(dl.keyColor).multiplyScalar(dl.moonKey ? 0.25 * dl.moonUp : dl.sunFade)
     const u = this.sky.mat.uniforms
@@ -378,13 +388,20 @@ export class Diorama {
     h.setRGB(Math.max(h.r, 0.0032), Math.max(h.g, 0.0042), Math.max(h.b, 0.0095))
     this.cove.uCoveTop.value.copy(WALL_TOP_DAY).lerp(WALL_TOP_NIGHT, dl.night)
     this.cove.uFloor.value.copy(FLOOR_DAY).lerp(FLOOR_NIGHT, dl.night)
-    if (paper) {
+    const day = (1 - dl.night) ** 2
+    if (backdrop === 'sky') {
+      // 天空的亮度随照度收，再除掉终合成的曝光补偿；地面往地平线的雾色里隐去，沙盘边上没有一道硬边
+      const k = (1.15 * dl.light) / dl.exposure
+      h.lerp(this.tmp.copy(dl.skyHorizon).multiplyScalar(k), day)
+      this.cove.uCoveTop.value.lerp(this.tmp.copy(dl.skyTop).multiplyScalar(k * 1.3), day)
+      this.cove.uFloor.value.lerp(this.tmp.copy(dl.skyHorizon).lerp(WHITE, 0.25).multiplyScalar(k * 0.55), day)
+    } else if (backdrop) {
       const low = 1 - smoothstep(2, 24, dl.sunEl)
       const m = Math.max(dl.skyHorizon.r, dl.skyHorizon.g, dl.skyHorizon.b)
-      const day = (1 - dl.night) ** 2
       // 纸色乘上天色的色相；按亮度收，再除掉终合成的曝光补偿
-      const p = this.tmp.copy(dl.skyHorizon).multiplyScalar(1 / m).lerp(WHITE, 1 - 0.7 * low).multiply(paper).multiplyScalar(dl.light / dl.exposure)
+      const p = this.tmp.copy(dl.skyHorizon).multiplyScalar(1 / m).lerp(WHITE, 1 - 0.7 * low).multiply(backdrop).multiplyScalar(dl.light / dl.exposure)
       h.lerp(p, day)
+      // 天顶比地平线暗，桌面在天顶之上再暗一层
       this.cove.uCoveTop.value.lerp(p.multiplyScalar(0.82), day)
       this.cove.uFloor.value.lerp(p.multiplyScalar(0.72), day)
     }
@@ -464,7 +481,7 @@ export class Diorama {
     // 黄铜包边：夹在岩层与木座之间
     const band = new THREE.Mesh(
       new RoundedBoxGeometry(SX + 0.36, trim, SZ + 0.36, 2, 0.05),
-      this.envLit(new THREE.MeshPhysicalMaterial({ color: '#c9a25a', metalness: 1, roughness: 0.28 }), 1.1),
+      this.envLit(surfaced(new THREE.MeshPhysicalMaterial({ color: '#c9a25a', metalness: 1, roughness: 0.28 }), { layer: SURFACE.metal, scale: GRAIN * 2, amount: '0.5' }), 1.1),
     )
     band.position.y = -trim / 2
     for (const x of [plinth, band]) x.castShadow = x.receiveShadow = true
@@ -474,7 +491,7 @@ export class Diorama {
     const ph = hP * 0.5
     const plate = new THREE.Mesh(
       new THREE.PlaneGeometry(ph * aspect, ph),
-      this.envLit(new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.5, roughness: 0.42 }), 0.6),
+      this.envLit(surfaced(new THREE.MeshPhysicalMaterial({ map: tex, metalness: 0.5, roughness: 0.42 }), { layer: SURFACE.metal, scale: GRAIN * 2, amount: '0.4' }), 0.6),
     )
     plate.position.set(0, plinth.position.y, PD / 2 + 0.012)
     plate.receiveShadow = true

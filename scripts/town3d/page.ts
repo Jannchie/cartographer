@@ -18,6 +18,7 @@ import { buildTown } from '../../src/render/town3d/massing'
 import { heightSampler } from '../../src/render/town3d/shared'
 import { treeSpecimens } from '../../src/render/town3d/vegetation'
 import { TownScene } from '../../src/render/town3d/townScene'
+import { townStyles } from '../../src/render/town3d/style'
 import { LOOKS, type QualityId } from '../../src/render/aerial/looks'
 
 const q = new URLSearchParams(location.search)
@@ -92,6 +93,7 @@ try {
     labels: flag('labels', false),
     quality: (q.get('quality') ?? 'high') as QualityId,
     shadowSoftness: num('shadowSoftness', 2),
+    style: q.get('style') ?? townStyles.defaultId(),
     look: (LOOKS.find((l) => l.id === q.get('look')) ?? LOOKS[0]).look,
   })
   town.setActive(true)

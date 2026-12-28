@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { BICUBIC_GLSL, CLOUD_SHADOW_GLSL, NOISE_GLSL } from './aerial/glsl'
 import { BAKED_GLSL } from './aerial/bake'
 import { CARVE_GLSL } from './aerial/rivers3d'
+import { GBUFFER_KEEP, GBUFFER_PARS } from './aerial/gbuffer'
 
 /**
  * 水体着色器（按光学吸收建模）：
@@ -98,6 +99,7 @@ const RIVER_VERT = /* glsl */ `
 `
 
 const WATER_FRAG = /* glsl */ `
+      ${GBUFFER_PARS}
       uniform sampler2D uTemp;
       uniform sampler2D uColor;
       uniform float uVScale;
@@ -154,7 +156,7 @@ const WATER_FRAG = /* glsl */ `
         float cover = smoothstep(0.02, 0.38, vCover + (vnoise(vWorld.xz * 9.0) - 0.5) * 0.25);
         if (depth < 0.0 || (level > 0.002 && cover < 0.02)) discard;
         #endif
-        if (depth < 0.0) { gl_FragColor = vec4(0.0); return; }
+        if (depth < 0.0) { gl_FragColor = vec4(0.0); ${GBUFFER_KEEP} return; }
         #ifdef RIVER
         // 河道：按海水的算法着色，只是水更浑；越近河口越接近海水
         bool lake = false;
@@ -339,6 +341,8 @@ const WATER_FRAG = /* glsl */ `
         col = mix(col, uFogColor, fog);
 
         gl_FragColor = vec4(col, alpha);
+        // 光滑度随不透明度写出（见 gbuffer.ts）：屏幕空间反射映出山影与岸上的城；浪沫、海冰没有倒影，法线朝镜头即不反射
+        gAux = packAux(normalize((viewMatrix * vec4(mix(n, V, foam), 0.0)).xyz), 0.0, alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }

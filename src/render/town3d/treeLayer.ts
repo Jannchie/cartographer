@@ -189,7 +189,7 @@ export class TreeLayer {
   /** life：成长的共享 uniform（uPop、uPrev、uT，见 buildingShader.ts 的 LIFE_GLSL） */
   constructor(data: TreeBuild, life: Uniforms) {
     this.sets = [data.trees, data.low]
-    this.shared = { uPop: life.uPop, uPrev: life.uPrev, uT: life.uT, uNight: life.uNight, uLodCam: { value: new THREE.Vector3(0, 1e6, 0) }, uDither: { value: 0 } }
+    this.shared = { uPop: life.uPop, uPrev: life.uPrev, uT: life.uT, uNight: life.uNight, uSurfTile: life.uSurfTile, uPaint: life.uPaint, uLodCam: { value: new THREE.Vector3(0, 1e6, 0) }, uDither: { value: 0 } }
     const own = (m: TreeMaterials) => {
       this.materials.push(m.mat, m.depth)
       return m

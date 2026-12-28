@@ -12,13 +12,16 @@ import { Diorama } from '../aerial/diorama'
 import { daylight, type Daylight } from '../aerial/daylight'
 import { FocusProbe } from '../aerial/focusProbe'
 import { CameraTour, type TourPoi } from '../aerial/tour'
-import { patchBuilding, patchBuildingLite } from './buildingShader'
+import { BUILDING_SURFACE, patchBuilding, patchBuildingLite } from './buildingShader'
 import type { TownBuild } from './massing'
 import { heightSampler } from './shared'
 import type { TownChunk } from './mesh'
 import { TownGround, skirtGeometries } from './ground'
 import { WATER_LEVEL } from './relief'
-import { PAPER, painted, paintLight } from './paint'
+import { painted } from './paint'
+import { townStyles } from './style'
+import { SkyLight } from '../aerial/environment'
+import { surfaced } from '../aerial/surfaceMaps'
 import { TreeLayer } from './treeLayer'
 import { DetailLayer } from './detailLayer'
 import { GrassLayer } from './grass'
@@ -66,6 +69,8 @@ export interface Town3DOptions {
   quality: QualityId
   shadowSoftness: number
   look: Look
+  /** 画风（扩展点 TownStyles 里的 id） */
+  style: string
 }
 
 const SX = 100
@@ -94,10 +99,9 @@ export class TownScene {
   /** 镜头：视角控件直接用它 */
   readonly rig: CameraRig
   private shadows: SunShadows
-  private hemi = new THREE.HemisphereLight(0xc4d7ea, 0x5b4a3a, 0.9)
-  /** 环境光的水平分量（一阶球谐）：朝太阳一侧的墙比背着太阳的墙亮、暖，背光的几面墙不再是同一个亮度 */
-  private fill = new THREE.LightProbe()
-  private post = new PostPipeline(true)
+  /** 环境光：按时刻生成的天空环境图（朝太阳一侧的墙更亮更暖，也是玻璃、水面、瓦釉映出的天） */
+  private skyLight: SkyLight
+  private post = new PostPipeline()
   private probe: FocusProbe | null = null
   private diorama: Diorama
   private timer: GpuTimer
@@ -128,6 +132,10 @@ export class TownScene {
     uStorey: { value: 3.1 },
     /** 场景单位 / 米（凹凸的高度换算成场景单位） */
     uMeter: { value: 1 },
+    /** 细部贴图每个场景单位平铺几次（两米一铺） */
+    uSurfTile: { value: 1 },
+    /** 固有色归拢成颜料色的开关（见 paint.ts） */
+    uPaint: { value: 0 },
     /** 窗与门的样式：0 西式、1 东方、2 和式、3 伊斯兰 */
     uCulture: { value: 0 },
     /** 灯火的光点最小的尺寸：两个像素在裁剪空间里的高度（随画布） */
@@ -186,23 +194,25 @@ export class TownScene {
 
     this.rig = new CameraRig(this.camera, this.renderer.domElement, () => this.invalidate(false))
     this.shadows = new SunShadows(this.scene)
-    this.scene.add(this.hemi, this.fill, this.city)
+    this.skyLight = new SkyLight(this.renderer, this.scene)
+    this.scene.add(this.city)
     this.diorama = new Diorama(this.renderer)
     this.scene.add(this.diorama.group)
     // 读回浮点像素要这个扩展；没有时对焦退回到轨道中心
     if (this.renderer.extensions.has('EXT_color_buffer_float')) this.probe = new FocusProbe(this.post.sceneRT.depthTexture!)
 
-    this.ground = new TownGround(this.renderer)
+    this.ground = new TownGround(this.renderer, this.u)
     this.grass = new GrassLayer(this.ground)
 
     this.bldMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })
     patchBuilding(this.bldMat, this.u, false)
-    painted(this.bldMat)
+    surfaced(this.bldMat, { ...BUILDING_SURFACE, scale: this.u.uSurfTile })
+    painted(this.bldMat, this.u.uPaint)
     this.bldDepth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     patchBuilding(this.bldDepth, this.u, true)
     this.bldLite = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0 })
     patchBuildingLite(this.bldLite, this.u)
-    painted(this.bldLite)
+    painted(this.bldLite, this.u.uPaint)
 
     this.labels = new TownLabels(container)
     this.tourFade = document.createElement('div')
@@ -229,11 +239,17 @@ export class TownScene {
 
     new ResizeObserver(() => this.resize()).observe(container)
     this.applyQuality()
+    this.applyStyle()
     this.post.setLook(this.opts.look)
     this.applyDaylight()
 
     const el = this.renderer.domElement
     const kick = () => this.invalidate(false)
+    // 指针只决定对焦处：没有景深时不必为它重画
+    const refocus = () => {
+      this.focus.dirty = true
+      if (this.dof > 0) kick()
+    }
     el.addEventListener('pointerdown', () => {
       this.lastMove = performance.now()
       this.held = true
@@ -255,13 +271,11 @@ export class TownScene {
       // 触摸没有"悬停"：手指离开后对焦回到画面中心
       if (e.pointerType !== 'mouse') return
       this.pointer = { x: e.clientX, y: e.clientY }
-      this.focus.dirty = true
-      kick()
+      refocus()
     })
     el.addEventListener('pointerleave', () => {
       this.pointer = null
-      this.focus.dirty = true
-      kick()
+      refocus()
     })
     // 动态分辨率：移动中的帧按实测 GPU 耗时调节缩放
     this.timer.onFrame = (ms, scale) => {
@@ -278,6 +292,8 @@ export class TownScene {
     this.disposers.push(
       watchContext(this.renderer, () => {
         this.diorama.restore()
+        this.skyLight.restore()
+        this.ground.restore()
         this.shadows.restore()
         this.post.reset()
         this.scheduleBake(0)
@@ -342,6 +358,7 @@ export class TownScene {
     }
     this.u.uCulture.value = cult
     this.u.uMeter.value = this.K
+    this.u.uSurfTile.value = 0.5 / this.K
     this.post.comp.uniforms.uMetre.value = this.K
     this.u.uPop.value = this.u.uPrev.value = pop
     this.u.uT.value = 1
@@ -399,7 +416,7 @@ export class TownScene {
     // 高处留出最高的塔、阁（约 90 米）
     this.shadows.setExtent(hx, hz, floor, (hi + 90) * this.K, SHADOW_NEAR_MIN * this.K)
     this.applyShadowSoft()
-    this.post.setAO({ radius: 3.2 * this.K, intensity: 1, amount: 0.85 })
+    this.post.setAO({ radius: 3.2 * this.K, intensity: 1, amount: 0.85, contact: 0.9 * this.K })
     this.focus.snap = true
 
     this.shadows.invalidate()
@@ -627,6 +644,10 @@ export class TownScene {
     const prev = this.opts
     this.opts = { ...this.opts, ...o }
     if (o.quality !== undefined && o.quality !== prev.quality) this.applyQuality()
+    if (o.style !== undefined && o.style !== prev.style) {
+      this.applyStyle()
+      this.applyDaylight()
+    }
     if (o.look) {
       this.post.setLook(this.opts.look)
       this.invalidate(false)
@@ -641,6 +662,21 @@ export class TownScene {
 
   private get quality() {
     return QUALITIES.find((x) => x.id === this.opts.quality)!.q
+  }
+
+  private get look3d() {
+    return townStyles.get(this.opts.style)
+  }
+
+  /** 景深的强度；不模拟镜头的画风没有 */
+  private get dof() {
+    return this.look3d.post.optics ? this.opts.dof : 0
+  }
+
+  /** 画风的材质与后期（光照见 applyDaylight） */
+  private applyStyle() {
+    this.u.uPaint.value = this.look3d.pigment ? 1 : 0
+    this.post.setStyle(this.look3d.post)
   }
 
   private applyQuality() {
@@ -660,38 +696,32 @@ export class TownScene {
 
   /** 按时刻铺开光照：主光（日 / 月）、天光与地面反弹、展厅背景、霾、曝光、窗灯 */
   private applyDaylight() {
-    const dl = paintLight(daylight(this.opts.timeOfDay, this.opts.sunAzimuth, this.opts.sunElevation))
+    const real = daylight(this.opts.timeOfDay, this.opts.sunAzimuth, this.opts.sunElevation)
+    const style = this.look3d
+    const dl = style.light?.(real) ?? real
+    const day = 1 - dl.night
     this.dl = dl
     const sun = this.shadows.sun
     sun.color.copy(dl.keyColor)
-    sun.intensity = dl.keyIntensity
+    sun.intensity = dl.keyIntensity * (1 + (style.sun ?? 0) * day)
     this.shadows.setDirection(dl.keyDir)
-    this.hemi.color.copy(dl.hemiSky)
-    this.hemi.groundColor.copy(dl.hemiGround)
     // 夜里多给一点天光：月光背面的屋面、城壕、剖面留得住瓦垄和岩层，不是一片纯黑
-    this.hemi.intensity = dl.hemiIntensity * (1 + 1.1 * dl.night)
-    // 环境光的水平梯度：朝主光方位的一侧多一点暖光，背面少一点（变冷、变暗）
-    const hz = Math.hypot(dl.keyDir.x, dl.keyDir.z) || 1
-    const amp = dl.keyIntensity * 0.045 * (0.4 + 0.6 * Math.max(0, dl.keyDir.y))
-    const sh = this.fill.sh.coefficients
-    for (const c of sh) c.set(0, 0, 0)
-    // 一阶球谐的三个系数依次对应法线的 y、z、x（见 three.js 的 shGetIrradianceAt），系数 1.0233 倍即辐照度
-    sh[2].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.z) / hz / 1.023328)
-    sh[3].set(dl.keyColor.r, dl.keyColor.g * 0.86, dl.keyColor.b * 0.62).multiplyScalar((amp * dl.keyDir.x) / hz / 1.023328)
-    this.diorama.setDaylight(dl, PAPER)
+    this.skyLight.update(dl, 1 + 1.1 * dl.night + (style.sky ?? 0) * day, true)
+    this.diorama.setDaylight(dl, style.backdrop)
     const c = this.post.comp.uniforms
     c.uSun.value.copy(dl.keyDir)
     c.uSunColor.value.copy(dl.hazeSun)
     c.uHaze.value.copy(dl.skyHorizon).multiplyScalar(0.9)
     // 霾按沙盘单位，与世界沙盘一致；低空薄雾贴着地面，比世界沙盘薄（聚落尺度上不该有大片雾）
     c.uFogHeight.value = 0.2
-    c.uHazeDensity.value = this.opts.haze ? 0.0022 : 0
-    c.uFogDensity.value = this.opts.haze ? 0.02 : 0
+    const haze = this.opts.haze && style.post.optics
+    c.uHazeDensity.value = haze ? 0.0022 : 0
+    c.uFogDensity.value = haze ? 0.02 : 0
     this.post.setExposureComp(dl.exposure, dl.night)
+    this.labels.setInk(!!style.inkLabels && dl.night < 0.5)
     this.u.uNight.value = dl.cityLights
     if (this.lights) this.lights.visible = dl.cityLights > 0
     this.applyShadowSoft()
-    this.shadows.invalidate()
   }
 
   // —— 帧循环 ——
@@ -773,7 +803,7 @@ export class TownScene {
   private renderFrame(moved: boolean, dt: number, still = false): boolean {
     const cam = this.camera
     const f = this.focus
-    const dof = this.opts.dof > 0
+    const dof = this.dof > 0
     const want = this.focusWant()
     if (!still) {
       if (!this.probe) f.dirty = false
@@ -790,7 +820,7 @@ export class TownScene {
     // 光圈：远看时随对焦距离收小（整城的移轴微缩感，弥散圆不至于铺满画面）；
     // 贴近到百米以内再收一些——眼前就是主体，前后景的虚化要克制
     const meters = f.dist / this.K
-    const aperture = this.opts.dof * 22 * Math.min(1.8, Math.sqrt(60 / f.dist)) * (0.5 + 0.5 * Math.min(1, meters / 160))
+    const aperture = this.dof * 22 * Math.min(1.8, Math.sqrt(60 / f.dist)) * (0.5 + 0.5 * Math.min(1, meters / 160))
     const scale = moved ? this.motion.value : 1
     this.lastScale = moved ? scale : 0
     this.trees?.update(cam)
@@ -1024,7 +1054,7 @@ export class TownScene {
   /** 导出：当前画面（等累积收敛后的那一帧）。对焦先同步测一次，不依赖帧循环已经跑到位 */
   snapshot(): HTMLCanvasElement {
     const q = this.quality.accumulate
-    if (this.probe && this.opts.dof > 0) {
+    if (this.probe && this.dof > 0) {
       this.camera.updateMatrixWorld()
       this.post.cameraChanged(this.camera)
       this.renderFrame(false, 0, true)
@@ -1047,6 +1077,7 @@ export class TownScene {
     this.probe?.dispose()
     this.field.dispose()
     this.shadows.dispose()
+    this.skyLight.dispose()
     this.diorama.dispose()
     this.bldMat.dispose()
     this.bldDepth.dispose()

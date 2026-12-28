@@ -53,7 +53,7 @@ export interface Registry<T> {
 /**
  * 插件的层：按运行环境划分的入口。
  * world 世界生成（世界 Worker 只载入这一层）；settlement 聚落生成与聚落图；town3d 沙盘；
- * paper 世界纸图（主线程与离线脚本载入，Worker 不载入）；ui 只在主线程用的界面内容
+ * paper 世界纸图与沙盘画风（主线程与离线脚本载入，Worker 不载入）；ui 只在主线程用的界面内容
  */
 export type Layer = 'world' | 'settlement' | 'town3d' | 'paper' | 'ui'
 /** 各层入口的执行顺序（同一个插件里） */

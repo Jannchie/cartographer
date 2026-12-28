@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { FS_VERT, FullscreenPass } from './fullscreen'
-import { HASH12_GLSL } from './glsl'
+import { HASH12_GLSL, IGN_GLSL } from './glsl'
 import type { CloudLayer } from './post'
 
 /**
@@ -171,6 +171,7 @@ const MARCH_FRAG = /* glsl */ `
   varying vec2 vUv;
 
   ${HASH12_GLSL}
+  ${IGN_GLSL}
   float HG(float c, float g) {
     float g2 = g * g;
     return (1.0 - g2) / (4.0 * 3.14159 * pow(1.0 + g2 - 2.0 * g * c, 1.5));
@@ -248,8 +249,7 @@ const MARCH_FRAG = /* glsl */ `
     int N = int(clamp(ceil((t1 - t0) / maxStep), uSteps * 0.5, 128.0));
     float dt = (t1 - t0) / float(N);
     // 逐像素抖动（交错梯度噪声）：镜头动时固定不变（平视不闪烁），静止累积时逐帧错开，噪点被平均掉
-    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy + uFrame * 5.588238, vec2(0.06711056, 0.00583715))));
-    float t = t0 + dt * ign;
+    float t = t0 + dt * ign(gl_FragCoord.xy + uFrame * 5.588238);
     vec3 L = normalize(uSun);
     float cosT = dot(dir, L);
     float phase = mix(HG(cosT, 0.62), HG(cosT, -0.22), 0.35) * 4.0 * 3.14159;

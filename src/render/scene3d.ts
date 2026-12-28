@@ -5,6 +5,7 @@ import { buildDetailMask, buildMaterialMask } from './aerial/mask'
 import { createTerrainMaterial, type TerrainUniforms } from './aerial/terrainMaterial'
 import { VolumetricClouds } from './aerial/volumetric'
 import { PostPipeline } from './aerial/post'
+import { SkyLight } from './aerial/environment'
 import type { GpuTimer } from './aerial/gpuTimer'
 import { createCanvasRenderer, fitCanvas, MotionScaler, PerfOverlay, watchContext } from './aerial/stage'
 import { CameraTour, type TourPoi } from './aerial/tour'
@@ -78,7 +79,8 @@ export class Scene3D {
   /** 主光与三级阴影（见 aerial/sunShadows.ts）：全图一级之外，视点附近另有两级细的，拉近后微缩的树和房子才有影子 */
   private shadows: SunShadows
   private sun: THREE.DirectionalLight
-  private hemi: THREE.HemisphereLight
+  /** 环境光：按时刻生成的天空环境图 */
+  private skyLight: SkyLight
   private group = new THREE.Group()
   private world: World | null = null
   private terrain: THREE.Mesh | null = null
@@ -179,8 +181,7 @@ export class Scene3D {
 
     this.shadows = new SunShadows(this.scene)
     this.sun = this.shadows.sun
-    this.hemi = new THREE.HemisphereLight(0xc4d7ea, 0x5b4a3a, 0.9)
-    this.scene.add(this.hemi)
+    this.skyLight = new SkyLight(this.renderer, this.scene)
     this.scene.add(this.group)
     this.diorama = new Diorama(this.renderer)
     this.scene.add(this.diorama.group)
@@ -209,6 +210,8 @@ export class Scene3D {
     new ResizeObserver(() => this.resize()).observe(container)
     watchContext(this.renderer, () => this.restoreContext(), this.timer)
     this.applyQuality()
+    // 地表是连续的高度场，遮蔽与接触阴影主要给微缩的树、房子和山脚接地
+    this.post.setAO({ radius: 0.16, intensity: 0.8, amount: 0.6, contact: 0.07 })
     this.post.setLook(this.opts.look)
     this.updateSun()
     // 交互检测：镜头静止 1.5 秒后降到 30 fps（水波、云的缓慢变化看不出差别）
@@ -570,10 +573,8 @@ export class Scene3D {
     this.setPenumbra()
     this.sun.color.copy(dl.keyColor)
     this.sun.intensity = dl.keyIntensity
-    this.hemi.color.copy(dl.hemiSky)
-    this.hemi.groundColor.copy(dl.hemiGround)
     // 夜里天光补足一些：背着月光的山坡、针叶林不至于糊成一片死黑
-    this.hemi.intensity = dl.hemiIntensity * (1 + 0.9 * dl.night)
+    this.skyLight.update(dl, 1 + 0.9 * dl.night, immediate)
     // 水面的高光：太阳，或夜里月亮的一道碎银
     const glint = dl.moonKey ? 0.22 * dl.moonUp : 1
     if (this.waterMat) {
@@ -849,6 +850,7 @@ export class Scene3D {
    */
   private restoreContext() {
     this.diorama.restore()
+    this.skyLight.restore()
     this.shadows.restore()
     const w = this.world
     if (w && this.roadMask && this.terrainU) {

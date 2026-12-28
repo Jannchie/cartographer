@@ -2,8 +2,8 @@ import { eager, type LayerTable } from '../kernel'
 import cartography from './cartography/paper'
 
 /**
- * paper 层的入口表：世界纸图用到的插件内容（纸图风格）。主线程与离线脚本导入；
- * 两个 Worker 都不画世界纸图，不导入本表。
+ * paper 层的入口表：只在画面这一侧用的插件内容（纸图风格、沙盘画风）。主线程与离线脚本导入；
+ * 两个 Worker 都不画图，不导入本表。
  */
 export const PAPER: LayerTable = {
   cartography: eager(cartography),

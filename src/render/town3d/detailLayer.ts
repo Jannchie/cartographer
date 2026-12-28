@@ -1,8 +1,17 @@
 import * as THREE from 'three'
+import { SURFACE, layerTable, surfaced } from '../aerial/surfaceMaps'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
 import { painted } from './paint'
-import { DET_B, DET_F, DET_Q, HALF_UNIT, type DetailBuild } from './detail'
+import { DET_B, DET_F, DET_Q, GRAIN, HALF_UNIT, type DetailBuild } from './detail'
+
+/** 各种纹样用哪一层细部贴图 */
+const GRAIN_LAYERS = layerTable(
+  'GRAIN_LAYER',
+  GRAIN,
+  { clay: SURFACE.ceramic, kawara: SURFACE.ceramic, slate: SURFACE.stone, stone: SURFACE.stone, shingle: SURFACE.wood, wood: SURFACE.wood, louver: SURFACE.wood, leaf: SURFACE.leaf, crop: SURFACE.leaf, straw: SURFACE.fibre },
+  SURFACE.plaster,
+)
 
 /**
  * 沙盘的近景细节层：瓦垄、脊瓦、椽头、窗台、百叶、线脚等（数据由 detail.ts 在 Worker 中备好）。
@@ -198,12 +207,13 @@ export class DetailLayer {
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = detRot(normalize(normal / max(iHalf.xyz, vec3(1.0))));')
         .replace('#include <begin_vertex>', `${VERT_BODY}\nvD = dLocal; vWorldD = transformed; vGrain = iCol.a * 255.0; vSeedD = iSeed / 127.0; vTint = pow(iCol.rgb, vec3(2.2));`)
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\n${FRAG_HEAD}\nvarying vec3 vTint;`)
+        .replace('#include <common>', `#include <common>\n${GRAIN_LAYERS}${FRAG_HEAD}\nvarying vec3 vTint;`)
         .replace('#include <color_fragment>', `diffuseColor.rgb *= vTint;\n${FRAG_BODY}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = dRough;')
     }
     this.mat.customProgramCacheKey = () => 'town-detail-1'
-    painted(this.mat)
+    surfaced(this.mat, { layer: 'GRAIN_LAYER[int(vGrain + 0.5)]', scale: life.uSurfTile, amount: '0.6' })
+    painted(this.mat, life.uPaint)
     this.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
     this.depth.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u)

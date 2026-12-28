@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { RButton } from '@roku-ui/vue'
 import { computed } from 'vue'
+import { townStyles } from '../../render/town3d/style'
 import { settleThemes } from '../../settlement/themes'
 import { FEATURES, FUNCTIONS, GROUPS, featureEnv, featureName as nameOf, resolveCounts, type FeatureDef } from '../../settlement/features'
 import { MOTIF_INFO } from '../../settlement/tensor'
@@ -86,12 +87,14 @@ const RANDOM_TERRAIN = [
 const optKeys = ['labels', 'contours', 'ornaments'] as const
 // 沙盘选项（与世界沙盘同名同义）
 const tv = ss.town
+/** 画风模拟镜头与空气：不模拟的（线稿）没有霾与景深，对应的选项收起 */
+const optics = computed(() => townStyles.get(tv.style).post.optics)
 const townToggles = computed(() => [
-  { label: '空气感', on: tv.haze },
-  { label: '展台', on: tv.stage },
-  { label: '注记', on: tv.labels, title: '片区名与地标名' },
+  ...(optics.value ? [{ key: 'haze' as const, label: '空气感', on: tv.haze }] : []),
+  { key: 'stage' as const, label: '展台', on: tv.stage },
+  { key: 'labels' as const, label: '注记', on: tv.labels, title: '片区名与地标名' },
 ])
-const townKeys = ['haze', 'stage', 'labels'] as const
+const TOWN_STYLES = townStyles.all().map((s) => ({ value: s.id, label: s.name, title: s.desc }))
 const opts = computed(() => [
   { label: '注记', on: ss.opts.labels },
   { label: '等高线', on: ss.opts.contours },
@@ -269,10 +272,14 @@ const zoningLegend = computed(() =>
     </Section>
 
     <Section v-if="ss.mode === 'sandbox'" v-show="ss.tab === 'style'">
+      <Field label="画风">
+        <Seg :options="TOWN_STYLES" :model-value="tv.style" @update:model-value="(s) => S.setTown3d({ style: s })" />
+      </Field>
       <Field label="地面" title="地面贴图用哪种地图风格画（道路、田地、绿地、水面）" />
       <Swatches :items="swatches" :model-value="tv.ground" @update:model-value="(g) => S.setTown3d({ ground: g })" />
-      <Legend :items="townToggles" @toggle="(i) => S.setTown3d({ [townKeys[i]]: !tv[townKeys[i]] })" />
+      <Legend :items="townToggles" @toggle="(i) => S.setTown3d({ [townToggles[i].key]: !townToggles[i].on })" />
       <Scale
+        v-if="optics"
         label="移轴景深"
         :min="0"
         :max="100"

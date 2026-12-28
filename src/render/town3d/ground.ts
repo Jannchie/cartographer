@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SURFACE, surfaced } from '../aerial/surfaceMaps'
 import { buildGroundVector, clearGroundTiles, type GroundVector } from '../settlementMap'
 import { dioramaGround, type SettleStyleId } from '../../settlement/themes'
 import type { Settlement } from '../../settlement/types'
@@ -522,16 +523,6 @@ const GROUND_FRAG_BODY = /* glsl */ `
   }
 `
 
-/** 映着天的水面（水田、小池）：天光的菲涅耳反射，加在 lights_fragment_end 之后 */
-const GLOSS_GLSL = /* glsl */ `
-  #if NUM_HEMI_LIGHTS > 0
-  if (gGloss > 0.0) {
-    float gnv = saturate(dot(normal, geometryViewDir));
-    reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * 0.55 * (0.03 + 0.97 * pow(1.0 - gnv, 5.0)) * gGloss;
-  }
-  #endif
-`
-
 /** 地面材质（uniform 由 TownGround 持有，换城不换贴图） */
 function createGroundMaterial(u: Uniforms) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 })
@@ -544,12 +535,13 @@ function createGroundMaterial(u: Uniforms) {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${GROUND_FRAG_HEAD}`)
       .replace('#include <map_fragment>', GROUND_FRAG_BODY)
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = gRough;')
-      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nif (gBump != 0.0) normal = gBumpNormal(-vViewPosition, normal, gBump * uMeter);')
-      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${GLOSS_GLSL}`)
+      // 水田、小池映着天：光滑的水膜，反射由环境图与屏幕空间反射给出
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(gRough, 0.08, gGloss);')
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n// 梯度由屏幕导数求出，两个像素一格：只留大的起伏，细处交给法线贴图\nif (gBump != 0.0) normal = gBumpNormal(-vViewPosition, normal, gBump * uMeter * 0.55);')
   }
-  mat.customProgramCacheKey = () => 'town-ground-6'
-  return painted(mat)
+  mat.customProgramCacheKey = () => 'town-ground-8'
+  surfaced(mat, { layer: `(gRough < 0.86 ? ${SURFACE.stone}.0 : ${SURFACE.soil}.0)`, scale: u.uSurfTile, amount: '(0.7 * (1.0 - gGloss))' })
+  return painted(mat, u.uPaint)
 }
 
 /** 地面的阴影深度：护城河、池塘刻下去之后的形状 */
@@ -567,10 +559,10 @@ function createGroundDepth(u: Uniforms) {
 
 /**
  * 水面：与地形共用顶点，压平到各自的水面高度，水深 = 水面 − 地面（下刻随人口收放）。
- * 浅处透出河床、深处是沉稳的水色；法线带静态的细波与顺流的流纹；反射天光（半球光的天色）与太阳高光
+ * 浅处透出河床、深处是沉稳的水色；法线带静态的细波与顺流的流纹；反射环境图里的天空、岸上的景物（屏幕空间反射）与太阳高光
  */
 function createWaterMaterial(u: Uniforms) {
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.22, metalness: 0, transparent: true })
+  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.12, metalness: 0, transparent: true })
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u)
     sh.vertexShader = sh.vertexShader
@@ -674,16 +666,10 @@ function createWaterMaterial(u: Uniforms) {
           float gl = max(glint.r, max(glint.g, glint.b));
           float broken = 0.3 + 0.7 * smoothstep(0.34, 0.66, fbm3(vGround * 0.055 + 17.0) * 0.6 + vnoise(vGround * 0.016 + 3.0) * 0.4);
           reflectedLight.directSpecular = glint * broken / (1.0 + gl * 1.6);
-        }
-        #if NUM_HEMI_LIGHTS > 0
-        {
-          float gnv = saturate(dot(normal, geometryViewDir));
-          reflectedLight.indirectSpecular += hemisphereLights[0].skyColor * 0.6 * (0.02 + 0.98 * pow(1.0 - gnv, 5.0));
-        }
-        #endif`,
+        }`,
       )
   }
-  mat.customProgramCacheKey = () => 'town-water-8'
+  mat.customProgramCacheKey = () => 'town-water-9'
   return mat
 }
 
@@ -785,7 +771,8 @@ export class TownGround {
   private maxTex: number
   private u: Uniforms
 
-  constructor(renderer: THREE.WebGLRenderer) {
+  /** shared：由沙盘持有、各材质共用的 uniform（细部贴图的平铺尺度、彩绘的开关） */
+  constructor(renderer: THREE.WebGLRenderer, shared: Record<'uSurfTile' | 'uPaint', THREE.IUniform<number>>) {
     this.maxTex = renderer.capabilities.maxTextureSize
     const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy())
     const colorTex = (cv: HTMLCanvasElement) => {
@@ -827,6 +814,8 @@ export class TownGround {
       uShore: { value: null },
       uReal: { value: 1 },
       uMeter: { value: 1 },
+      uSurfTile: shared.uSurfTile,
+      uPaint: shared.uPaint,
       uPaved: { value: 0 },
       uFloor: { value: null },
       uGrassR: { value: 0 },
@@ -901,12 +890,20 @@ export class TownGround {
     return [ground, water]
   }
 
+  /** 收起一级高清块：镜头停稳后按需重新栅格化 */
+  private collapse(lv: Level) {
+    lv.size = 0
+    lv.rect.set(0, 0, 0, 0)
+  }
+
+  /** 上下文恢复之后：高清块要重画 */
+  restore() {
+    for (const lv of this.levels) this.collapse(lv)
+  }
+
   /** 忘掉上一座城的高清块与显示列表 */
   forget() {
-    for (const lv of this.levels) {
-      lv.size = 0
-      lv.rect.set(0, 0, 0, 0)
-    }
+    this.restore()
     this.vec = null
     this.st = null
   }
@@ -996,8 +993,7 @@ export class TownGround {
       const size = want[k]
       if (!size) {
         if (lv.size) {
-          lv.size = 0
-          lv.rect.set(0, 0, 0, 0)
+          this.collapse(lv)
           r.changed = true
         }
         continue

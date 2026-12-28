@@ -82,3 +82,8 @@ vec3 coveWall(vec3 dir, float e, vec3 top, vec3 horizon, float fall, vec3 sun, v
   return mix(top, horizon, exp(-e / fall)) + sunColor * az * az * az * exp(-e / (fall * 1.4));
 }
 `
+
+/** 交错梯度噪声：逐像素错开步进与旋转取样，相邻像素的取值互补，小范围模糊即可抹平 */
+export const IGN_GLSL = /* glsl */ `
+float ign(vec2 px) { return fract(52.9829189 * fract(dot(px, vec2(0.06711056, 0.00583715)))); }
+`

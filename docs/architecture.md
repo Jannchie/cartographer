@@ -53,6 +53,7 @@
 | 聚落图主题 | `settlement/themes.ts` | settlement 层 |
 | 沙盘套件 | `render/town3d/kits.ts` | town3d 层 |
 | 纸图风格 | `render/atlas/styles.ts` | paper 层 |
+| 沙盘画风 | `render/town3d/style.ts` | paper 层 |
 
 生成结果只取决于参数引用的内容，与启用清单无关；生成器不得从"全部已登记的条目"中抽样。新增一类可插拔内容时，在拥有它的核心模块里声明扩展点，内容放进插件，不在核心里按 id 分支。
 
@@ -70,6 +71,12 @@
 - 字体自托管在 `public/fonts/`，按界面与纸图用到的字裁成子集（`pnpm fonts`，清单在 `render/fontManifest.ts`）；`pnpm fonts:check` 与压力测试核对缺字。SVG 导出内嵌所用的子集（`render/fonts.ts`）。
 - 聚落图：`render/settlementMap.ts` 的 `buildSettlementVector`，同样输出显示列表。
 - 三维：`render/scene3d.ts`（世界鸟瞰）、`render/town3d/townScene.ts`（聚落沙盘）、`render/holo/`（全息）。前两者共用 `render/aerial/stage.ts`（渲染器配置、画布随容器调整、移动中渲染缩放的自适应、性能读数浮层、键盘导航的一步）与 `render/aerial/post.ts` 的后期管线。
+- 两个沙盘的光照与材质：
+  - 环境光来自 `render/aerial/environment.ts` 的 `SkyLight`：按时刻生成高动态范围的天空，预滤后设为 `scene.environment`，亮度按 `daylight.ts` 的天光数值定标。场景中不再使用半球光。
+  - 细部的法线与粗糙度来自 `render/aerial/surfaceMaps.ts` 的一张纹理数组，由 `surfaced()` 以三平面投影接到标准材质上；新材质选用其中一层，不需要展 UV。
+  - 场景目标带第二个附件（`render/aerial/gbuffer.ts`）：法线、直射光占比与光滑度。画进场景的 `ShaderMaterial` 必须写出 `gAux`，否则 WebGL 报错、该物体不显示。
+- 后期的顺序：遮蔽与接触阴影 → 屏幕空间反射与空气透视 → 景深 → 时间抗锯齿 → 运动模糊 → 泛光 → 调色。屏幕速度由深度与前后两帧的镜头矩阵重建；场景中若出现会移动的物体，须另写速度。反射、接触阴影、运动模糊的取样数由画质档位（`looks.ts`）决定，「低」档关闭。
+- 聚落沙盘的画风是扩展点（`render/town3d/style.ts`），由光照、背景、固有色与后期四部分组成；内置写实（默认）、彩绘与线稿，位于 `packs/cartography/town3d/styles.ts`。后期部分（`PostStyle`）以着色片段填入 `post.ts` 的插槽，管线本身不按画风分支。
 - 两个沙盘的镜头统一由 `render/aerial/cameraRig.ts` 的 `CameraRig` 控制：平滑缩放、地面与建筑避让、双击飞行、全景取景、俯视与指北。场景只提供地形高度与射线求交（`RigWorld`）；界面控件直接调用 `scene.rig`、`town.rig`，朝向经 `onView` 回传。巡览期间镜头交给 `CameraTour`。
 - 昼夜的光照、天色与桌面反光由 `render/aerial/diorama.ts` 的 `setDaylight` 一处设置，数值来自 `render/aerial/daylight.ts`。
 - 世界沙盘近看时的树木、房屋与城墙是 `render/aerial/miniatures.ts` 的实例化微缩模型；各文明的屋形与配色由沙盘套件的 `mini` 字段给出。

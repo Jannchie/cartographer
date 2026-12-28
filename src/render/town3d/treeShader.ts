@@ -1,8 +1,10 @@
 import * as THREE from 'three'
-import { NOISE_GLSL } from '../aerial/glsl'
+import { IGN_GLSL, NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
 import { LEAF_GRID, leafAtlas } from './leafCards'
 import { painted } from './paint'
+import { GBUFFER_PARS } from '../aerial/gbuffer'
+import { SURFACE, surfaced } from '../aerial/surfaceMaps'
 import { HEIGHT_SCALE, SPECIES, SPECIES_COUNT } from './treeSpecies'
 
 /**
@@ -118,7 +120,7 @@ const SHADOW_FAR_VERT = /* glsl */ `
 
 /** 片元：细节层级的抖动淡入淡出（tDn 为这个像素这一帧的抖动噪声） */
 const FADE_FRAG = /* glsl */ `
-  float tDn = fract(fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) + uDither);
+  float tDn = fract(ign(gl_FragCoord.xy) + uDither);
   if (tDn >= vFade.x || tDn < vFade.y) discard;
 `
 
@@ -197,6 +199,7 @@ const NEAR_PLACE = /* glsl */ `
 `
 
 const FRAG_COMMON = /* glsl */ `
+  ${IGN_GLSL}
   uniform float uDither;
   /** 夜（0 ~ 1，与城里的窗灯同一个量） */
   uniform float uNight;
@@ -489,7 +492,8 @@ export function nearMaterials(species: number, shared: Uniforms, range: LodRange
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n// 卡片的法线是树冠面的：背面朝镜头时不翻转\nif (tCard) normal *= faceDirection;\nnormal = normalize(normal + (viewMatrix * vec4(tBump, 0.0)).xyz);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
-  painted(mat)
+  surfaced(mat, { layer: `(tLeafM > 0.5 ? ${SURFACE.leaf}.0 : ${SURFACE.wood}.0)`, scale: shared.uSurfTile, amount: '0.7' })
+  painted(mat, shared.uPaint)
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   hook(depth, 'town-tree-near-depth', (sh) => {
     Object.assign(sh.uniforms, shared, own)
@@ -570,7 +574,8 @@ export function farMaterials(shared: Uniforms, range: LodRange): TreeMaterials {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + tClump * 1.1);')
       .replace('#include <aomap_fragment>', LIGHT_FRAG)
   })
-  painted(mat)
+  surfaced(mat, { layer: `(vFar.y < 0.5 ? ${SURFACE.leaf}.0 : ${SURFACE.wood}.0)`, scale: shared.uSurfTile, amount: '0.7' })
+  painted(mat, shared.uPaint)
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   hook(depth, 'town-tree-far-depth', (sh) => {
     Object.assign(sh.uniforms, shared, own)
@@ -613,12 +618,15 @@ export function contactMaterial(shared: Uniforms, fadeOut: [number, number]): TH
         gl_Position = projectionMatrix * modelViewMatrix * vec4(p + aTree.xyz, 1.0);
       }`,
     fragmentShader: /* glsl */ `
+      ${GBUFFER_PARS}
       varying vec3 vDisc;
       void main() {
         float r = length(vDisc.xy);
         // 根部一小圈最暗，外面是树冠下大而淡的一片
         float a = (0.3 * (1.0 - smoothstep(0.0, 1.0, r)) + 0.3 * (1.0 - smoothstep(0.0, 0.22, r))) * vDisc.z;
         gl_FragColor = vec4(vec3(1.0 - a), 1.0);
+        // 相乘混合：乘 1 即不改
+        gAux = vec4(1.0);
       }`,
     transparent: true,
     depthWrite: false,

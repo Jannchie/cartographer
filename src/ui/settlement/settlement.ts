@@ -29,6 +29,7 @@ import { peopleStats, type PeopleStat } from '../../settlement/people'
 import { narrow } from '../sheet'
 import { defaultRegions, type SettleRegion } from '../../settlement/regions'
 import { TownScene, type Town3DOptions } from '../../render/town3d/townScene'
+import { townStyles } from '../../render/town3d/style'
 import { buildTown } from '../../render/town3d/massing'
 import { LOOKS, type Look } from '../../render/aerial/looks'
 import { lowerQuality, softwareQuality, startQuality } from '../quality'
@@ -89,8 +90,8 @@ const initialParams: SettlementParams = fromUrl
 export type SettleTab = 'gen' | 'features' | 'style' | 'stats' | 'areas'
 export type SettleMode = 'map' | 'areas' | 'sandbox'
 
-/** 沙盘选项：存在本机（与世界沙盘的选项分开）；其中的地面风格是对聚落图主题的引用 */
-const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: string; qualityPicked: boolean }>('town3d', { ground: groundStyles }, startNotices)
+/** 沙盘选项：存在本机（与世界沙盘的选项分开）；其中的地面风格、画风是对插件内容的引用 */
+const town3dSaved = storedJson<Town3DOptions & { ground: SettleStyleId; lookId: string; qualityPicked: boolean }>('town3d', { ground: groundStyles, style: townStyles }, startNotices)
 /** 画质是自己选的（早先的存档没记这一项：不是默认的「高」就算选过）：自动降档不动它 */
 let qualityPicked = town3dSaved.qualityPicked ?? (!!town3dSaved.quality && town3dSaved.quality !== 'high')
 const lookOf = (id: string): Look => structuredClone((LOOKS.find((l) => l.id === id) ?? LOOKS[0]).look)
@@ -143,6 +144,7 @@ export const ss = reactive({
     dof: town3dSaved.dof ?? 0.2,
     stage: town3dSaved.stage ?? true,
     labels: town3dSaved.labels ?? true,
+    style: town3dSaved.style ?? townStyles.defaultId(),
     quality: startQuality('town', qualityPicked ? town3dSaved.quality : null),
     shadowSoftness: town3dSaved.shadowSoftness ?? 2,
     look: lookOf(town3dSaved.lookId ?? LOOKS[0].id),

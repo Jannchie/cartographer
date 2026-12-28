@@ -1970,6 +1970,14 @@ body {
   font-style: italic;
   color: #efe6cf;
 }
+/* 白纸上的画风：墨色的字，纸色的晕 */
+.on-paper .l3 {
+  color: #23242b;
+  text-shadow:
+    0 0 3px #f6f0e2,
+    0 0 6px #f6f0e2,
+    0 0 10px #f6f0e2;
+}
 
 /* ———————————————————— 首页：一张图版目录 ———————————————————— */
 .home {

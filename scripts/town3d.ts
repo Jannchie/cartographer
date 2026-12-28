@@ -4,7 +4,7 @@
  *   pnpm tsx scripts/town3d.ts <输出目录> [聚落参数 key=value ...] [--view=机位 ...] [--size=1600x1000] [--perf] [--port=5191]
  *
  * 聚落参数同聚落模块的地址参数（seed、population、culture、capital=1、coast=1、hills=1、plan=…），
- * 另有 time（时刻）、quality、dof、haze、stage、labels、ground、pop（时间轴上的人口）。
+ * 另有 time（时刻）、style（画风：realistic、painted、line）、quality、dof、haze、stage、labels、ground、pop（时间轴上的人口）。
  * 机位：
  *   预设名   overview（整城斜俯）、north / east / south / west（四向低角度）、top（正俯视）、
  *            street（城心街巷近景）、roofs（城心屋顶中景）、landmark（最大的宗教建筑）、keep、gate、bridge、wall、edge（沙盘边缘）、trees、water、

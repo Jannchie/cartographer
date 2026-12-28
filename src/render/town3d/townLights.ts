@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Life } from '../../settlement/history'
 import type { Settlement } from '../../settlement/types'
+import { GBUFFER_KEEP, GBUFFER_PARS } from '../aerial/gbuffer'
 import { LIFE_GLSL } from './buildingShader'
 
 /**
@@ -61,6 +62,7 @@ const VERT = /* glsl */ `
 `
 
 const FRAG = /* glsl */ `
+  ${GBUFFER_PARS}
   uniform float uPool;
   varying vec2 vQ;
   varying float vKind;
@@ -72,6 +74,7 @@ const FRAG = /* glsl */ `
     float a = uPool > 0.5 ? pow(1.0 - r2, 2.2) * 0.055 : exp(-r2 * 30.0) * 5.0 + pow(1.0 - sqrt(r2), 3.0) * 0.16;
     // 加色：alpha 不动（场景缓冲的 alpha 是沙盘的覆盖率）
     gl_FragColor = vec4(warm * a * vI, 0.0);
+    ${GBUFFER_KEEP}
   }
 `
 

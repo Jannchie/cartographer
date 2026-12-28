@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { SURFACE, surfaced } from './surfaceMaps'
 import type { Road, World } from '../../gen/types'
 import { riverThreshold } from '../../gen/hydrology'
 import type { SmoothRiver } from '../rivers'
@@ -102,7 +103,7 @@ export function buildBridges(world: World, rivers: SmoothRiver[], SX: number, SZ
   geo.setAttribute('position', new THREE.Float32BufferAttribute(parts.pos, 3))
   // 不共享顶点：棱角分明的石砌感
   geo.computeVertexNormals()
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#d2c6ab', roughness: 0.85 }))
+  const mesh = new THREE.Mesh(geo, surfaced(new THREE.MeshStandardMaterial({ color: '#d2c6ab', roughness: 0.85 }), { layer: SURFACE.stone, scale: 8 }))
   mesh.castShadow = true
   mesh.receiveShadow = true
   return mesh
