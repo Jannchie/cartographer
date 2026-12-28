@@ -11,6 +11,33 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.7.0',
+    date: '2026-12-28',
+    notes: {
+      zh: [
+        '聚落沙盘新增「画风」：写实、彩绘（墨线与水彩）、线稿（白纸黑线、影子排线），在「沙盘」页切换',
+        '世界沙盘与聚落沙盘的光照重做：天光随时刻变化，墙面、屋瓦、木石、地面有细微的凹凸，物体贴地处有接触阴影，水面映出周围的景物',
+        '镜头移动时画面更稳定，边缘闪烁减少，并带有轻微的运动模糊；「低」画质关闭反射、接触阴影与运动模糊',
+        '界面控件重做：滑杆、下拉、分段选择、标签页与对话框的键盘与触屏操作更一致',
+        '修正：在以百分比显示的滑杆上输入 65 得到 100%',
+      ],
+      ja: [
+        '集落ジオラマに「画風」を追加しました：写実、彩色（墨線と水彩）、線画（白い紙に黒い線、影はハッチング）を「ジオラマ」ページで切り替えられます',
+        '世界ジオラマと集落ジオラマの照明を作り直しました：空の光が時刻とともに変わり、壁・瓦・木・石・地面に細かな凹凸が付き、物が地面に接する部分に影が落ち、水面に周囲の景色が映ります',
+        'カメラの移動中も画面が安定し、輪郭のちらつきを抑えました。わずかなモーションブラーも加わります。画質「低」では反射・接触影・モーションブラーを無効にします',
+        '操作部品を作り直しました：スライダー、ドロップダウン、セグメント選択、タブ、ダイアログのキーボード操作とタッチ操作が統一されました',
+        '修正：パーセント表示のスライダーに 65 と入力すると 100% になる問題',
+      ],
+      en: [
+        'Added drawing styles to the town diorama: realistic, painted (ink lines and watercolor) and line art (black lines on white paper with hatched shadows), switchable on the Sandbox page',
+        'Rebuilt lighting in the world and town dioramas: skylight follows the time of day, walls, tiles, wood, stone and ground have fine relief, objects cast contact shadows where they meet the ground, and water reflects its surroundings',
+        'Steadier image while the camera moves: edges shimmer less, with a slight motion blur. The Low quality setting turns off reflections, contact shadows and motion blur',
+        'Rebuilt interface controls: sliders, dropdowns, segmented controls, tabs and dialogs behave consistently with keyboard and touch',
+        'Fixed: typing 65 into a slider shown in percent gave 100%',
+      ],
+    },
+  },
+  {
     version: '0.6.0',
     date: '2026-12-26',
     notes: {
