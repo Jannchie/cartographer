@@ -1,0 +1,12 @@
+// https://cartographer.jannchie.com：只放静态文件的 Cloudflare Worker，内容是 pnpm build 的产物 dist。
+// 部署：推送 main 时由 .github/workflows/pages.yml 完成，或在本地执行 pnpm run deploy。
+{
+  "name": "cartographer",
+  "compatibility_date": "2026-12-04",
+  // 不上传的文件见 public/.assetsignore，缓存规则见 public/_headers
+  "assets": { "directory": "./dist" },
+  // 自定义域名：Cloudflare 自动管理 DNS 记录和证书
+  "routes": [{ "pattern": "cartographer.jannchie.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

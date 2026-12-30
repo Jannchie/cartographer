@@ -22,6 +22,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "deploy": "pnpm build && wrangler deploy",
     "preview:png": "tsx scripts/preview.ts",
     "shade:png": "tsx scripts/shade.ts",
     "atlas:png": "tsx scripts/atlas.ts",

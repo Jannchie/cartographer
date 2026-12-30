@@ -1,0 +1,4 @@
+# 本地生成、不入库的数据（见 .gitignore）：本地部署时不得随 dist 上传
+/china
+/korea
+/_preview

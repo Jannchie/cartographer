@@ -11,3 +11,6 @@ exports/
 .claude/worktrees/
 # 由 scripts/region-grid.ts 生成
 public/korea/
+
+# wrangler 的本地状态
+.wrangler/

@@ -1,7 +1,7 @@
-# 推送到 main：检查更新日志、构建并部署到 GitHub Pages。
+# 推送到 main：检查更新日志、构建并部署到 GitHub Pages 与 Cloudflare。
 # 打 v* 标签（发版）：检查更新日志、构建，再按 src/changelog.ts 创建 GitHub Release（部署仍由 main 的推送完成：
 # Pages 的部署环境只放行默认分支）。
-name: Deploy to GitHub Pages
+name: Deploy
 
 on:
   push:
@@ -51,6 +51,31 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # 同一份构建部署到 https://cartographer.jannchie.com（配置见 wrangler.jsonc）。
+  # Secrets：CLOUDFLARE_API_TOKEN、CLOUDFLARE_ACCOUNT_ID；未配置时跳过
+  deploy-cloudflare:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 未配置，跳过 Cloudflare 部署"
+            exit 0
+          fi
+          mkdir dist && tar -xf artifact.tar -C dist
+          npx --yes wrangler@4 deploy
 
   # 发版：三语更新日志写进 GitHub Release
   release:
