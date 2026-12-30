@@ -11,6 +11,30 @@ export interface Release {
 
 export const CHANGELOG: Release[] = [
   {
+    version: '0.8.0',
+    date: '2026-12-30',
+    notes: {
+      zh: [
+        '聚落沙盘的房屋会变旧：建得越早，墙皮剥落、缺瓦、补瓦、青苔与水痕越明显，拖动时间轴时随之变化；程度由「沙盘」页的「风化」调节',
+        '少数老房子会在某一时刻倒塌，留下残墙、断椽与碎石；部分屋脊下垂，院墙与城垛偶有缺口',
+        '院落里的菜畦、豆架、木杆与陈设摆放得不再整齐划一',
+        '修正：近处的立体瓦片与远处画出的瓦片错位',
+      ],
+      ja: [
+        '集落ジオラマの建物が古びるようになりました：古い建物ほど、壁の剥がれ、瓦の欠けや補修、苔、水の跡が目立ち、タイムラインを動かすと変化します。強さは「ジオラマ」ページの「風化」で調整できます',
+        '古い家の一部はある時点で倒れ、崩れた壁、折れた垂木、石くずが残ります。棟がたわんだ屋根や、塀・城壁の欠けも見られます',
+        '庭の畝、豆の支柱、杭や道具の並びにばらつきが出るようになりました',
+        '修正：近くの立体の瓦と遠くの描かれた瓦の位置がずれる問題',
+      ],
+      en: [
+        'Buildings in the town diorama now age: the older they are, the more plaster peels, tiles go missing or get patched, and moss and water stains gather, changing as you move the timeline. Weathering on the Sandbox page sets how strong it is',
+        'A few old houses fall down at some point and leave broken walls, snapped rafters and rubble. Some roof ridges sag, and yard walls and battlements have occasional gaps',
+        'Vegetable beds, bean poles, posts and yard furnishings are no longer lined up perfectly',
+        'Fixed: raised tiles near the camera did not line up with the painted tiles farther away',
+      ],
+    },
+  },
+  {
     version: '0.7.0',
     date: '2026-12-28',
     notes: {
