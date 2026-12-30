@@ -76,6 +76,14 @@ export const MAT = {
   /** 静水：水池、井口、水槽的水面 */
   pool: 23,
 } as const
+/** 一片瓦的横宽与每排的顺坡长（米）：建筑着色器、近景细节的着色器（宏 TILE_*）与瓦垄的排布共用 */
+export const TILE = { tile: [0.24, 0.34], tileEast: [0.3, 0.36], slate: [0.3, 0.2], shingle: [0.12, 0.16] } as const
+export const TILE_GLSL = Object.entries(TILE)
+  .map(([k, [x, y]]) => `#define TILE_${k} vec2(${x}, ${y})\n`)
+  .join('')
+/** 立面坐标第三项取这个值时，前两项是屋面的（横坡, 顺坡）米数（见 mesh.ts 的 slabQuad） */
+export const ROOF_UV = -9
+
 /** 材质字节里的开窗标记：墙面按层高、开间排窗，底层居中开门 */
 export const WIN = 128
 /** 材质字节的开门位：这面墙在底层居中的开间开门 */

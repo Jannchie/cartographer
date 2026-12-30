@@ -6,8 +6,8 @@
  * 成长回放只改着色器里的人口，不重建几何。
  */
 import { signedArea, unit, type P, type Poly } from '../../settlement/geom'
-import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, type DetailSink, type Fit, wallDetail } from './detail'
-import { DOOR, MAT, STYLE, WIN } from './materials'
+import { GRAIN, SHAPE, eaveDetail, ridgeDetail, roofDetail, roofPlane, type DetailSink, type Fit, type Sag, wallDetail } from './detail'
+import { DOOR, MAT, ROOF_UV, STYLE, TILE, WIN } from './materials'
 
 export { DOOR, MAT, STYLE, WIN }
 
@@ -102,6 +102,8 @@ export class Writer {
   fit: Fit | null = null
   /** 近景的立体细节（detail.ts）；为空时不收 */
   detail: DetailSink | null = null
+  /** 荒废了（见 collapse）：随机数沿用完好时的，着色器按最旧的算 */
+  derelict = false
   private ground = 0
   /** 每个实体的随机数（0 ~ 127）：着色器与立体细节据此取同样的窗型、木色、百叶 */
   seed = 0
@@ -111,6 +113,7 @@ export class Writer {
   }
   set base(y: number) {
     this.ground = y
+    if (this.derelict) return
     const x = Math.sin(y * 12.9898 + this.born * 0.0731) * 43758.5453
     this.seed = Math.floor((x - Math.floor(x)) * 128)
   }
@@ -137,7 +140,14 @@ export class Writer {
     this.soffit = MAT.plain
     this.gableWin = false
     this.gableStyle = STYLE.attic
+    this.derelict = false
     this.uvOf = null
+  }
+
+  /** 刚写完的实体到时刻 at 倒塌：接着写它的废墟，同一栋房子，随机数不换 */
+  collapse(at: number) {
+    this.begin(at, NEVER)
+    this.derelict = true
   }
 
   /** 选定点 (x, z) 所在的块 */
@@ -163,7 +173,8 @@ export class Writer {
     B.nrm[q] = nx
     B.nrm[q + 1] = ny
     B.nrm[q + 2] = nz
-    B.nrm[q + 3] = this.seed
+    // 荒废的取负
+    B.nrm[q + 3] = this.derelict ? -Math.max(1, this.seed) : this.seed
     const c = this.c
     B.col[q] = c[0]
     B.col[q + 1] = c[1]
@@ -268,12 +279,46 @@ export class Writer {
   }
 
   /**
-   * 屋面板的一块：上表面 abcd（当前颜色与材质），下面压低 th 的底板（颜色 under、檐底材质，朝下；null 时不建）
+   * 屋面板的一块：上表面 abcd（当前颜色与材质），下面压低 th 的底板（颜色 under、檐底材质，朝下；null 时不建）。
+   * sag：屋面塌了腰，沿 ab 分段。法线仍取没塌时的平面：明暗与瓦垄不在折线处断开
    */
-  slabQuad(a: V3, b: V3, c: V3, d: V3, th: number, under: RGB | null) {
-    this.quadOut(a, b, c, d, UP)
-    if (this.detail) roofDetail(this, [a, b, c, d], this.face)
-    if (!under) return
+  slabQuad(a: V3, b: V3, c: V3, d: V3, th: number, under: RGB | null, sag?: Sag) {
+    if (this.detail) roofDetail(this, [a, b, c, d], this.face, sag)
+    // 瓦面带上屋面坐标，与 roofDetail 排瓦件用的同一个平面
+    const uv = this.uvOf
+    if (!uv && TILED.has(this.face)) this.uvOf = this.roofUv([a, b, c, d])
+    if (!sag) {
+      this.quadOut(a, b, c, d, UP)
+      this.uvOf = uv
+      if (under) this.underside(a, b, c, d, th, under)
+      return
+    }
+    const n = upNormal(a, b, d)
+    const cuts = (p: V3, q: V3) =>
+      Array.from({ length: sag.cuts + 1 }, (_, i): V3 => {
+        const m = lerp3(p, q, i / sag.cuts)
+        return [m[0], m[1] - sag.at(m[0], m[2]), m[2]]
+      })
+    const lo = cuts(a, b)
+    const hi = cuts(d, c)
+    for (let i = 0; i < sag.cuts; i++) this.quadN(lo[i], lo[i + 1], hi[i + 1], hi[i], n, n, n, n)
+    this.uvOf = uv
+    if (under) for (let i = 0; i < sag.cuts; i++) this.underside(lo[i], lo[i + 1], hi[i + 1], hi[i], th, under)
+  }
+
+  /** 一块坡面上各点的屋面坐标（收束过的点按收束后的位置算） */
+  private roofUv(quad: V3[]) {
+    const { fit } = this
+    const plane = roofPlane(fit ? quad.map(fit) : quad)
+    if (!plane) return null
+    return (p: V3): [number, number, number] => {
+      const q = fit ? fit(p) : p
+      return [plane.along(q[0], q[2]), plane.down(q[0], q[2]), ROOF_UV]
+    }
+  }
+
+  /** 屋面板朝下的一面：压低 th，颜色 under、檐底材质 */
+  private underside(a: V3, b: V3, c: V3, d: V3, th: number, under: RGB) {
     const lo = (p: V3): V3 => [p[0], p[1] - th, p[2]]
     const col = this.c
     const face = this.face
@@ -306,6 +351,17 @@ export class Writer {
 export type V3 = [number, number, number]
 export const DOWN: V3 = [0, -1, 0]
 export const UP: V3 = [0, 1, 0]
+
+/** 铺瓦的材质 */
+const TILED = new Set<number>(Object.keys(TILE).map((k) => MAT[k as keyof typeof TILE]))
+export const lerp3 = (a: V3, b: V3, t: number): V3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+/** 过 a、b、d 的平面朝上的法线 */
+function upNormal(a: V3, b: V3, d: V3): V3 {
+  const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const [vx, vy, vz] = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]
+  const n: V3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+  return n[1] < 0 ? [-n[0], -n[1], -n[2]] : n
+}
 /** 颜色按比例压暗（屋面底板、脊瓦） */
 export const shade = (c: RGB, k: number): RGB => [Math.min(255, Math.round(c[0] * k)), Math.min(255, Math.round(c[1] * k)), Math.min(255, Math.round(c[2] * k))]
 /** 两色相混 */
@@ -580,6 +636,11 @@ export interface Frame {
   b: number
 }
 export const at = (f: Frame, s: number, t: number): P => [f.c[0] + f.u[0] * s + f.v[0] * t, f.c[1] + f.u[1] * s + f.v[1] * t]
+/** at 的反过来：平面点在框里的 (s, t) */
+export const within = (f: Frame, p: P): P => {
+  const [x, z] = [p[0] - f.c[0], p[1] - f.c[1]]
+  return [x * f.u[0] + z * f.u[1], x * f.v[0] + z * f.v[1]]
+}
 /** 框的矩形（可外扩 d） */
 export const rectOf = (f: Frame, d = 0): P[] => [at(f, -f.a - d, -f.b - d), at(f, f.a + d, -f.b - d), at(f, f.a + d, f.b + d), at(f, -f.a - d, f.b + d)]
 /** 框里的一个子框：中心在 (s, t)，半长 a、半宽 b，轴向不变 */
@@ -684,10 +745,20 @@ export interface RoofOpt {
   ribs?: number
 }
 
+/** 屋脊 −r ~ r 上的分段点：位置 s 与下垂 d（不塌的只有两头） */
+function ridgeDips(f: Frame, r: number, sag?: Sag) {
+  const n = sag?.cuts ?? 1
+  return Array.from({ length: n + 1 }, (_, i) => {
+    const s = r * ((2 * i) / n - 1)
+    const p = at(f, s, 0)
+    return { s, d: sag?.at(p[0], p[1]) ?? 0 }
+  })
+}
+
 /**
  * 屋脊的脊瓦：沿 u 从 −r 到 r、架在脊高 yr 上的三角棱（坡度 kk 的两坡上），两端封口
  */
-function ridgeCap(w: Writer, f: Frame, r: number, yr: number, kk: number, roof: RGB) {
+function ridgeCap(w: Writer, f: Frame, r: number, yr: number, kk: number, roof: RGB, sag?: Sag) {
   if (r <= 0.05) return
   const rw = Math.min(0.22, 0.1 + f.b * 0.02)
   const rc = rw * 0.7
@@ -695,20 +766,35 @@ function ridgeCap(w: Writer, f: Frame, r: number, yr: number, kk: number, roof: 
   const yb = yr - rw * kk + 0.015
   w.c = shade(roof, 0.8)
   w.face = MAT.plain
-  for (const t of [-1, 1]) w.quadOut(P(-r, 0, yr + rc), P(r, 0, yr + rc), P(r, rw * t, yb), P(-r, rw * t, yb), [f.v[0] * t, 1, f.v[1] * t])
+  const dips = ridgeDips(f, r, sag)
+  const n = dips.length - 1
+  for (let i = 0; i < n; i++) {
+    const [p, q] = [dips[i], dips[i + 1]]
+    for (const t of [-1, 1]) w.quadOut(P(p.s, 0, yr + rc - p.d), P(q.s, 0, yr + rc - q.d), P(q.s, rw * t, yb - q.d), P(p.s, rw * t, yb - p.d), [f.v[0] * t, 1, f.v[1] * t])
+  }
   for (const e of [-1, 1]) w.triOut(P(r * e, 0, yr + rc), P(r * e, rw, yb), P(r * e, -rw, yb), h3(f.u, e))
-  if (w.detail) ridgeDetail(w, P(-r, 0, yr), P(r, 0, yr), rw * 0.95, w.roofFace === MAT.thatch ? roof : w.c, w.roofFace)
+  if (w.detail) for (let i = 0; i < n; i++) ridgeDetail(w, P(dips[i].s, 0, yr - dips[i].d), P(dips[i + 1].s, 0, yr - dips[i + 1].d), rw * 0.95, w.roofFace === MAT.thatch ? roof : w.c, w.roofFace)
 }
 
 /**
- * 正脊：沿屋脊的一道矮墙似的脊（东亚殿堂），两端各一只高起的吻兽；h 为脊高（米）
+ * 正脊：沿屋脊的一道矮墙似的脊（东亚殿堂），两端各一只高起的吻兽；h 为脊高（米）。屋面塌了腰（sag）时脊跟着弯
  */
-export function ridgeBar(w: Writer, f: Frame, r: number, y: number, h: number, col: RGB) {
+export function ridgeBar(w: Writer, f: Frame, r: number, y: number, h: number, col: RGB, sag?: Sag) {
   if (r <= 0.1) return
   w.c = col
   w.face = MAT.plain
   const t = h * 0.42
-  prism(w, [at(f, -r, -t), at(f, r, -t), at(f, r, t), at(f, -r, t)], y - h * 0.9, y + h * 0.75)
+  if (sag) {
+    const V = (s: number, b: number, z: number) => v3(at(f, s, b), z)
+    const dips = ridgeDips(f, r, sag)
+    for (let i = 0; i + 1 < dips.length; i++) {
+      const [p, q] = [dips[i], dips[i + 1]]
+      const [p1, q1] = [y + h * 0.75 - p.d, y + h * 0.75 - q.d]
+      w.quadOut(V(p.s, -t, p1), V(q.s, -t, q1), V(q.s, t, q1), V(p.s, t, p1), UP)
+      for (const e of [-t, t]) w.quadOut(V(p.s, e, p1 - h * 1.65), V(q.s, e, q1 - h * 1.65), V(q.s, e, q1), V(p.s, e, p1), h3(f.v, e))
+    }
+    for (const e of [-r, r]) wall1(w, at(f, e, -t), at(f, e, t), y - h * 0.9, y + h * 0.75, [f.u[0] * e, f.u[1] * e])
+  } else prism(w, [at(f, -r, -t), at(f, r, -t), at(f, r, t), at(f, -r, t)], y - h * 0.9, y + h * 0.75)
   // 吻兽：向内卷起的一块，上小下大
   for (const s of [-1, 1]) {
     const c = at(f, s * (r - h * 0.55), 0)
@@ -856,9 +942,10 @@ function eaveFascia(w: Writer, f: Frame, lo: V3[], th: number, col: RGB, k: numb
 /**
  * 两坡（硬山 / 悬山 / 切妻）：屋脊沿 u；山墙在墙线 ±a 处，跟着屋面剖面。
  * 屋面是有厚度的板：两侧檐口的封檐板、山面一侧的博风边、底板；直坡屋顶加脊瓦。
- * side 为山面出际相对出檐的比例。walled：两端另立高出屋面的山墙（gableWall），被它挡住的板边与山墙尖不建
+ * side 为山面出际相对出檐的比例。walled：两端另立高出屋面的山墙（gableWall），被它挡住的板边与山墙尖不建。
+ * sagging：屋架老了塌腰的程度（0 ~ 1，见 kit.ts 的 sagOf）；返回的 sag 交给落在屋面上的东西（老虎窗、正脊），跟着放低
  */
-export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof: RGB, wall: RGB, p: Profile = 'straight', side = 0.6, walled = false) {
+export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof: RGB, wall: RGB, p: Profile = 'straight', side = 0.6, walled = false, sagging = 0): Roof & { sag?: Sag } {
   const { ye, yr } = roofLevels(f, y, k, o, p)
   const A = f.a + o * side
   const B = f.b + o
@@ -870,6 +957,19 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
   // 底板只在看得见的地方建：檐下的一段，山面出际够宽时才整坡都有
   const soffits = !w.closed || A - f.a > 0.3
   const P = (s: number, t: number, h: number) => v3(at(f, s, t), h)
+  // 屋架下垂：正脊中间最低，两端的山墙与檐口撑着不动
+  const dip = Math.min(0.5, A * 0.075) * sagging
+  const sag: Sag | undefined =
+    dip > 0.03
+      ? {
+          at: (x, z) => {
+            const [s, t] = within(f, [x, z])
+            return dip * Math.max(0, 1 - (s / A) ** 2) * Math.max(0, 1 - Math.abs(t / B))
+          },
+          // 垂得少的折成两段就够
+          cuts: dip < 0.12 ? 2 : 4,
+        }
+      : undefined
   for (const s of [-1, 1]) {
     w.c = roof
     w.face = rf
@@ -878,7 +978,7 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
       const t1 = B * (1 - bands[i + 1]) * s
       const h0 = hAt(bands[i])
       const h1 = hAt(bands[i + 1])
-      w.slabQuad(P(-A, t0, h0), P(A, t0, h0), P(A, t1, h1), P(-A, t1, h1), th, soffits || (B * (1 - bands[i]) > f.b + 0.01 && o > 0.05) ? under : null)
+      w.slabQuad(P(-A, t0, h0), P(A, t0, h0), P(A, t1, h1), P(-A, t1, h1), th, soffits || (B * (1 - bands[i]) > f.b + 0.01 && o > 0.05) ? under : null, sag)
     }
     // 板边：檐口封檐板、山面的博风边
     w.c = under
@@ -892,8 +992,8 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
     }
   }
   // 脊瓦（曲面屋顶近脊处更陡）
-  if (p !== 'barrel') ridgeCap(w, f, A, yr, ((yr - ye) / B) * (p === 'curved' ? 1.55 : p === 'mansard' ? 0.5 : 1), roof)
-  if (walled) return { ye, yr }
+  if (p !== 'barrel') ridgeCap(w, f, A, yr, ((yr - ye) / B) * (p === 'curved' ? 1.55 : p === 'mansard' ? 0.5 : 1), roof, sag)
+  if (walled) return { ye, yr, sag }
   // 山墙：以墙线底边中点为心的扇形（屋面自脊向两侧单调下降，扇形总在山墙之内），朝外
   w.c = wall
   const tb = (t: number) => ye + (yr - ye) * lift(p, 1 - Math.abs(t) / B) - th * 0.5
@@ -912,7 +1012,7 @@ export function gable(w: Writer, f: Frame, y: number, k: number, o: number, roof
   }
   w.uvOf = null
   w.style = style
-  return { ye, yr }
+  return { ye, yr, sag }
 }
 
 /**

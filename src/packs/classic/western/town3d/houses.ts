@@ -7,7 +7,8 @@
  */
 import { area } from '../../../../settlement/geom'
 import { DOOR, MAT, STYLE, WIN, at, frameOf, gable, gableWall, growEdges, halfHip, hip, leanTo, leanToEnds, rectOf, shade, sub, turned, walls, type Frame, type RGB, type WallFac } from '../../../../render/town3d/mesh'
-import { chimney, dormer, hashOf, soffitRing, type Site } from '../../../../render/town3d/kit'
+import { chimney, dormer, hashOf, sagOf, soffitRing, type Site } from '../../../../render/town3d/kit'
+import type { Sag } from '../../../../render/town3d/detail'
 import { awning, boxDormer, coped, edgeFrame, ell, gallery, hoist, knee, onEaves, oriel, outerStair, scrolled, sign, split, stack, stepped, turret, wingRoof } from '../../../../render/town3d/parts'
 import { edgeFacing } from '../../../../render/town3d/groups'
 import { ROOF, TIMBER, TIMBER_DARK, hex, pick, weigh, type Ctx } from '../../../../render/town3d/shared'
@@ -32,11 +33,13 @@ function openEnds(poly: Site['b']['poly'], f: Frame, win: boolean[]): [boolean, 
   return out
 }
 
-function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, tone: number) {
+/** 主屋的屋顶；sagging 为塌腰的程度，返回塌腰的屋面（没塌的为 undefined）。折线屋面上立着一排窗屋，不塌 */
+function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, tone: number, sagging: number): Sag | undefined {
   const { w } = c
   const over = dialect(c.town).south ? 0.45 : 0.4
   w.gableWin = f.b > 2.3 && f.b * k > 2.2
   w.gableStyle = f.b * k > 3.4 && f.b > 3 ? STYLE.loft : STYLE.attic
+  let sag: Sag | undefined
   switch (form) {
     case 'hip':
       hip(w, f, top, k, over, sk.roof)
@@ -49,11 +52,11 @@ function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, 
       break
     case 'gable':
       // 檐口一段放缓的飞檐：一部分人家有
-      gable(w, f, top, k, over, sk.roof, sk.wall, hashOf(tone, 31) > 0.6 && !dialect(c.town).south ? 'flare' : 'straight')
+      ;({ sag } = gable(w, f, top, k, over, sk.roof, sk.wall, hashOf(tone, 31) > 0.6 && !dialect(c.town).south ? 'flare' : 'straight', 0.6, false, sagging))
       break
     default: {
       w.gableWin = false
-      gable(w, f, top, k, over * 0.6, sk.roof, sk.wall, 'straight', 0, true)
+      ;({ sag } = gable(w, f, top, k, over * 0.6, sk.roof, sk.wall, 'straight', 0, true, sagging))
       w.gableWin = f.b > 2.1
       const pts = form === 'stepped' ? stepped(f, top, k, f.b > 4 ? 5 : f.b > 2.8 ? 4 : 3) : form === 'scrolled' ? scrolled(f, top, k) : coped(f, top, k)
       for (const e of [-1, 1]) {
@@ -63,6 +66,7 @@ function roofOn(c: Ctx, sk: Skin, f: Frame, top: number, k: number, form: Form, 
     }
   }
   w.gableWin = false
+  return sag
 }
 
 /** 屋面坡度：同一座城大致相近，每栋略有出入 */
@@ -209,7 +213,7 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
   // 屋面的坡度（折线屋面另有下限）与屋脊高
   const rk = form === 'mansard' ? Math.max(0.95, k) : k
   const ridge = top + rf.b * rk
-  roofOn(c, sk, rf, top, rk, loft && form !== 'hip' && form !== 'halfHip' ? 'gable' : form, tone)
+  const sag = roofOn(c, sk, rf, top, rk, loft && form !== 'hip' && form !== 'halfHip' ? 'gable' : form, tone, sagOf(s))
   const parapet = form === 'stepped' || form === 'scrolled' || form === 'coped'
 
   const wall2 = infillOf(sk.wm)
@@ -225,7 +229,9 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
     const fc = turned(sub(rf, crossAt, (sg * rf.b) / 2, wc, rf.b / 2))
     w.gableWin = wc > 1.5
     w.gableStyle = STYLE.attic
-    gable(w, fc, top, Math.min(south ? 0.6 : 1.2, (rf.b * k * 0.94) / wc), 0.3, sk.roof, sk.wall)
+    // 主脊在这里垂下多少，小山墙的脊也让多少，不从背面露头
+    const low = sag?.at(...at(rf, crossAt, 0)) ?? 0
+    gable(w, fc, top, Math.min(south ? 0.6 : 1.2, (rf.b * k * 0.94 - low) / wc), 0.3, sk.roof, sk.wall)
     w.gableWin = false
   }
 
@@ -250,7 +256,7 @@ function body(c: Ctx, s: Site, sk: Skin, poly: Site['b']['poly'], fac: Site['fac
     for (let i = 0; i < n; i++) {
       const ds = n === 1 ? rf.a * 0.18 * -sgn : rf.a * 0.56 * ((2 * i) / (n - 1) - 1)
       if (crossAt !== null && Math.abs(ds - crossAt) < 3) continue
-      dormer(w, rf, ds, sd, top, k * 0.96, sk.wall, sk.roof)
+      dormer(w, rf, ds, sd, top, k * 0.96, sk.wall, sk.roof, undefined, sag)
     }
   }
   // 吊货梁：商人、货栈的山墙尖
@@ -398,7 +404,7 @@ function cottage(c: Ctx, s: Site) {
     walls(w, byre[1].poly, base, top, { win: [], door: byre[1].fac.door })
   } else walls(w, b.poly, base, top, fac)
   const form = weigh({ gable: 3, half: 4, hip: 2 }, hashOf(tone, 28))
-  if (form === 'gable') gable(w, f, top, k, 0.5, roof, sk.wall)
+  if (form === 'gable') gable(w, f, top, k, 0.5, roof, sk.wall, 'straight', 0.6, false, sagOf(s))
   else if (form === 'half') halfHip(w, f, top, k, 0.5, roof, sk.wall, 0.5)
   else hip(w, f, top, k, 0.5, roof)
   if (hashOf(tone, 29) > 0.3) chimney(w, f, f.a * (byre ? -0.1 : 0.55), 0, top, top + f.b * k + 0.75, 0.45, sk.wm === MAT.stone ? shade(sk.wall, 0.86) : undefined)

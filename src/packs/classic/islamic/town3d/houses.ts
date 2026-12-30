@@ -5,7 +5,7 @@
  * 铺子有篷布与拱顶，工匠有窑与烟囱，屋顶上有凉棚、楼梯间与晾着的布。纯函数，在 Worker 中运行
  */
 import { MAT, STYLE, WIN, annulus, at, block, cap, crenels, dome, flat, gable, hip, lathe, leanTo, parapet, prism, rectOf, shade, sub, tube, turned, walls, wallsInward, type Frame, type RGB } from '../../../../render/town3d/mesh'
-import { hashOf, type Site } from '../../../../render/town3d/kit'
+import { hashOf, sagOf, type Site } from '../../../../render/town3d/kit'
 import { awning, drying, edgeFrame, knee, opened, oriel, outerStair, partOf, split, stack } from '../../../../render/town3d/parts'
 import { Yard } from '../../../../render/town3d/yards'
 import { atrium } from './yard'
@@ -111,7 +111,7 @@ export function house(c: Ctx, s: Site, whole = true) {
     w.roofFace = MAT.tile
     w.roofTh = 0.2
     if (h(26) > 0.35) hip(w, f, top, 0.45, 0.4, pick(ROOF.clay, tone))
-    else gable(w, f, top, 0.45, 0.4, pick(ROOF.clay, tone), wallCol)
+    else gable(w, f, top, 0.45, 0.4, pick(ROOF.clay, tone), wallCol, 'straight', 0.6, false, sagOf(s))
   } else if (R === 'persia' && !yard && f.b < 3.6 && floors === 1 && h(25) < 0.42) {
     // 筒拱顶：沿长向一条或并排两条
     w.roofFace = MAT.plain

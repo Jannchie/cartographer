@@ -19,6 +19,8 @@ export const kit: TownKit = {
   stage,
   // 木板棚屋：木瓦顶或灰瓦顶
   shed: { roof: { split: 0.5, hi: MAT.shingle, lo: MAT.tileEast }, tile: ROOF.grey, pitch: 0.5 },
+  core: { col: hex('#7b7976'), course: [0.11, 0.25] },
+  ruin: { face: MAT.brick, cols: [hex('#8f8e89'), hex('#a39a88')], roof: { pitch: 0.62, col: ROOF.grey[0], face: MAT.tileEast }, framed: true },
   grave: { marker: graveMarker, plot: gravePlot },
   wall,
   // 瓦顶的院墙，朱漆的小门楼

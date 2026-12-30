@@ -4,7 +4,7 @@
  * 避开房屋、道路、水面、树干、院墙与彼此；位置与取舍只由坐标的哈希决定，同一座城每次相同。
  * 全部是近景细节的实例（detail.ts），走远了缩进地里，不进体块网格。纯函数，在 Worker 中运行
  */
-import { BoxGrid, area, bboxOf, edgeDist, pointInPoly, type BBox, type P, type Poly } from '../../settlement/geom'
+import { BoxGrid, area, bboxOf, edgeDist, perp, pointInPoly, rot, type BBox, type P, type Poly } from '../../settlement/geom'
 import type { Life } from '../../settlement/history'
 import { GRAIN, SHAPE } from './detail'
 import { sub, type Frame, type RGB, type Writer } from './mesh'
@@ -46,6 +46,13 @@ export class Yard {
   box(s: number, t: number, y0: number, y1: number, a: number, b: number, col: RGB, grain: number = GRAIN.plain, turn = 0) {
     const lo = y0 > 0 ? y0 : -0.3
     this.add(SHAPE.box, s, t, (lo + y1) / 2, this.dir(turn), [0, 1, 0], a, (y1 - lo) / 2, b, col, grain)
+  }
+  /** 插在地里的细杆：高 h，半长 a、半宽 b；各歪一点 */
+  post(s: number, t: number, h: number, a: number, b: number, col: RGB, grain: number = GRAIN.wood) {
+    const X = this.dir(0)
+    const k = (hash(this.f.c[0] + s, this.f.c[1] + t, 90) - 0.5) * 0.14
+    const l = Math.sqrt(1 + k * k)
+    this.add(SHAPE.box, s, t, (h - 0.3) / 2, X, [(-X[2] * k) / l, 1 / l, (X[0] * k) / l], a, (h + 0.3) / 2, b, col, grain)
   }
   /** 八角的柱（桶、缸、圆石墩）：过中心的四条，两两错开 45 度；细的只用一个方柱 */
   drum(s: number, t: number, y0: number, y1: number, r: number, col: RGB, grain: number = GRAIN.plain) {
@@ -147,7 +154,8 @@ export function yards(c: WCtx, life: Map<object, Life>, within: (p: Poly, m: num
         if (hi - lo > 0.3 + it.r * 0.12) continue
         take(p, it.r)
         set.push({ f, r: it.r })
-        it.draw(new Yard(c.w, f, (lo + hi) / 2, hash(p[0], p[1], 7)))
+        // 摆得不那么正：靠墙的歪得少，当中的多些（后来的仍挨着摆正的框排）
+        it.draw(new Yard(c.w, askew(f, (hash(p[0], p[1], 8) - 0.5) * (it.at === 'edge' ? 0.14 : 0.3)), (lo + hi) / 2, hash(p[0], p[1], 7)))
         last = it
         used.add(it)
         break
@@ -168,6 +176,12 @@ export function yards(c: WCtx, life: Map<object, Life>, within: (p: Poly, m: num
     if (done.at(p).some((e) => pointInPoly(p, e))) continue
     furnish(g, g.poly, g.kind === 'garden' ? kit.yard.garden : kit.yard.court, 0.25)
   }
+}
+
+/** 框水平转 t 弧度 */
+function askew(f: Frame, t: number): Frame {
+  const u = rot(f.u, t)
+  return { ...f, u, v: perp(u) }
 }
 
 /** 挨着已经摆下的一件：前后左右轮着试，朝向相同 */
@@ -238,15 +252,28 @@ export const beds = (edge?: RGB): Shape => ({
   draw(y) {
     const n = 2 + Math.floor(y.h(1) * 2)
     for (let i = 0; i < n; i++) {
-      const t = (i - (n - 1) / 2) * 1.05
-      if (edge) y.box(0, t, 0, 0.16, 1.45, 0.42, edge, GRAIN.wood)
-      y.box(0, t, 0, edge ? 0.17 : 0.12, 1.39, 0.36, SOIL)
+      // 各垄长短不一，两头不齐
+      const t = (i - (n - 1) / 2) * 1.05 + (y.h(20 + i) - 0.5) * 0.12
+      const k = 0.72 + 0.28 * y.h(24 + i)
+      const s = (1 - k) * (y.h(28 + i) - 0.5) * 2.6
+      if (edge) y.box(s, t, 0, 0.16, 1.45 * k, 0.42, edge, GRAIN.wood)
+      y.box(s, t, 0, edge ? 0.17 : 0.12, 1.39 * k, 0.36, SOIL)
       const col = CROPS[Math.floor(y.h(2 + i) * CROPS.length)]
       if (y.h(5 + i) > 0.78) {
         // 豆架
-        for (let k = 0; k < 4; k++) y.box(-1.1 + k * 0.73, t, 0, 1.35, 0.02, 0.02, WOOD, GRAIN.wood)
-        y.box(0, t, 0.35, 1.25, 1.15, 0.09, col, GRAIN.crop)
-      } else for (const e of [-0.17, 0.17]) y.roll(0, t + e, 0.13, 1.3, 0.2 + y.h(8 + i) * 0.14, 0.14, col)
+        for (let j = 0; j < 4; j++) y.post(s + (-1.1 + j * 0.73) * k, t, 1.2 + y.h(32 + j) * 0.3, 0.02, 0.02, WOOD)
+        // 藤叶一段高一段低，中间有缺
+        for (let j = 0; j < 3; j++) {
+          const r = y.h(36 + i * 3 + j)
+          if (r > 0.12) y.box(s + (j - 1) * 0.76 * k, t, 0.35, 0.85 + r * 0.5, 0.39 * k, 0.07 + r * 0.04, col, GRAIN.crop)
+        }
+      } else
+        for (const e of [-0.17, 0.17])
+          // 菜一段段地长，收过的地方空着
+          for (let j = 0; j < 3; j++) {
+            const r = y.h(45 + i * 6 + j + (e > 0 ? 3 : 0))
+            if (r > 0.14) y.roll(s + (j - 1) * 0.87 * k, t + e, 0.13, 0.42 * k, 0.13 + r * 0.22, 0.1 + r * 0.06, col)
+          }
     }
   },
 })
@@ -295,7 +322,7 @@ export const clothesline = (cols: readonly RGB[]): Shape => ({
   r: 1.7,
   at: 'open',
   draw(y) {
-    for (const s of [-1.55, 1.55]) y.box(s, 0, 0, 1.95, 0.04, 0.04, WOOD, GRAIN.wood)
+    for (const s of [-1.55, 1.55]) y.post(s, 0, 1.95, 0.04, 0.04, WOOD)
     y.box(0, 0, 1.86, 1.88, 1.55, 0.012, [196, 186, 166])
     for (let i = 0; i < 4; i++) {
       if (y.h(i) < 0.15) continue
@@ -309,7 +336,7 @@ export const arbor = (wood: RGB, table: RGB): Shape => ({
   r: 1.6,
   at: 'open',
   draw(y) {
-    for (let i = 0; i < 3; i++) for (const e of [-1, 1]) y.box(-1.3 + 1.3 * i, e * 0.95, 0, 2.1, 0.05, 0.05, wood, GRAIN.wood)
+    for (let i = 0; i < 3; i++) for (const e of [-1, 1]) y.post(-1.3 + 1.3 * i, e * 0.95, 2.1, 0.05, 0.05, wood)
     for (const e of [-1, 1]) y.box(0, e * 0.95, 2.1, 2.18, 1.42, 0.04, wood, GRAIN.wood)
     for (let i = 0; i < 5; i++) y.box(-1.2 + i * 0.6, 0, 2.18, 2.23, 0.035, 1.1, wood, GRAIN.wood)
     for (let i = 0; i < 6; i++) y.roll(-1.05 + (i % 3) * 1.0 + y.h(i) * 0.2, (i < 3 ? -0.5 : 0.45) + y.h(6 + i) * 0.15, 2.16, 0.5 + y.h(12 + i) * 0.15, 0.2, 0.46, CROPS[i % 3], GRAIN.crop, y.h(20 + i) * 0.6)
@@ -328,7 +355,7 @@ export const coop = (roof: RGB, grain: number): Shape => ({
     y.box(-0.55, 0, 0.4, 1.05, 0.48, 0.42, [134, 106, 78], GRAIN.wood)
     y.box(-0.06, 0, 0.45, 0.85, 0.02, 0.14, [48, 38, 30])
     y.roof(-0.55, 0, 1.03, 0.58, 0.54, 0.7, roof, grain)
-    for (let i = 0; i < 6; i++) y.box(0.1 + i * 0.27, 0.62, 0, 0.55, 0.02, 0.02, WOOD, GRAIN.wood)
+    for (let i = 0; i < 6; i++) y.post(0.1 + i * 0.27, 0.62, 0.55, 0.02, 0.02, WOOD)
     y.box(0.78, 0.62, 0.4, 0.44, 0.7, 0.015, WOOD, GRAIN.wood)
     for (let i = 0; i < 3; i++) {
       const s = 0.35 + y.h(i) * 0.9

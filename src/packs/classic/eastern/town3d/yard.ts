@@ -95,7 +95,7 @@ const TRAYS: YardItem = {
   min: 45,
   draw(y) {
     const dry: RGB[] = [[204, 160, 76], [172, 58, 42], [128, 120, 68], [222, 206, 162]]
-    for (const s of [-1.25, 0, 1.25]) for (const t of [-0.55, 0.55]) y.box(s, t, 0, 0.78, 0.03, 0.03, [150, 134, 88], GRAIN.wood)
+    for (const s of [-1.25, 0, 1.25]) for (const t of [-0.55, 0.55]) y.post(s, t, 0.78, 0.03, 0.03, [150, 134, 88])
     for (const t of [-0.55, 0.55]) y.box(0, t, 0.78, 0.82, 1.35, 0.03, [160, 142, 94], GRAIN.wood)
     for (let i = 0; i < 3; i++) {
       y.drum(-0.9 + i * 0.9, 0, 0.82, 0.88, 0.44, [176, 150, 98], GRAIN.straw)

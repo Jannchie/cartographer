@@ -10,7 +10,7 @@ import { BoxGrid, type BBox, bboxOf, lerpP, pointInPoly, polylineLength, segDist
 import type { Settlement, Wall } from '../../settlement/types'
 import { MAT, hip, mixRGB, shade, type Frame, type RGB } from './mesh'
 import { STONE, TILE_DARK, TIMBER, TIMBER_DARK, hex, type Ctx, type Height } from './shared'
-import { LO, archFace, archOutline, axUV, beam, box, cbox, crenels, hash, l3, lp, placeArch, pyramid, ringUnder, stationsOf, sweep, wallTube, vault, type Ax, type Station } from './worksMesh'
+import { LO, archFace, archOutline, axUV, beam, box, cbox, crenels, hash, l3, lp, placeArch, pyramid, ringUnder, stationsOf, stone, sweep, wallTube, vault, type Ax, type Station } from './worksMesh'
 import { gate } from './gates'
 import { mid } from './groups'
 import { wardAt } from '../../settlement/wardAt'
@@ -384,6 +384,9 @@ export function cityWall(c: WCtx, wall: Wall) {
   }
 }
 
+/** 城防上塌了的垛占几成 */
+const WORN = 0.07
+
 /** 石墙的一段：墙身（带收分）、步道、外侧女墙与雉堞、内侧女墙；形制带 crown 时墙顶改用它的做法 */
 function stoneRun(c: WCtx, look: WallLook, pts: P[], closed: boolean) {
   const { w, H } = c
@@ -403,7 +406,7 @@ function stoneRun(c: WCtx, look: WallLook, pts: P[], closed: boolean) {
   // 外侧女墙与雉堞
   const pT = look.pT
   sweep(w, sts, [[half, hgt], [half, hgt + look.parapet], [half - pT, hgt + look.parapet], [half - pT, hgt]], { caps })
-  crenels(w, sts, half, hgt + look.parapet, look.mLen, look.mGap, look.merlon, pT, look.mCap)
+  crenels(w, sts, half, hgt + look.parapet, look.mLen, look.mGap, look.merlon, pT, look.mCap, WORN)
   // 内侧女墙（宇墙）
   if (look.inner > 0) sweep(w, sts, [[-half + 0.32, hgt], [-half + 0.32, hgt + look.inner], [-half, hgt + look.inner], [-half, hgt]], { caps })
   look.trim?.(c, look, sts)
@@ -427,10 +430,14 @@ function palisadeRun(c: WCtx, pts: P[], closed: boolean, pitch: number) {
     w.at(x, z)
     w.base = s.g - 0.6
     w.c = shade(TIMBER, 0.82 + hash(x, z, 2) * 0.4)
-    const top = s.g + 3.9 + hsh * 0.5
-    wallTube(w, s.p, r, r * 0.92, s.lo, top, 4, { arc: [hsh * 6.28, hsh * 6.28 + Math.PI * 2] })
+    // 高低、前后都不齐；偶尔一根折断，只剩平头的半截
+    const broken = hash(x, z, 5) < 0.025
+    const top = s.g + (broken ? 2.2 + hsh : 3.65 + hsh * 0.8)
+    const o = (hash(x, z, 6) - 0.5) * 0.16
+    const p: P = [x + s.n[0] * o, z + s.n[1] * o]
+    wallTube(w, p, r, r * 0.92, s.lo, top, 4, { arc: [hsh * 6.28, hsh * 6.28 + Math.PI * 2] })
     w.c = shade(TIMBER, 1.25)
-    wallTube(w, s.p, r * 0.92, 0, top, top + 0.5, 4, { arc: [hsh * 6.28, hsh * 6.28 + Math.PI * 2] })
+    wallTube(w, p, r * 0.92, 0, top, top + (broken ? 0.12 : 0.5), 4, { arc: [hsh * 6.28, hsh * 6.28 + Math.PI * 2] })
   }
   // 内侧的横木
   w.c = TIMBER_DARK
@@ -497,7 +504,7 @@ function waterGate(c: WCtx, look: WallLook, a: P, b: P) {
   w.face = look.face
   if (look.crown) return
   sweep(w, sts, [[half, hgt], [half, hgt + look.parapet], [half - look.pT, hgt + look.parapet], [half - look.pT, hgt]], { caps: false })
-  crenels(w, sts, half, hgt + look.parapet, look.mLen, look.mGap, look.merlon, look.pT, look.mCap)
+  crenels(w, sts, half, hgt + look.parapet, look.mLen, look.mGap, look.merlon, look.pT, look.mCap, WORN)
   if (look.inner > 0) sweep(w, sts, [[-half + 0.32, hgt], [-half + 0.32, hgt + look.inner], [-half, hgt + look.inner], [-half, hgt]], { caps: false })
 }
 
@@ -507,7 +514,7 @@ export function battlement(c: Ctx, ring: P[], y: number, look: WallLook, o: { me
   const sts = stationsOf(ring, true, 1e9, () => y, 0, 0)
   const pH = o.parapet ?? look.parapet
   sweep(w, sts, [[0, 0], [0, pH], [-look.pT, pH], [-look.pT, 0]], { caps: false, chunk: false })
-  if (o.merlons !== false && look.merlon > 0) crenels(w, sts, 0, pH, look.mLen, look.mGap, look.merlon, look.pT, look.mCap)
+  if (o.merlons !== false && look.merlon > 0) crenels(w, sts, 0, pH, look.mLen, look.mGap, look.merlon, look.pT, look.mCap, WORN)
 }
 
 /** 框里的矩形环（s ∈ ±hs、t ∈ ±ht），左手法线朝外的走向 */
@@ -819,22 +826,91 @@ export function enclosure(c: WCtx, ring: P[]) {
     closed = false
   } else path = loop
 
-  for (const r of around(c, path, closed)) fenceRun(c, kind, r.path, r.closed, hgt, half, hash(cx, cz, 9))
+  const tone = hash(cx, cz, 9)
+  for (const r of around(c, path, closed)) {
+    const parts = r.closed ? [r.path] : breach(c, kind, r.path, hgt, half, tone)
+    for (const p of parts) fenceRun(c, kind, p, r.closed, hgt, half, tone)
+  }
   if (gf && !porch) fenceGate(c, gf, gw, hgt, half, kind, big)
+}
+
+/** 砌的院墙墙身的颜色与材质（树篱、栏杆没有）；solid 为实砌的毛石，断口与外面一样 */
+function fenceBody(c: WCtx, kind: FenceKind, tone: number): { col: RGB; face: number; solid?: boolean } | null {
+  switch (kind) {
+    case 'tiled': {
+      // 浅色的是抹灰，深色的是露砖
+      const col = c.kit.fence.tiled!.body ?? (tone < 0.45 ? hex('#d9d4c8') : hex('#b3aca0'))
+      return { col, face: col[0] > 200 ? MAT.plaster : MAT.brick }
+    }
+    case 'tall':
+      return { col: mixRGB(hex('#dccaa4'), hex('#e8dbbd'), tone), face: MAT.plaster }
+    case 'stone':
+      return { col: shade(STONE, 0.92 + tone * 0.14), face: MAT.stone, solid: true }
+    default:
+      return null
+  }
+}
+
+/** 塌了一处的院墙（开口的一段）：豁口两边的墙头参差着矮下去，砖石散在缺口里。返回剩下的各段 */
+function breach(c: WCtx, kind: FenceKind, path: P[], hgt: number, half: number, tone: number): P[][] {
+  const body = fenceBody(c, kind, tone)
+  if (!body) return [path]
+  const [x, z] = path[0]
+  // 最长的一条边上，离两头都够远的地方
+  let i = 0
+  const len = (k: number) => Math.hypot(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1])
+  for (let k = 1; k + 1 < path.length; k++) if (len(k) > len(i)) i = k
+  const L = len(i)
+  if (L < 9 || hash(x, z, 21) > 0.16) return [path]
+  const { w, H } = c
+  const a = path[i]
+  const e: P = [(path[i + 1][0] - a[0]) / L, (path[i + 1][1] - a[1]) / L]
+  const wide = 1.6 + hash(x, z, 22) * 1.6
+  const mid = L * (0.35 + 0.3 * hash(x, z, 23))
+  // 原点在缺口正中，s 沿墙
+  const f = axUV([a[0] + e[0] * mid, a[1] + e[1] * mid], e)
+  w.at(f.o[0], f.o[1])
+  // 断口露出墙芯
+  const core = body.solid ? body.col : c.kit.core.col
+  w.face = body.face
+  const n = 9
+  const reach = wide / 2 + 0.7
+  for (let k = 0; k < n; k++) {
+    const s0 = reach * ((2 * k) / n - 1)
+    const s1 = reach * ((2 * (k + 1)) / n - 1)
+    // 越靠缺口中间越矮
+    const q = Math.abs(s0 + s1) / 2 / reach
+    const h = hgt * Math.min(1, q ** 1.7 * (0.6 + 0.8 * hash(x, k, 24))) * 0.95 + 0.08
+    const o = lp(f, (s0 + s1) / 2, 0)
+    const g = H(o[0], o[1])
+    const v = 0.93 + hash(z, k, 25) * 0.14
+    w.c = shade(body.col, v)
+    box(w, f, s0, s1, -half * 0.96, half * 0.96, g - 0.6, g + h, { topCol: shade(core, v), topFace: MAT.plain })
+  }
+  for (let k = 0; k < 7; k++) {
+    const t = hash(x, k, 26) * 6.28
+    const r = 0.1 + hash(x, k, 27) * 0.14
+    const p = lp(f, (hash(x, k, 28) - 0.5) * wide * 1.3, (hash(x, k, 29) - 0.5) * 2.6)
+    // 滚下来的有砖石，也有带灰皮的
+    w.c = shade(hash(z, k, 31) < 0.3 ? body.col : core, 0.85 + hash(z, k, 30) * 0.3)
+    stone(w, p, t, r, H(p[0], p[1]), r)
+  }
+  return [
+    [...path.slice(0, i + 1), lp(f, -reach, 0)],
+    [lp(f, reach, 0), ...path.slice(i + 1)],
+  ]
 }
 
 /** 一段院墙；tone 定同一座院子的墙色 */
 function fenceRun(c: WCtx, kind: FenceKind, path: P[], closed: boolean, hgt: number, half: number, tone: number) {
   const { w, H } = c
-  const fence = c.kit.fence
+  const body = fenceBody(c, kind, tone)
   const sts = stationsOf(path, closed, 10, H, half, 0.5, 60)
   if (sts.length < 2) return
   const caps = !closed
   if (kind === 'tiled') {
-    // 墙身：浅色的是抹灰，深色的是露砖
-    const body: RGB = fence.tiled!.body ?? (tone < 0.45 ? hex('#d9d4c8') : hex('#b3aca0'))
-    const bm = body[0] > 200 ? MAT.plaster : MAT.brick
-    w.c = body
+    const { col, face: bm } = body!
+    w.c = col
     // 墙身两面（墙顶压在墙帽下，不另做）；墙帽：两坡小瓦顶与檐下的底板
     sweep(w, sts, [[half, LO], [half, hgt]], { faces: [bm], caps: false })
     sweep(w, sts, [[-half, hgt], [-half, LO]], { faces: [bm], caps: false })
@@ -842,7 +918,7 @@ function fenceRun(c: WCtx, kind: FenceKind, path: P[], closed: boolean, hgt: num
     sweep(w, sts, [[ov, hgt - 0.06], [0, hgt + 0.34], [-ov, hgt - 0.06]], { loop: true, cols: [TILE_DARK, TILE_DARK, shade(TILE_DARK, 0.5)], faces: [MAT.tileEast, MAT.tileEast, MAT.plain], caps })
     if (caps) {
       // 门口两侧的墙头封口
-      w.c = body
+      w.c = col
       w.face = bm
       for (const [A, B] of [[sts[0], sts[1]], [sts[sts.length - 1], sts[sts.length - 2]]]) {
         const out: [number, number, number] = [A.p[0] - B.p[0], 0, A.p[1] - B.p[1]]
@@ -851,12 +927,11 @@ function fenceRun(c: WCtx, kind: FenceKind, path: P[], closed: boolean, hgt: num
       }
     }
   } else if (kind === 'tall') {
-    const body = mixRGB(hex('#dccaa4'), hex('#e8dbbd'), tone)
-    w.c = body
+    w.c = body!.col
     sweep(w, sts, [[half + 0.06, LO], [half, hgt]], { faces: [MAT.plaster], caps: false })
     sweep(w, sts, [[-half, hgt], [-half - 0.06, LO]], { faces: [MAT.plaster], caps: false })
     // 墙顶一道略挑出的压顶
-    w.c = shade(body, 0.92)
+    w.c = shade(body!.col, 0.92)
     sweep(w, sts, [[half + 0.06, hgt], [half + 0.06, hgt + 0.16], [-half - 0.06, hgt + 0.16], [-half - 0.06, hgt]], { faces: [MAT.plain, MAT.plain, MAT.plain], caps })
   } else if (kind === 'hedge') {
     // 树篱：修剪成梯形截面的一道绿篱
@@ -884,7 +959,7 @@ function fenceRun(c: WCtx, kind: FenceKind, path: P[], closed: boolean, hgt: num
     }
   } else {
     // 西式的石墙：毛石墙身、挑出的压顶石
-    w.c = shade(STONE, 0.92 + tone * 0.14)
+    w.c = body!.col
     sweep(w, sts, [[half + 0.04, LO], [half, hgt]], { faces: [MAT.stone], caps: false })
     sweep(w, sts, [[-half, hgt], [-half - 0.04, LO]], { faces: [MAT.stone], caps: false })
     w.c = shade(STONE, 1.08)

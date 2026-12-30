@@ -49,7 +49,7 @@ const WELL: YardItem = {
   draw(y) {
     y.drum(0, 0, 0, 0.8, 0.68, STONE, GRAIN.stone)
     y.drum(0, 0, 0.8, 0.82, 0.48, [44, 58, 62])
-    for (const e of [-1, 1]) y.box(e * 0.6, 0, 0, 2, 0.06, 0.06, TIMBER, GRAIN.wood)
+    for (const e of [-1, 1]) y.post(e * 0.6, 0, 2, 0.06, 0.06, TIMBER)
     y.roll(0, 0, 1.45, 0.56, 0.1, 0.1, [120, 92, 64], GRAIN.wood)
     y.roof(0, 0, 2, 0.85, 0.62, 0.75, ROOF.shingle[1])
   },

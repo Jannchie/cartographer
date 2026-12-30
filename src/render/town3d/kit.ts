@@ -6,7 +6,7 @@ import type { P } from '../../settlement/geom'
 import type { Building } from '../../settlement/types'
 import { DOWN, MAT, STYLE, WIN, annulus, at, block, cap, lathe, leanTo, prism, rectOf, shade, strip, tube, v3, walls, type Frame, type RGB, type V3, type Writer } from './mesh'
 import type { Facade } from './facade'
-import { roofDetail } from './detail'
+import type { Sag } from './detail'
 import type { Use } from './uses'
 import { BRICK, MARBLE, STONE, frac } from './shared'
 
@@ -29,6 +29,12 @@ export interface Site {
   floors: number
   use: Use
 }
+
+/** 寻常的民居与棚屋：不是地标、组合建筑的一部分，没有专人照管（会塌腰、会荒废） */
+export const ordinary = ({ b, use }: Site) => (b.kind === 'house' || b.kind === 'shed') && !b.part && !use.mark
+
+/** 屋架年久塌腰的程度（0 ~ 1，交给 gable）：多数轻微，少数明显；有人照管的房子不塌 */
+export const sagOf = (s: Site) => (ordinary(s) ? hashOf(s.tone, 9) ** 1.4 : 0)
 
 /** 由一个 0 ~ 1 的数派生第 k 个随机数 */
 export const hashOf = (t: number, k: number) => frac(Math.sin(t * 127.1 + k * 311.7) * 43758.5453)
@@ -54,16 +60,18 @@ export function chimney(w: Writer, f: Frame, s: number, t: number, y0: number, y
  * 老虎窗：坡屋面上的小两坡窗屋。s 为沿屋脊的位置，sgn 为哪一面坡；top 为墙顶、k 为屋面坡度、B 为半宽（墙线）。
  * 正面一扇窗（阁楼窗的样式），两颊与小屋顶收进主屋面
  */
-export function dormer(w: Writer, f: Frame, s: number, sgn: number, top: number, k: number, wall: RGB, roof: RGB, hw = 0.62) {
+export function dormer(w: Writer, f: Frame, s: number, sgn: number, top: number, k: number, wall: RGB, roof: RGB, hw = 0.62, sag?: Sag) {
   // 正面在距屋脊 62% 半宽处；窗屋墙高 1.15 米
   const tf = f.b * 0.66
-  const yb = top + (f.b - tf) * k
+  let yb = top + (f.b - tf) * k
   const wh = 1.15
   const kd = 0.85
-  const yr = yb + wh + hw * kd
   // 两颊、屋脊向后收进主屋面处
   const tEave = Math.max(0, tf - wh / k)
   const tRidge = Math.max(0, tf - (wh + hw * kd) / k)
+  // 主屋面塌了腰：整座窗屋按屋脊收进去的那一点放低，后头不悬空（前墙本就往下多伸了一截）
+  if (sag) yb -= sag.at(...at(f, s, tRidge * sgn))
+  const yr = yb + wh + hw * kd
   const P = (ds: number, t: number, y: number): V3 => v3(at(f, s + ds, t * sgn), y)
   const out: V3 = [f.v[0] * sgn, 0, f.v[1] * sgn]
   // 正面：带阁楼窗
@@ -91,9 +99,8 @@ export function dormer(w: Writer, f: Frame, s: number, sgn: number, top: number,
   for (const e of [-1, 1]) {
     const x = (hw + o) * e
     const ye = yb + wh - o * kd
-    const q = [P(x, tf + o, ye), P(0, tf + o, yr), P(0, tRidge, yr), P(x, Math.max(0, tEave - o / k), ye)] as const
-    w.quadOut(q[0], q[1], q[2], q[3], [f.u[0] * e, 1, f.u[1] * e])
-    if (w.detail) roofDetail(w, q, w.face)
+    const q = [P(x, tf + o, ye), P(0, tf + o, yr), P(0, tRidge, yr), P(x, Math.max(0, tEave - o / k), ye)] as [V3, V3, V3, V3]
+    w.slabQuad(...q, 0, null)
     // 前端的底面
     w.c = shade(roof, 0.5)
     w.face = MAT.plain

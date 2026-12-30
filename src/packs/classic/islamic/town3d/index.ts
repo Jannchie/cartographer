@@ -17,6 +17,8 @@ export const kit: TownKit = {
   building: islamic,
   eave,
   shed: { adobe: true },
+  core: { col: hex('#a89175'), course: [0.16, 0.36] },
+  ruin: { face: MAT.adobe, cols: [hex('#c4a67c'), hex('#b89a70')], roof: 'flat' },
   grave: { stone: hex('#d9d2c0'), plot: gravePlot },
   wall,
   // 抹灰的高墙，墙上开尖拱门洞

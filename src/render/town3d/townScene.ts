@@ -68,6 +68,8 @@ export interface Town3DOptions {
   labels: boolean
   quality: QualityId
   shadowSoftness: number
+  /** 建筑的风化 0~1：旧到什么程度还看各自的房龄 */
+  wear: number
   look: Look
   /** 画风（扩展点 TownStyles 里的 id） */
   style: string
@@ -136,6 +138,11 @@ export class TownScene {
     uSurfTile: { value: 1 },
     /** 固有色归拢成颜料色的开关（见 paint.ts） */
     uPaint: { value: 0 },
+    /** 风化的强度（见 wear.ts） */
+    uWear: { value: 0 },
+    /** 抹灰底下的墙芯（见 kits.ts 的 WallCore） */
+    uCore: { value: new THREE.Color() },
+    uCourse: { value: new THREE.Vector2() },
     /** 窗与门的样式：0 西式、1 东方、2 和式、3 伊斯兰 */
     uCulture: { value: 0 },
     /** 灯火的光点最小的尺寸：两个像素在裁剪空间里的高度（随画布） */
@@ -240,6 +247,7 @@ export class TownScene {
     new ResizeObserver(() => this.resize()).observe(container)
     this.applyQuality()
     this.applyStyle()
+    this.u.uWear.value = this.opts.wear
     this.post.setLook(this.opts.look)
     this.applyDaylight()
 
@@ -350,6 +358,8 @@ export class TownScene {
     this.hRange = [lo, hi]
     const kit = townKits.get(hist.st.params.culture)
     this.u.uStorey.value = kit.storey
+    this.u.uCore.value.setRGB(...(kit.core.col.map((v) => (v / 255) ** 2.2) as [number, number, number]))
+    this.u.uCourse.value.set(...(kit.core.course ?? [0, 0]))
     const cult = kit.facade
     // 建筑着色器按立面细部的着色器族编译（见 buildingShader.ts）：换了要重新编译
     if (cult !== this.u.uCulture.value) {
@@ -654,6 +664,7 @@ export class TownScene {
     }
     if (o.labels !== undefined) this.labels.setVisible(this.opts.labels)
     if (o.shadowSoftness !== undefined) this.applyShadowSoft()
+    if (o.wear !== undefined) this.u.uWear.value = o.wear
     if (o.stage !== undefined) this.diorama.stage.visible = this.opts.stage
     if (o.dof !== undefined) this.focus.dirty = true
     if (o.timeOfDay !== undefined || o.sunAzimuth !== undefined || o.sunElevation !== undefined || o.haze !== undefined) this.applyDaylight()

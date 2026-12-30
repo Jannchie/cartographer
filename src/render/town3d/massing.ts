@@ -12,6 +12,7 @@ import { facades } from './facade'
 import { neighbours } from './neighbours'
 import { yards } from './yards'
 import { building, riseOf, siteOf } from './buildings'
+import { fallOf, ruin } from './ruins'
 import { builtIndex, cityWall, enclosure, roadIndex, type WCtx } from './works'
 import { crossing, moatBridge } from './bridges'
 import { boat, pier } from './harbor'
@@ -101,7 +102,11 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
   // 墓、摊棚、风车这类"建筑"不按房子盖（见 props.ts）
   const props = propIndex(st)
   const sites = st.buildings.map((b, i) => siteOf(c, b, fac[i], useOf(st, b)))
-  const fits = neighbours(st, life, sites.map((s) => riseOf(c, s)))
+  const rises = sites.map((s) => riseOf(c, s))
+  const fits = neighbours(st, life, rises)
+  let until = 0
+  // 有的东西排进了历史却从没出现过，出生记作无穷大
+  for (const l of life.values()) if (Number.isFinite(l.born)) until = Math.max(until, l.born)
   st.buildings.forEach((b, i) => {
     if (!within(b.poly, 1.6)) return
     setLife(b)
@@ -110,8 +115,16 @@ export function buildTown(st: Settlement, life: Map<object, Life>, ground?: Sett
     w.id = i
     const prop = props.of(b)
     w.fit = fits(i)
-    if (prop) propBuilding(c, b, prop)
-    else building(c, sites[i], st)
+    if (prop) return propBuilding(c, b, prop)
+    const fall = fallOf(sites[i], life.get(b), until)
+    if (fall === null) return building(c, sites[i], st)
+    // 倒塌之前是完好的房子，之后是废屋
+    w.begin(w.born, fall)
+    w.detail = null
+    building(c, sites[i], st)
+    w.collapse(fall)
+    w.detail = detail
+    ruin(c, sites[i], rises[i].eave)
   })
   w.id = -1
   w.fit = null

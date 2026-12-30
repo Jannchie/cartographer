@@ -60,7 +60,7 @@ const BASIN: YardItem = {
     y.drum(0, 0.1, 0, 0.05, 0.75, [150, 148, 142], GRAIN.stone)
     y.drum(0, 0, 0, 0.55, 0.32, ROCK[0], GRAIN.stone)
     y.drum(0, 0, 0.55, 0.56, 0.22, [62, 84, 88])
-    y.box(0, -0.62, 0, 0.92, 0.035, 0.035, BAMBOO, GRAIN.wood)
+    y.post(0, -0.62, 0.92, 0.035, 0.035, BAMBOO)
     y.box(0, -0.38, 0.84, 0.9, 0.03, 0.3, BAMBOO, GRAIN.wood)
     rock(y, -0.6, -0.1, 0.24, 2)
     y.bush(0.62, -0.2, 0.32, MOSS[0])
@@ -90,7 +90,7 @@ const FENCE: YardItem = {
   at: 'edge',
   weight: 1.4,
   draw(y) {
-    for (let i = 0; i < 11; i++) y.box(-1.25 + i * 0.25, -0.3, 0, 1.2, 0.045, 0.02, BAMBOO, GRAIN.wood)
+    for (let i = 0; i < 11; i++) y.post(-1.25 + i * 0.25, -0.3, 1.2, 0.045, 0.02, BAMBOO)
     for (const h of [0.35, 0.95]) y.box(0, -0.26, h, h + 0.06, 1.3, 0.025, [120, 100, 62], GRAIN.wood)
     for (let i = 0; i < 4; i++) y.bush(-0.95 + i * 0.63, 0.15, 0.26 + y.h(i) * 0.14, i & 1 ? MOSS[0] : AZALEA[Math.floor(y.h(5 + i) * 4)])
   },
@@ -102,7 +102,7 @@ const PERSIMMON: YardItem = {
   at: 'open',
   weight: 1,
   draw(y) {
-    for (const s of [-1.25, 1.25]) for (const t of [-0.25, 0.25]) y.box(s, t, 0, 2, 0.03, 0.03, BAMBOO, GRAIN.wood)
+    for (const s of [-1.25, 1.25]) for (const t of [-0.25, 0.25]) y.post(s, t, 2, 0.03, 0.03, BAMBOO)
     for (const h of [1.2, 1.95]) y.box(0, 0, h, h + 0.05, 1.35, 0.03, BAMBOO, GRAIN.wood)
     for (let i = 0; i < 9; i++) for (let j = 0; j < 3; j++) y.box(-1 + i * 0.25, 0, 1.78 - j * 0.19, 1.89 - j * 0.19, 0.055, 0.055, i > 5 ? [226, 220, 202] : [206, 104, 42])
   },

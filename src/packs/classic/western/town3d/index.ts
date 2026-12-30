@@ -18,6 +18,8 @@ export const kit: TownKit = {
   eave,
   // 木板棚屋：草顶或木瓦顶
   shed: { roof: { split: 0.6, hi: MAT.thatch, lo: MAT.shingle }, tile: ROOF.grey, pitch: 0.75 },
+  core: { col: hex('#936d5c'), course: [0.11, 0.25] },
+  ruin: { face: MAT.stone, cols: [hex('#a89c86'), hex('#9a9184'), hex('#b3a78f')], roof: { pitch: 0.9, col: hex('#8a4a36'), face: MAT.tile } },
   grave: { plot: gravePlot },
   wall,
   // 院墙按片区：园子的铁栏杆、乡下的树篱或石墙、城里的石墙

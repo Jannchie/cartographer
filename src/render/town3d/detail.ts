@@ -9,12 +9,17 @@
  * 开间、窗洞尺寸、按户的随机取值与 buildingShader.ts 一致：改一处要同步改另一处
  */
 import type { P } from '../../settlement/geom'
-import { MAT, STYLE } from './materials'
+import { MAT, STYLE, TILE } from './materials'
 
 export type V3 = readonly [number, number, number]
 /** 收束一个顶点（neighbours.ts）：不必挪时原样返回同一个数组 */
 export type Fit = (p: V3) => V3
 type RGB = readonly [number, number, number]
+/** 塌了腰的屋面：at 为 (x, z) 处往下垂多少（米），cuts 为沿檐口分几段 */
+export interface Sag {
+  at(x: number, z: number): number
+  cuts: number
+}
 
 /** 实例的形状：长方体（缺朝下的一面）、半圆筒（沿局部 x，圆面朝局部 y） */
 export const SHAPE = { box: 0, roll: 1 } as const
@@ -84,9 +89,10 @@ export class DetailSink {
   }
 
   /**
-   * 一件：中心 c，局部 x 轴 X、y 轴 Y（都是单位向量，互相垂直；Y 朝外，远处沿它缩进去），半尺寸 (hx, hy, hz)
+   * 一件：中心 c，局部 x 轴 X、y 轴 Y（都是单位向量，互相垂直；Y 朝外，远处沿它缩进去），半尺寸 (hx, hy, hz)；
+   * ny：屋面上的瓦件所在坡面法线的竖直分量（着色器据此算顺坡坐标），其余为 0
    */
-  add(shape: number, cx: number, cy: number, cz: number, X: V3, Y: V3, hx: number, hy: number, hz: number, col: RGB, grain: number, reach: number, w: { born: number; died: number; base: number; seed: number; fit: Fit | null }) {
+  add(shape: number, cx: number, cy: number, cz: number, X: V3, Y: V3, hx: number, hy: number, hz: number, col: RGB, grain: number, reach: number, w: { born: number; died: number; base: number; seed: number; derelict: boolean; fit: Fit | null }, ny = 0) {
     if (hx <= 0.004) return
     // 落在隔壁屋里的不要
     if (w.fit) {
@@ -151,6 +157,8 @@ export class DetailSink {
     this.b[b + 2] = col[2]
     this.b[b + 3] = grain
     this.b[b + 4] = w.seed
+    this.b[b + 5] = Math.round(ny * NY_UNIT)
+    this.b[b + 6] = w.derelict ? 255 : 0
     this.shape[i] = shape
   }
 
@@ -230,6 +238,7 @@ interface Host {
   died: number
   base: number
   seed: number
+  derelict: boolean
 }
 
 /** 着色器里的颜色（线性）→ 顶点色（sRGB 0 ~ 255） */
@@ -239,15 +248,14 @@ const UP: V3 = [0, 1, 0]
 const STONE = lin(0.6, 0.58, 0.52)
 const SILL = lin(0.62, 0.6, 0.55)
 
+/** ny 的量化：坐标有几百米，两层着色器取的 ny 差一点顺坡坐标就错开，所以几何端也用量化后的 */
+const NY_UNIT = 255
+
 /**
- * 一块平的屋面（凸四边形，可退化成三角形）：筒瓦、弧瓦每垄一条顺坡的半圆筒；石板瓦、木瓦一层层微微翘起的板
+ * 一块坡面（四边形）的朝向：法线、它的水平长度 sl、顺坡的水平方向 (dx, dz)，与屋面坐标：
+ * along 沿檐口、down 沿坡面，米。瓦件的排布、建筑着色器画的瓦、缺瓦的位置都按它。太小、太陡、近乎水平的为 null
  */
-export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
-  const D = w.detail!
-  const rib = mat === MAT.tile || mat === MAT.tileEast
-  if (!rib && mat !== MAT.slate && mat !== MAT.shingle) return
-  // 与屋面的顶点同样收束（neighbours.ts），瓦垄不伸出收短了的檐口
-  const [a, b, c, d] = w.fit ? quad.map(w.fit) : quad
+export function roofPlane([a, b, c, d]: readonly V3[]) {
   // 法线：两条对角线的叉积，朝上
   const ux = c[0] - a[0]
   const uy = c[1] - a[1]
@@ -259,16 +267,32 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
   let ny = uz * vx - ux * vz
   let nz = ux * vy - uy * vx
   const nl = Math.sqrt(nx * nx + ny * ny + nz * nz)
-  if (nl < 0.4) return
+  if (nl < 0.4) return null
   const sg = ny < 0 ? -1 / nl : 1 / nl
   nx *= sg
   ny *= sg
   nz *= sg
   const sl = Math.sqrt(nx * nx + nz * nz)
-  if (sl < 0.08 || ny < 0.05) return
-  // 与着色器一致：rD 为顺坡的水平方向，along 沿檐口，down 为沿坡面的米数
+  if (sl < 0.08 || ny < 0.05) return null
   const dx = nx / sl
   const dz = nz / sl
+  const q = Math.round(ny * NY_UNIT) / NY_UNIT
+  return { nx, ny, nz, sl, dx, dz, along: (x: number, z: number) => z * dx - x * dz, down: (x: number, z: number) => (x * dx + z * dz) / q }
+}
+
+/**
+ * 一块平的屋面（凸四边形，可退化成三角形）：筒瓦、弧瓦每垄一条顺坡的半圆筒；石板瓦、木瓦一层层微微翘起的板。
+ * sag：屋面塌了腰时各件跟着放低、转向
+ */
+export function roofDetail(w: Host, quad: readonly V3[], mat: number, sag?: Sag) {
+  const D = w.detail!
+  const rib = mat === MAT.tile || mat === MAT.tileEast
+  if (!rib && mat !== MAT.slate && mat !== MAT.shingle) return
+  // 与屋面的顶点同样收束（neighbours.ts），瓦垄不伸出收短了的檐口
+  const [a, b, c, d] = w.fit ? quad.map(w.fit) : quad
+  const plane = roofPlane([a, b, c, d])
+  if (!plane) return
+  const { nx, ny, nz, sl, dx, dz } = plane
   const ax = -dz
   const az = dx
   const al: number[] = []
@@ -279,8 +303,8 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
   }
   const o = a[0] * dx + a[2] * dz
   const yAt = (t: number) => a[1] - ((t - o) * sl) / ny
-  const N: V3 = [nx, ny, nz]
   const S: V3 = [dx * ny, -sl, dz * ny]
+  const low = sag ? sag.at : () => 0
   /** 沿 u = x 的线裁进四边形：另一坐标 v 的范围 */
   const clip = (u: number[], v: number[], x: number): [number, number] | null => {
     let lo = Infinity
@@ -299,7 +323,7 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
   }
   if (rib) {
     const clay = mat === MAT.tile
-    const tw = clay ? 0.24 : 0.3
+    const tw = (clay ? TILE.tile : TILE.tileEast)[0]
     const r = clay ? 0.108 : 0.072
     const h = clay ? 0.045 : 0.075
     const x0 = Math.min(...al)
@@ -311,26 +335,49 @@ export function roofDetail(w: Host, quad: readonly V3[], mat: number) {
       const s = clip(al, dn, x)
       if (!s) continue
       const m = (s[0] + s[1]) / 2
-      D.add(SHAPE.roll, ax * x + dx * m, yAt(m), az * x + dz * m, S, N, (s[1] - s[0]) / 2 / ny + 0.03, h, r, clay ? w.c : mul(w.c, 1.06), clay ? GRAIN.clay : GRAIN.kawara, clay ? 130 : 140, w)
+      const y0 = yAt(s[0]) - low(ax * x + dx * s[0], az * x + dz * s[0])
+      const y1 = yAt(s[1]) - low(ax * x + dx * s[1], az * x + dz * s[1])
+      const run = s[1] - s[0]
+      const len = Math.hypot(run, y1 - y0)
+      const [cs, sn] = [run / len, (y0 - y1) / len]
+      D.add(SHAPE.roll, ax * x + dx * m, (y0 + y1) / 2, az * x + dz * m, [dx * cs, -sn, dz * cs], [dx * sn, cs, dz * sn], len / 2 + 0.03, h, r, clay ? w.c : mul(w.c, 1.06), clay ? GRAIN.clay : GRAIN.kawara, clay ? 130 : 140, w, ny)
     }
     return
   }
-  // 叠边：每层按坡面量 0.4 / 0.32 米，下沿翘起
+  // 叠边：每层按坡面量约 0.4 / 0.32 米，下沿翘起
   const slate = mat === MAT.slate
-  const rh = slate ? 0.4 : 0.32
-  const step = rh * ny
-  const lift = slate ? 0.028 : 0.032
   const t0 = Math.min(...dn)
   const t1 = Math.max(...dn)
+  // 层高取整数层排满坡面：曲面屋顶一折接一折，折线处空着零头会露出下一折瓦的端面，连成一条细线
+  const rows = Math.max(1, Math.round((t1 - t0) / ny / (slate ? 0.4 : 0.32)))
+  const step = (t1 - t0) / rows
+  const rh = step / ny
+  const lift = slate ? 0.028 : 0.032
   // 层自身绕檐口方向略转一点：下沿离屋面 lift
   const e = lift / rh
   const el = Math.sqrt(1 + e * e)
   const Y: V3 = [(nx - S[0] * e) / el, (ny - S[1] * e) / el, (nz - S[2] * e) / el]
-  for (let t = t1 - step / 2; t > t0 + 0.05; t -= step) {
+  for (let row = 0; row < rows; row++) {
+    const t = t1 - (row + 0.5) * step
     const s = clip(dn, al, t)
     if (!s) continue
-    const m = (s[0] + s[1]) / 2
-    D.add(SHAPE.box, ax * m + dx * t + nx * lift * 0.5, yAt(t) + ny * lift * 0.5, az * m + dz * t + nz * lift * 0.5, [ax, 0, az], Y, (s[1] - s[0]) / 2, 0.016, rh / 2, w.c, slate ? GRAIN.slate : GRAIN.shingle, 120, w)
+    // 塌了腰的屋面上一层分几段，各随下垂转一点；近檐处几乎不垂，整条一件
+    const mid = (s[0] + s[1]) / 2
+    const n = low(ax * mid + dx * t, az * mid + dz * t) < 0.03 ? 1 : Math.max(1, Math.min(sag!.cuts, Math.round((s[1] - s[0]) / 1.5)))
+    for (let i = 0; i < n; i++) {
+      const p = s[0] + ((s[1] - s[0]) * i) / n
+      const q = s[0] + ((s[1] - s[0]) * (i + 1)) / n
+      const yp = low(ax * p + dx * t, az * p + dz * t)
+      const yq = low(ax * q + dx * t, az * q + dz * t)
+      const len = Math.hypot(q - p, yp - yq)
+      const [cs, sn] = [(q - p) / len, (yp - yq) / len]
+      const X: V3 = [ax * cs, sn, az * cs]
+      // 朝外的方向去掉沿 X 的一份，两轴仍互相垂直
+      const k = Y[0] * X[0] + Y[1] * X[1] + Y[2] * X[2]
+      const l = Math.sqrt(1 - k * k)
+      const m = (p + q) / 2
+      D.add(SHAPE.box, ax * m + dx * t + nx * lift * 0.5, yAt(t) - (yp + yq) / 2 + ny * lift * 0.5, az * m + dz * t + nz * lift * 0.5, X, [(Y[0] - k * X[0]) / l, (Y[1] - k * X[1]) / l, (Y[2] - k * X[2]) / l], len / 2, 0.016, rh / 2, w.c, slate ? GRAIN.slate : GRAIN.shingle, 120, w, ny)
+    }
   }
 }
 

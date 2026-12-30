@@ -7,7 +7,7 @@
 import { clamp } from '../../../../gen/util'
 import { DOOR, MAT, STYLE, WIN, at, block, dome, frameOf, gable, gableWall, halfHip, hip, irimoya, lathe, leanTo, prism, rectOf, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
 import { GRAIN, SHAPE } from '../../../../render/town3d/detail'
-import { hashOf, pent, type Site } from '../../../../render/town3d/kit'
+import { hashOf, sagOf, pent, type Site } from '../../../../render/town3d/kit'
 import { banner, coped, curtain, edgeFrame, ell, gallery, knee, onEaves, opened, partOf, porch, recess, split, stack, wingRoof } from '../../../../render/town3d/parts'
 import { PLASTER, ROOF, STONE, TIMBER_DARK, WOOD_DARK, WOOD_WA, hex, pick, weigh, type Ctx, type TownLook } from '../../../../render/town3d/shared'
 
@@ -145,8 +145,9 @@ function machiya(c: Ctx, s: Site, D: Dialect) {
   w.roofFace = tile ? MAT.tileEast : MAT.shingle
   w.roofTh = tile ? 0.24 : 0.14
   const k = 0.46 + t2 * 0.08
+  // 瓦顶上架着一整条平直的脊，只有木瓦顶塌腰
   const udatsu = tile && f.b > 1.8 && (use.trade === 'wholesaler' || h(35) > 0.72)
-  const r = gable(w, f, top, k, 0.65, roof, wall, 'curved', udatsu ? 0 : 0.45, udatsu)
+  const r = gable(w, f, top, k, 0.65, roof, wall, 'curved', udatsu ? 0 : 0.45, udatsu, tile ? 0 : sagOf(s))
   if (udatsu) {
     w.gableFace = MAT.plaster
     for (const e of [-1, 1]) {

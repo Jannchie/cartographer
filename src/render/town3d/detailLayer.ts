@@ -2,7 +2,9 @@ import * as THREE from 'three'
 import { SURFACE, layerTable, surfaced } from '../aerial/surfaceMaps'
 import { NOISE_GLSL } from '../aerial/glsl'
 import { LIFE_GLSL } from './buildingShader'
+import { TILE_GLSL } from './materials'
 import { painted } from './paint'
+import { WEAR_GLSL, WEAR_VERTEX } from './wear'
 import { DET_B, DET_F, DET_Q, GRAIN, HALF_UNIT, type DetailBuild } from './detail'
 
 /** 各种纹样用哪一层细部贴图 */
@@ -35,6 +37,8 @@ const VERT_HEAD = /* glsl */ `
   attribute vec4 iHalf;
   attribute vec4 iCol;
   attribute float iSeed;
+  /** 瓦件所在坡面法线的竖直分量（其余的件为 0）；荒废的房子为 1 */
+  attribute vec2 iRoof;
   uniform vec3 uDetCam;
   uniform float uReach;
   vec3 detRot(vec3 v) { vec4 q = iQuat; return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
@@ -52,12 +56,30 @@ const VERT_BODY = /* glsl */ `
   if (dK <= 0.0 || dLife <= 0.0) transformed = vec3(0.0);
 `
 
+/** 坡面上的瓦：筒瓦、弧瓦的长向顺坡，石板、木瓦的短边（局部 z）顺坡 */
+const ROOF_COORD = /* glsl */ `
+  vWear = wearOf(iLife.xy, iSeed / 127.0, iRoof.y > 0.5);
+  vRoof = vec3(0.0, 0.0, -1.0);
+  if (iRoof.x > 0.0) {
+    bool rib = vGrain < 2.5;
+    vec3 s = detRot(rib ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0));
+    vec2 d = normalize(s.xz) * (s.y > 0.0 ? -1.0 : 1.0);
+    // 筒瓦横向取件的中线：一条瓦垄整个算一列
+    vec2 q = rib ? iPos.xz : transformed.xz;
+    vRoof = vec3(dot(q, vec2(-d.y, d.x)), dot(transformed.xz, d) / iRoof.x, max(-d.y, 0.0) * sqrt(1.0 - iRoof.x * iRoof.x));
+  }
+`
+
 const FRAG_HEAD = /* glsl */ `
   varying vec3 vD;
   varying vec3 vWorldD;
   flat varying float vGrain;
   flat varying float vSeedD;
+  flat varying float vWear;
+  /** 屋面的（横坡, 顺坡）米数，同 detail.ts 的 roofPlane；第三位为朝北的程度，不在坡面上的件（脊瓦）为 −1 */
+  varying vec3 vRoof;
   ${NOISE_GLSL}
+  ${WEAR_GLSL}
   float dRough;
 `
 /** 纹样：vD 为局部坐标（米），与建筑着色器里同一种材料的明暗一致 */
@@ -71,10 +93,16 @@ const FRAG_BODY = /* glsl */ `
     float fine = 1.0 - smoothstep(0.018, 0.05, aa);
     float n = vnoise(vWorldD.xz * 1.7 + vWorldD.y * 1.9);
     if (g > 0.5 && g < 4.5) {
-      float rh = g < 1.5 ? 0.34 : g < 2.5 ? 0.36 : 0.3;
+      vec2 tile = g < 1.5 ? TILE_tile : g < 2.5 ? TILE_tileEast : g < 3.5 ? TILE_slate : TILE_shingle;
+      float rh = tile.y;
       float k = 1.0 - smoothstep(0.15, 0.4, aa / rh);
-      float u = vD.x / rh;
+      bool slope = vRoof.z > -0.5;
+      // 排与底下画出来的那一层对齐
+      float u = (slope ? vRoof.y : vD.x) / rh;
       float row = floor(u);
+      // 缺了的瓦画成暗洞，不挖穿
+      vec2 scar = slope && vWear > 0.0 ? roofScar(floor(vRoof.xy / tile), vSeedD, vWear) : vec2(0.0);
+      vec3 fresh = col;
       float id = floor(vWorldD.x * 2.7) + floor(vWorldD.z * 2.7) * 7.0;
       if (g < 1.5) {
         // 弧瓦：一节压一节
@@ -95,19 +123,24 @@ const FRAG_BODY = /* glsl */ `
         col *= mix(0.95, (0.8 + 0.36 * hash12(vec2(floor(su), floor(vWorldD.y * 5.0)) + vSeedD)) * (1.0 - 0.4 * j * fine), 1.0 - smoothstep(0.15, 0.4, aa / tw));
         dRough = g < 3.5 ? 0.62 : 0.9;
       }
+      if (vWear > 0.0) {
+        if (scar.y > 0.0) col = roofPatch(col, fresh, hash12(floor(vRoof.xy / tile) + 3.7), scar.y);
+        col *= roofRun(vnoise(vec2(vRoof.x * 1.7 + vSeedD * 3.0, vRoof.y * 0.22)), vWear);
+      }
       col *= 0.8 + 0.3 * age;
-      float moss = smoothstep(0.62, 0.9, vnoise(vWorldD.xz * 0.9 + vSeedD * 31.0)) * smoothstep(0.5, 0.75, age);
-      col = mix(col, col * vec3(0.72, 0.86, 0.6), moss * 0.45);
+      if (vWear > 0.0) col = roofCover(col, roofMoss(vWorldD.xz, vSeedD, max(vRoof.z, 0.0), vWear), scar.x);
+      if (scar.x > 0.5) dRough = 1.0;
     } else if (g > 4.5 && g < 5.5) {
       // 木料：顺长向的木纹
       col *= 0.82 + 0.36 * vnoise(vec2(vD.x * 1.4, (vD.y + vD.z) * 26.0) + vWorldD.xz * 0.3) * fine + 0.18 * (1.0 - fine);
+      col = greyWood(col, 0.55 * vWear);
     } else if (g > 5.5 && g < 6.5) {
       // 百叶：横向的叶片与四边的框
       float sl = abs(fract(vD.z / 0.075) - 0.5) * 0.075;
       float e = 1.0 - smoothstep(0.01 - aa, 0.01 + aa, sl);
       col *= (1.0 - 0.45 * e * fine) * (0.9 + 0.2 * n);
     } else if (g > 6.5 && g < 7.5) {
-      col *= 0.86 + 0.24 * n;
+      col *= (0.86 + 0.24 * n) * (1.0 - 0.35 * vWear * smoothstep(0.35, 0.75, vnoise(vWorldD.xz * 2.3 + vWorldD.y * 1.7)));
     } else if (g > 7.5 && g < 8.5) {
       // 花叶：深浅不一的绿里点着花
       float a = vnoise(vWorldD.xz * 11.0 + vWorldD.y * 13.0);
@@ -198,20 +231,20 @@ export class DetailLayer {
     private data: DetailBuild,
     life: Uniforms,
   ) {
-    const u: Uniforms = { uPop: life.uPop, uPrev: life.uPrev, uT: life.uT, ...this.own }
+    const u: Uniforms = { uPop: life.uPop, uPrev: life.uPrev, uT: life.uT, uWear: life.uWear, ...this.own }
     this.mat = new THREE.MeshStandardMaterial({ roughness: 0.88, metalness: 0 })
     this.mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, u)
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', `#include <common>\n${VERT_HEAD}\nvarying vec3 vD;\nvarying vec3 vWorldD;\nflat varying float vGrain;\nflat varying float vSeedD;\nvarying vec3 vTint;`)
+        .replace('#include <common>', `#include <common>\n${VERT_HEAD}${WEAR_VERTEX}\nflat varying float vWear;\nvarying vec3 vRoof;\nvarying vec3 vD;\nvarying vec3 vWorldD;\nflat varying float vGrain;\nflat varying float vSeedD;\nvarying vec3 vTint;`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = detRot(normalize(normal / max(iHalf.xyz, vec3(1.0))));')
-        .replace('#include <begin_vertex>', `${VERT_BODY}\nvD = dLocal; vWorldD = transformed; vGrain = iCol.a * 255.0; vSeedD = iSeed / 127.0; vTint = pow(iCol.rgb, vec3(2.2));`)
+        .replace('#include <begin_vertex>', `${VERT_BODY}\nvD = dLocal; vWorldD = transformed; vGrain = iCol.a * 255.0; vSeedD = iSeed / 127.0; vTint = pow(iCol.rgb, vec3(2.2));${ROOF_COORD}`)
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>\n${GRAIN_LAYERS}${FRAG_HEAD}\nvarying vec3 vTint;`)
+        .replace('#include <common>', `#include <common>\n${TILE_GLSL}${GRAIN_LAYERS}${FRAG_HEAD}\nvarying vec3 vTint;`)
         .replace('#include <color_fragment>', `diffuseColor.rgb *= vTint;\n${FRAG_BODY}`)
         .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = dRough;')
     }
-    this.mat.customProgramCacheKey = () => 'town-detail-1'
+    this.mat.customProgramCacheKey = () => 'town-detail-3'
     surfaced(this.mat, { layer: 'GRAIN_LAYER[int(vGrain + 0.5)]', scale: life.uSurfTile, amount: '0.6' })
     painted(this.mat, life.uPaint)
     this.depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
@@ -242,6 +275,7 @@ export class DetailLayer {
       g.setAttribute('iHalf', new THREE.InterleavedBufferAttribute(q, 4, 4))
       g.setAttribute('iCol', new THREE.InterleavedBufferAttribute(b, 4, 0, true))
       g.setAttribute('iSeed', new THREE.InterleavedBufferAttribute(b, 1, 4))
+      g.setAttribute('iRoof', new THREE.InterleavedBufferAttribute(b, 2, 5, true))
       g.instanceCount = 0
       const box = new THREE.Box3(new THREE.Vector3(c.box[0], c.box[1], c.box[2]), new THREE.Vector3(c.box[3], c.box[4], c.box[5]))
       g.boundingBox = box

@@ -7,7 +7,7 @@
 import { clamp } from '../../../../gen/util'
 import type { P } from '../../../../settlement/geom'
 import { DOOR, MAT, STYLE, WIN, at, block, faceTo, frameOf, gable, gableWall, halfHip, hip, irimoya, rectOf, ridgeBar, shade, slab, sub, turned, walls, type Frame, type RGB } from '../../../../render/town3d/mesh'
-import { hashOf, pent, type Site } from '../../../../render/town3d/kit'
+import { hashOf, sagOf, pent, type Site } from '../../../../render/town3d/kit'
 import { banner, edgeFrame, gallery, knee, porch, recess, split, stack } from '../../../../render/town3d/parts'
 import { edgeFacing } from '../../../../render/town3d/groups'
 import { Yard } from '../../../../render/town3d/yards'
@@ -115,14 +115,15 @@ function gablePts(f: Frame, y: number, k: number, kind: Gable): [number, number]
 }
 
 /** 一座硬山 / 封火山墙的屋顶连同屋脊 */
-function roofOn(c: Ctx, L: Look, f: Frame, y: number, o = L.over) {
+function roofOn(c: Ctx, L: Look, f: Frame, y: number, o = L.over, sagging = 0) {
   const { w } = c
   w.roofFace = MAT.tileEast
   w.gableFace = L.wm
   w.soffit = MAT.rafter
   w.roofTh = 0.28
   const walled = L.gable !== 'plain' && f.b > 1.7
-  const r = gable(w, f, y, L.k, o, L.roof, L.wall, 'curved', walled ? 0 : L.wm === MAT.frame ? 0.75 : 0.3, walled)
+  // 燕尾脊是一整条翘起的脊，不塌
+  const r = gable(w, f, y, L.k, o, L.roof, L.wall, 'curved', walled ? 0 : L.wm === MAT.frame ? 0.75 : 0.3, walled, L.ridge === 'swallow' ? 0 : sagging)
   if (walled) {
     const pts = gablePts(f, y, L.k, L.gable)
     for (const e of [-1, 1]) {
@@ -132,7 +133,7 @@ function roofOn(c: Ctx, L: Look, f: Frame, y: number, o = L.over) {
   }
   const col = shade(L.roof, 0.8)
   const A = f.a + (walled ? -0.35 : 0.1)
-  if (L.ridge === 'bar') ridgeBar(w, f, A, r.yr, 0.26, col)
+  if (L.ridge === 'bar') ridgeBar(w, f, A, r.yr, 0.26, col, r.sag)
   else if (L.ridge === 'swallow') {
     // 燕尾脊：两端逐段翘起，末端分叉
     w.c = col
@@ -225,7 +226,7 @@ function body(c: Ctx, s: Site, L: Look, poly: P[], fac: Site['fac'], top: number
     w.soffit = MAT.rafter
     const r = irimoya(w, f, top, 0.64, 1.1, L.roof, L.wall, 'curved', { upturn: 0.3, ribs: 0.13 })
     ridgeBar(w, f, r.r, r.yr, 0.3, shade(L.roof, 0.8))
-  } else roofOn(c, L, f, top)
+  } else roofOn(c, L, f, top, undefined, sagOf(s))
   if (fac.door < 0 || g1 - g0 > 0.9) return
   const e = edgeFrame(poly, fac.door)
   if (e.a < 1.3) return
@@ -265,7 +266,7 @@ function hut(c: Ctx, s: Site) {
   w.gableFace = earth ? MAT.adobe : MAT.plaster
   const k = 0.85 + t2 * 0.2
   const t = hashOf(tone, 38)
-  if (t < 0.45) gable(w, f, top, k, 0.6, roof, wall)
+  if (t < 0.45) gable(w, f, top, k, 0.6, roof, wall, 'straight', 0.6, false, sagOf(s))
   else if (t < 0.75) halfHip(w, f, top, k, 0.6, roof, wall, 0.45)
   else hip(w, f, top, k, 0.6, roof)
 }

@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { SURFACE, layerTable } from '../aerial/surfaceMaps'
 import { NOISE_GLSL } from '../aerial/glsl'
-import { MAT, STYLE } from './materials'
+import { MAT, ROOF_UV, STYLE, TILE_GLSL } from './materials'
+import { WALL_WEAR_GLSL, WEAR_GLSL, WEAR_VERTEX } from './wear'
 
 /**
  * 建筑材质：在 MeshStandardMaterial 上补成长升降、墙面与屋面的纹理、窗与门，以及凹凸（扰动法线）。
@@ -38,10 +39,15 @@ const FRAG_HEAD = /* glsl */ `
   varying float vBase;
   varying vec3 vUv;
   flat varying float vSeed;
+  /** 旧的程度（见 wear.ts） */
+  flat varying float vWear;
   varying vec3 vCam;
   uniform float uNight;
   uniform float uStorey;
   uniform float uMeter;
+  /** 抹灰底下的墙芯：颜色（线性）；砌体的层高与块长，0 为不分块的泥壁 */
+  uniform vec3 uCore;
+  uniform vec2 uCourse;
   // 文明是编译期常量（见 patchBuilding）：其余文明的分支在编译时整段折叠，着色器编译快几倍
   const float uCulture = BLD_CULTURE;
   // 只有某几种文明会用到的材料与样式另用 BLD_KIND 在预处理时剔除，着色器的编译时间约与留下的分支数成正比
@@ -129,6 +135,9 @@ const FRAG_HEAD = /* glsl */ `
     return vec3(tone, joint, bevel);
   }
 
+  ${WEAR_GLSL}
+  ${WALL_WEAR_GLSL}
+
   /** 由高度场 h（场景单位）扰动法线：Mikkelsen 的屏幕空间凹凸 */
   vec3 bumpNormal(vec3 p, vec3 n, float h) {
     vec3 dpx = dFdx(p);
@@ -186,9 +195,11 @@ const FRAG_BODY = /* glsl */ `
     float rSl = length(rDh);
     vec2 rD = rSl > 1e-3 ? rDh / rSl : vec2(0.0, 1.0);
     // 旋转体的屋面（圆锥、半锥）：横坡坐标用顶点给的方位角 × 半径；按坐标的像素足迹淡出（近顶处瓦列收拢）
-    bool rRot = vUv.y < -0.5;
-    float rAlong = rRot ? vUv.x : dot(vLocal.xz, vec2(-rD.y, rD.x));
-    float rDown = rRot ? -vLocal.y / max(rSl, 0.3) : dot(vLocal.xz, rD) / max(abs(N.y), 0.3);
+    // 成片的坡面由几何端给出坐标（近景的瓦件取同样的数，两层对得上）；零散的小坡面由法线求
+    bool rUv = vUv.z < ${(ROOF_UV / 2).toFixed(1)};
+    bool rRot = !rUv && vUv.y < -0.5;
+    float rAlong = rUv || rRot ? vUv.x : dot(vLocal.xz, vec2(-rD.y, rD.x));
+    float rDown = rUv ? vUv.y : rRot ? -vLocal.y / max(rSl, 0.3) : dot(vLocal.xz, rD) / max(abs(N.y), 0.3);
     float rAA = max(fwidth(rAlong), fwidth(rDown)) * 0.7;
 
     // —— 构筑物材质（MAT 16 ~ 23：石铺面、木铺板、禾秆、帆布、岩石、灵光、灯火、静水），不分墙面与屋面 ——
@@ -254,10 +265,14 @@ const FRAG_BODY = /* glsl */ `
       gAA = max(gAA, rAA);
       float age = vnoise(vLocal.xz * 0.45 + vSeed * 5.0);
       float streak = vnoise(vec2(along * 1.7 + vSeed * 3.0, down * 0.22));
+      // 一片瓦的横宽与每排的顺坡长；为 0 的不缺瓦（草顶、檐底）
+      vec2 cell = vec2(0.0);
+      vec3 fresh = col;
       if (m == MAT_tile) {
         // 黏土瓦：一垄一垄的弧形瓦，每排压住下一排，排缝下有阴影
-        float rh = 0.34;
-        float tw = 0.24;
+        cell = TILE_tile;
+        float rh = cell.y;
+        float tw = cell.x;
         float k = fadeP(tw);
         float fr = fract(down / rh);
         float row = floor(down / rh);
@@ -269,8 +284,9 @@ const FRAG_BODY = /* glsl */ `
         gBump += (0.028 * prof * gFine + 0.022 * fr) * k;
       } else if (m == MAT_slate) {
         // 石板瓦：错缝的矩形薄片
-        float rh = 0.2;
-        float tw = 0.3;
+        cell = TILE_slate;
+        float rh = cell.y;
+        float tw = cell.x;
         float k = fadeP(rh);
         float row = floor(down / rh);
         float fr = fract(down / rh);
@@ -284,15 +300,17 @@ const FRAG_BODY = /* glsl */ `
         gRough = 0.62;
       } else if (m == MAT_tileEast) {
         // 东亚筒瓦：板瓦沟与筒瓦垄顺坡而下，筒瓦每节有接缝
-        float tw = 0.3;
+        cell = TILE_tileEast;
+        float tw = cell.x;
+        float rh = cell.y;
         // 筒瓦垄的边按像素足迹放宽（硬边在中景的斜坡上出摩尔纹），淡出也比别的纹样早
         float k = 1.0 - smoothstep(0.1, 0.25, gAA / tw);
         float c = fract(along / tw) - 0.5;
         float ew = max(0.02, gAA / tw);
         float cover = 1.0 - smoothstep(0.18 - ew, 0.18 + ew, abs(c));
         float prof = mix(-0.4 * cos(c * 3.14159), cos(clamp(c / 0.2, -1.0, 1.0) * 1.5708), cover);
-        float joint = edgeMask(abs(fract(down / 0.36) - 0.5) * 0.36, 0.012, aa) * cover * fine;
-        float tone = 0.9 + 0.2 * hash12(vec2(floor(along / tw), floor(down / 0.36)) + vSeed);
+        float joint = edgeMask(abs(fract(down / rh) - 0.5) * rh, 0.012, aa) * cover * fine;
+        float tone = 0.9 + 0.2 * hash12(vec2(floor(along / tw), floor(down / rh)) + vSeed);
         col *= mix(0.93, mix(0.76, 1.08, cover) * (1.0 - 0.35 * joint) * tone, k);
         gBump += (0.05 * prof - 0.01 * joint) * k;
         // 琉璃瓦（黄、绿的釉面）比青瓦亮
@@ -306,11 +324,16 @@ const FRAG_BODY = /* glsl */ `
         float k2 = fadeP(0.9);
         col *= mix(0.92, 0.78 + 0.34 * st, k) * mix(1.0, 0.88 + 0.16 * smoothstep(0.0, 0.25, lay), k2);
         gBump += (0.02 * st * k + 0.03 * lay * k2);
+        // 旧草发黑、塌出一道道沟
+        float sunk = smoothstep(0.42, 0.75, vnoise(vec2(along * 0.9 + vSeed * 11.0, down * 0.3))) * vWear;
+        col *= 1.0 - 0.5 * sunk;
+        gBump -= 0.05 * sunk * k2;
         gRough = 0.95;
       } else if (m == MAT_shingle) {
         // 木瓦、桧皮葺：细密的小片，一排排错缝
-        float rh = 0.16;
-        float tw = 0.12;
+        cell = TILE_shingle;
+        float rh = cell.y;
+        float tw = cell.x;
         float k = fadeP(tw);
         float row = floor(down / rh);
         float fr = fract(down / rh);
@@ -330,11 +353,22 @@ const FRAG_BODY = /* glsl */ `
         gBump += raf * 0.03 * k;
       }
       if (m != MAT_rafter) {
-        // 风化：零星的暗斑、顺坡的水渍与青苔
-        float w8 = mix(1.0, 0.8 + 0.3 * age, coarse) * mix(1.0, 0.9 + 0.2 * streak, mid);
-        col *= w8;
-        float moss = smoothstep(0.62, 0.9, vnoise(vLocal.xz * 0.9 + vSeed * 31.0)) * smoothstep(0.5, 0.75, age) * coarse;
-        col = mix(col, col * vec3(0.72, 0.86, 0.6), moss * 0.45);
+        // 风化：缺瓦处露出暗的望板，补过的地方颜色鲜些；零星的暗斑、顺坡的水渍与青苔
+        vec2 scar = vec2(0.0);
+        float wear = vWear * coarse;
+        float k = cell.x > 0.0 && !rRot ? fadeP(cell.y) * coarse : 0.0;
+        if (k * vWear > 0.0) {
+          vec2 id = floor(vec2(along, down) / cell);
+          scar = roofScar(id, vSeed, vWear) * k;
+          col = roofPatch(col, fresh, hash12(id + 3.7), scar.y);
+          gBump -= scar.x * 0.05;
+        }
+        col *= roofRun(streak, wear);
+        col *= mix(1.0, 0.8 + 0.3 * age, coarse) * mix(1.0, 0.9 + 0.2 * streak, mid);
+        float moss = wear > 0.0 ? roofMoss(vLocal.xz, vSeed, max(-N.z, 0.0), vWear) * coarse : 0.0;
+        col = roofCover(col, moss, scar.x);
+        // 洞里不反光
+        if (scar.x > 0.0) gRough = 1.0;
       }
       diffuseColor.rgb = col;
     } else if (m == MAT_flatRoof) {
@@ -342,6 +376,10 @@ const FRAG_BODY = /* glsl */ `
       float cr = vnoise(vLocal.xz * 2.3 + vSeed * 7.0);
       col *= 0.86 + 0.24 * vnoise(vLocal.xz * 0.6 + vSeed * 3.0);
       col *= mix(1.0, 0.9 + 0.2 * cr, mid);
+      // 积水的暗渍与补抹过的一块块新泥
+      col *= 1.0 - 0.35 * vWear * smoothstep(0.5, 0.75, vnoise(vLocal.xz * 0.45 + vSeed * 13.0)) * coarse;
+      float mend = smoothstep(0.66, 0.69, vnoise(vLocal.xz * 0.7 + vSeed * 29.0)) * smoothstep(0.2, 0.5, vWear) * coarse;
+      col = mix(col, diffuseColor.rgb * 1.1, mend * 0.7);
       diffuseColor.rgb = col;
       gRough = 0.95;
     } else if (m == MAT_metal) {
@@ -406,6 +444,11 @@ const FRAG_BODY = /* glsl */ `
         col = mix(stoneC, mix(stoneC * ms.x, stoneC * 1.18, ms.y), k);
         col *= 0.92 + 0.16 * vnoise(p * 0.6 + vSeed * 9.0);
         gBump += ms.z * 0.006 * k;
+        // 个别的石块蚀进去一层、颜色发暗，也有换过的浅色新石（ms.x 是每块的随机明暗）
+        float pick1 = (ms.x - 0.86) / 0.28;
+        float eaten = step(pick1, 0.12 * vWear) * (1.0 - ms.y) * k;
+        col *= 1.0 - 0.24 * eaten + 0.16 * step(1.0 - 0.07 * vWear, pick1) * (1.0 - ms.y) * k;
+        gBump -= 0.025 * eaten;
       } else if (m == MAT_brick) {
         // 砖：层高 0.11、块长 0.25
         vec3 ms = masonry(p, 0.11, 0.25, 0.014, aa);
@@ -413,6 +456,8 @@ const FRAG_BODY = /* glsl */ `
         col = mix(col * 1.02, mix(col * ms.x, col * 1.25, ms.y), k);
         col *= 0.9 + 0.2 * vnoise(p * 0.7 + vSeed * 9.0);
         gBump += ms.z * 0.004 * k;
+        // 泛碱：成片的灰白
+        col = mix(col, vec3(0.42, 0.39, 0.35), 0.5 * vWear * smoothstep(0.55, 0.85, vnoise(p * 0.8 + vSeed * 15.0)));
       } else if (m == MAT_board) {
         // 木板：竖向板缝，每块板明暗不一
         float pw = 0.22;
@@ -546,10 +591,7 @@ const FRAG_BODY = /* glsl */ `
       } else {
         // 抹灰、素墙的斑驳，粉刷剥落处露出的底色
         col *= 0.9 + 0.2 * (vnoise(p * 0.8 + vSeed * 9.0) * 0.65 + vnoise(p * 3.3) * 0.35);
-        if (m == MAT_plaster) {
-          float peel = smoothstep(0.7, 0.86, vnoise(p * 0.55 + vSeed * 23.0)) * (1.0 - smoothstep(0.3, 2.6, y)) * mid;
-          col = mix(col, col * vec3(0.78, 0.72, 0.66), peel * 0.6);
-        }
+        if (m == MAT_plaster || m == MAT_timber || m == MAT_wa || m == MAT_frame) col = wearPlaster(col, p, H, hasL ? L : 0.0, vSeed, vWear);
       }
 #if BLD_KIND == 0 || BLD_KIND == 3
       if (m == MAT_timber && fl > 0.5) {
@@ -614,6 +656,9 @@ const FRAG_BODY = /* glsl */ `
       }
 #endif
       col *= grime * mix(1.0, 1.0 - 0.22 * rain, mid);
+      // 白石、釉面、彩画的斗拱常有人打理，只旧一点；无纹样的面（筒拱的陡处、压顶）不是墙
+      float kept = m == MAT_plain ? 0.0 : m == MAT_marble || m == MAT_glaze || m == MAT_dougong ? 0.35 : 1.0;
+      col = wearWall(col, p, H, vSeed, m == MAT_board || m == MAT_clap ? 1.0 : 0.0, vWear * kept);
 
       // —— 洞口 ——
       float lit = 0.0;
@@ -1142,7 +1187,7 @@ const FRAG_BODY = /* glsl */ `
       diffuseColor.rgb = col;
     } else {
       // 其余的面（棱柱的顶、台面、脊、塔刹）：轻微的斑驳
-      diffuseColor.rgb = col * (0.93 + 0.12 * n1);
+      diffuseColor.rgb = col * (0.93 + 0.12 * n1) * (1.0 - 0.3 * vWear * smoothstep(0.4, 0.8, vnoise(vLocal.xz * 1.3 + vLocal.y * 1.1)) * coarse);
       if (m == MAT_marble) gRough = 0.6;
     }
   }
@@ -1194,14 +1239,14 @@ export function patchBuilding(mat: THREE.Material, u: Uniforms, depth: boolean) 
     }
     sh.vertexShader = lifeVertex(
       sh.vertexShader,
-      'attribute float aFace;\nattribute float aSeed;\nattribute vec3 aUv;\nvarying vec3 vLocal;\nvarying vec3 vLocalN;\nvarying float vFace;\nvarying float vBase;\nvarying vec3 vUv;\nflat varying float vSeed;\nvarying vec3 vCam;',
-      'vLocal = transformed; vLocalN = normal; vFace = aFace; vBase = aLife.z; vUv = aUv; vSeed = aSeed;',
+      `${WEAR_VERTEX}flat varying float vWear;\n` + 'attribute float aFace;\nattribute float aSeed;\nattribute vec3 aUv;\nvarying vec3 vLocal;\nvarying vec3 vLocalN;\nvarying float vFace;\nvarying float vBase;\nvarying vec3 vUv;\nflat varying float vSeed;\nvarying vec3 vCam;',
+      'vLocal = transformed; vLocalN = normal; vFace = aFace; vBase = aLife.z; vUv = aUv; vSeed = abs(aSeed); vWear = wearOf(aLife.xy, vSeed, aSeed < 0.0);',
     )
       .replace('#include <color_vertex>', SRGB_VERTEX)
       // 顶点指向镜头的方向（模型空间，只用方向）：洞口的视差按它算
       .replace('#include <project_vertex>', '#include <project_vertex>\nvCam = -(transpose(mat3(modelViewMatrix)) * mvPosition.xyz);')
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n#define BLD_KIND ${Math.round(Number(u.uCulture.value))}\n${DEFINES}${LAYERS_GLSL}${FRAG_HEAD}`)
+      .replace('#include <common>', `#include <common>\n#define BLD_CULTURE ${Number(u.uCulture.value).toFixed(1)}\n#define BLD_KIND ${Math.round(Number(u.uCulture.value))}\n${DEFINES}${TILE_GLSL}${LAYERS_GLSL}${FRAG_HEAD}`)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${FRAG_BODY}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (gRough >= 0.0) roughnessFactor = gRough;\nroughnessFactor = mix(roughnessFactor, 0.18, gGlass);')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = max(metalnessFactor, gMetal);')
@@ -1209,7 +1254,7 @@ export function patchBuilding(mat: THREE.Material, u: Uniforms, depth: boolean) 
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.62, 0.28) * gLit * uNight * 2.4;')
   }
   // 换了文明要重新编译（TownScene.setTown 换城时置 needsUpdate）
-  mat.customProgramCacheKey = () => (depth ? 'town-bld-depth-4' : `town-bld-5-c${u.uCulture.value}`)
+  mat.customProgramCacheKey = () => (depth ? 'town-bld-depth-4' : `town-bld-7-c${u.uCulture.value}`)
 }
 
 /**

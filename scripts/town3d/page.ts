@@ -93,6 +93,7 @@ try {
     labels: flag('labels', false),
     quality: (q.get('quality') ?? 'high') as QualityId,
     shadowSoftness: num('shadowSoftness', 2),
+    wear: num('wear', 0.5),
     style: q.get('style') ?? townStyles.defaultId(),
     look: (LOOKS.find((l) => l.id === q.get('look')) ?? LOOKS[0]).look,
   })

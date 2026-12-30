@@ -147,6 +147,7 @@ export const ss = reactive({
     style: town3dSaved.style ?? townStyles.defaultId(),
     quality: startQuality('town', qualityPicked ? town3dSaved.quality : null),
     shadowSoftness: town3dSaved.shadowSoftness ?? 2,
+    wear: town3dSaved.wear ?? 0.5,
     look: lookOf(town3dSaved.lookId ?? LOOKS[0].id),
     lookId: town3dSaved.lookId ?? LOOKS[0].id,
     ground: town3dSaved.ground ?? groundStyles.defaultId(),

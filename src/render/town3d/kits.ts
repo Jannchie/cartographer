@@ -160,6 +160,21 @@ export interface MiniKit {
   size: [number, number, number]
 }
 
+/** 抹灰底下的墙芯：灰皮剥落处、院墙塌开的断口露出来的 */
+export interface WallCore {
+  col: RGB
+  /** 砌体的层高与块长（米）；不给时是不分块的泥壁 */
+  course?: [number, number]
+}
+
+/** 民居塌了以后剩下的（ruins.ts）：残墙的材质与几种颜色、屋顶的样子；framed 为木柱撑着的房子（柱子比墙留得久） */
+export interface RuinKit {
+  face: number
+  cols: readonly RGB[]
+  roof: 'flat' | { pitch: number; col: RGB; face: number }
+  framed?: boolean
+}
+
 /** 一种文明在沙盘上的全套做法 */
 export interface TownKit {
   /** 层高（米）：民居按"层数 × 层高"起墙，着色器按它分层排窗 */
@@ -176,6 +191,8 @@ export interface TownKit {
   /** 戏台：f 的 v 朝观众、u 沿台口；不给时是带后台与布幕的木台（见 venues.ts） */
   stage?(c: Ctx, s: Site, f: Frame): void
   shed: ShedLook
+  core: WallCore
+  ruin: RuinKit
   grave: GraveKit
   wall: WallKit
   fence: FenceKit

@@ -34,6 +34,11 @@ export const turn = (f: Ax, q: number): Ax => {
   return { o: f.o, u, v }
 }
 
+/** 散落的一块石头（碎板）：转 angle 弧度的扁盒，半宽 r，埋在 y 以下 0.2 米、露出 h，顶面收进 inset */
+export function stone(w: Writer, p: P, angle: number, r: number, y: number, h: number, inset = r * 0.15) {
+  box(w, axUV(p, [Math.cos(angle), Math.sin(angle)]), -r * 1.5, r * 1.5, -r, r, y - 0.2, y + h, { inset })
+}
+
 /** 位置哈希（0 ~ 1）：k 区分用途 */
 export const hash = (x: number, z: number, k = 0) => {
   const s = Math.sin(x * 12.9898 + z * 78.233 + k * 37.719) * 43758.5453
@@ -42,16 +47,20 @@ export const hash = (x: number, z: number, k = 0) => {
 
 /**
  * 定向的盒：局部 s ∈ [s0, s1]、t ∈ [t0, t1]、y ∈ [y0, y1]；inset 为顶面四周的收进（收分的台、碑）。
- * 默认不写底面；top 为假时不写顶面
+ * 默认不写底面；top 为假时不写顶面；hidden 为 [s0 端, s1 端] 被紧挨着的盒挡住的高度，这以下的端面不写
  */
-export function box(w: Writer, f: Ax, s0: number, s1: number, t0: number, t1: number, y0: number, y1: number, o: { top?: boolean; bottom?: boolean; inset?: number; topFace?: number; topCol?: RGB } = {}) {
+export function box(w: Writer, f: Ax, s0: number, s1: number, t0: number, t1: number, y0: number, y1: number, o: { top?: boolean; bottom?: boolean; inset?: number; topFace?: number; topCol?: RGB; hidden?: readonly [number, number] } = {}) {
   const d = o.inset ?? 0
   const b = [l3(f, s0, t0, y0), l3(f, s1, t0, y0), l3(f, s1, t1, y0), l3(f, s0, t1, y0)]
   const t = [l3(f, s0 + d, t0 + d, y1), l3(f, s1 - d, t0 + d, y1), l3(f, s1 - d, t1 - d, y1), l3(f, s0 + d, t1 - d, y1)]
   const outs: V3[] = [h3(f.v, -1), h3(f.u), h3(f.v), h3(f.u, -1)]
   for (let i = 0; i < 4; i++) {
     const j = (i + 1) % 4
-    w.quadOut(b[i], b[j], t[j], t[i], outs[i])
+    // i 为 1、3 的是 s1、s0 两端
+    const cover = i & 1 && o.hidden ? o.hidden[i === 1 ? 1 : 0] : -Infinity
+    if (cover >= y1) continue
+    const y = Math.max(y0, cover)
+    w.quadOut([b[i][0], y, b[i][2]], [b[j][0], y, b[j][2]], t[j], t[i], outs[i])
   }
   if (o.top !== false) {
     const c = w.c
@@ -354,9 +363,10 @@ export function sweep(w: Writer, sts: Station[], prof: [number, number][], o: { 
 
 /**
  * 雉堞：沿各站偏移 off 的线立垛。垛长 len、垛口 gap、高 h，自偏移线向 −sign(off) 一侧厚 depth；
- * y 为垛脚相对地面的高度（垛脚、垛顶随坡度倾斜，与女墙顶贴合）。cap 为 'point' 时垛顶加四棱锥
+ * y 为垛脚相对地面的高度（垛脚、垛顶随坡度倾斜，与女墙顶贴合）。cap 为 'point' 时垛顶加四棱锥；
+ * worn 为年久失修、塌得只剩一截的垛占几成
  */
-export function crenels(w: Writer, sts: Station[], off: number, y: number, len: number, gap: number, h: number, depth: number, cap: 'flat' | 'point' = 'flat') {
+export function crenels(w: Writer, sts: Station[], off: number, y: number, len: number, gap: number, h: number, depth: number, cap: 'flat' | 'point' = 'flat', worn = 0) {
   const sg = off >= 0 ? -1 : 1
   for (let i = 0; i + 1 < sts.length; i++) {
     const A = sts[i]
@@ -377,20 +387,22 @@ export function crenels(w: Writer, sts: Station[], off: number, y: number, len: 
     for (let k = 0; k < n; k++) {
       const t0 = ((k + 0.5) * per - hl) / L
       const t1 = ((k + 0.5) * per + hl) / L
+      const lost = hash(a[0] + k * 1.7, a[1], 77)
+      const up = lost < worn ? h * (0.15 + (lost / worn) * 0.42) : h
       const q = (p: P, r: P, t: number, dy: number): V3 => [p[0] + (r[0] - p[0]) * t, A.g + (B.g - A.g) * t + y + dy, p[1] + (r[1] - p[1]) * t]
       const o0 = q(a, b, t0, 0)
       const o1 = q(a, b, t1, 0)
       const i0 = q(a2, b2, t0, 0)
       const i1 = q(a2, b2, t1, 0)
-      const O0 = q(a, b, t0, h)
-      const O1 = q(a, b, t1, h)
-      const I0 = q(a2, b2, t0, h)
-      const I1 = q(a2, b2, t1, h)
+      const O0 = q(a, b, t0, up)
+      const O1 = q(a, b, t1, up)
+      const I0 = q(a2, b2, t0, up)
+      const I1 = q(a2, b2, t1, up)
       w.quadOut(o0, o1, O1, O0, side)
       w.quadOut(i0, i1, I1, I0, [-side[0], 0, -side[2]])
       w.quadOut(o0, i0, I0, O0, [-along[0], 0, -along[2]])
       w.quadOut(o1, i1, I1, O1, along)
-      if (cap === 'flat') w.quadOut(O0, O1, I1, I0, UP)
+      if (cap === 'flat' || up < h) w.quadOut(O0, O1, I1, I0, UP)
       else {
         const apex: V3 = [(O0[0] + O1[0] + I0[0] + I1[0]) / 4, (O0[1] + O1[1]) / 2 + Math.min(depth, hl * 2) * 0.55, (O0[2] + O1[2] + I0[2] + I1[2]) / 4]
         w.triOut(O0, O1, apex, [side[0], Math.hypot(side[0], side[2]), side[2]])

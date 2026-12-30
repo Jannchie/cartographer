@@ -9,8 +9,9 @@ import type { Building, Settlement } from '../../settlement/types'
 import { MAT, WIN, block, cone, dome, flat, frameOf, gable, halfHip, hip, lathe, prism, rectOf, shade, sub, walls } from './mesh'
 import type { Facade } from './facade'
 import { groupOf } from './groups'
-import { finial, hashOf, type Site } from './kit'
+import { finial, hashOf, sagOf, type Site } from './kit'
 import type { Use } from './uses'
+import type { Remains } from './ruins'
 import { venue } from './venues'
 import { EARTH, GILT, ROOF, STONE, STONE_DARK, TIMBER, frac, hex, pick, type Ctx } from './shared'
 
@@ -82,31 +83,54 @@ const isKura = (c: Ctx, s: Site) => !c.kit.shed.adobe && !!c.kit.shed.kura && s.
 /** 棚屋的墙顶 */
 const shedEave = (c: Ctx, s: Site) => s.g1 + (isKura(c, s) ? 4.4 : (c.kit.shed.adobe ? 2.3 : 2.5) + s.t2 * 0.5)
 
+const KURA = { wall: hex('#e6e1d4'), pitch: 0.62 }
+
+/** 木板棚屋的木色与屋面 */
+function boardShed(c: Ctx, s: Site) {
+  const look = c.kit.shed
+  if (look.adobe) throw new Error('土坯棚屋没有木板')
+  const face = s.t2 > look.roof.split ? look.roof.hi : look.roof.lo
+  const col = face === MAT.tileEast ? pick(look.tile, s.tone) : pick(face === MAT.thatch ? ROOF.thatch : ROOF.shingle, s.tone)
+  return { wood: shade(TIMBER, 0.85 + s.t3 * 0.35), roof: { face, col, pitch: look.pitch } }
+}
+
+/** 棚屋塌了以后剩下的：土坯棚、土藏、木板棚各是原来的墙与屋面 */
+export function shedRemains(c: Ctx, s: Site): Remains {
+  const look = c.kit.shed
+  if (look.adobe) {
+    const earth = pick(EARTH, s.t3)
+    return { col: earth, face: MAT.adobe, th: 0.36, framed: false, roof: 'flat', heap: shade(earth, 0.8) }
+  }
+  if (isKura(c, s)) return { col: shade(KURA.wall, 0.92), face: MAT.plaster, th: 0.32, framed: false, roof: { face: MAT.tileEast, col: pick(look.tile, s.tone), pitch: KURA.pitch }, heap: shade(c.kit.core.col, 0.9) }
+  const { wood, roof } = boardShed(c, s)
+  return { col: shade(wood, 0.9), face: MAT.board, th: 0.1, framed: true, roof, heap: shade(wood, 0.7), boards: true }
+}
+
 /** 棚屋、仓房；很小的是墓碑（墓地里一块块的"棚"） */
 function shed(c: Ctx, s: Site) {
   const { w } = c
-  const { b, f, fac, g0, g1, base, tone, t2, t3, t4 } = s
+  const { b, f, fac, g0, g1, base, tone, t3, t4 } = s
   if (f.a < 1.3) return grave(c, s)
   const look = c.kit.shed
   if (look.adobe) return mudShed(c, s)
   // 土藏：白壁、瓦顶、厚墙的仓，下半常是海鼠壁
   const y = shedEave(c, s)
   if (isKura(c, s)) {
-    w.c = hex('#e6e1d4')
+    w.c = KURA.wall
     w.face = (t4 > 0.4 ? MAT.namako : MAT.plaster) | WIN
     walls(w, b.poly, base, y, { win: [], door: fac.door })
     w.gableFace = MAT.plaster
     w.gableWin = true
     w.roofTh = 0.3
     w.roofFace = MAT.tileEast
-    gable(w, f, y, 0.62, 0.45, pick(look.tile, tone), hex('#e6e1d4'), 'curved')
+    gable(w, f, y, KURA.pitch, 0.45, pick(look.tile, tone), KURA.wall, 'curved', 0.6, false, sagOf(s))
     w.gableWin = false
     return
   }
-  const wood = shade(TIMBER, 0.85 + t3 * 0.35)
-  w.roofFace = t2 > look.roof.split ? look.roof.hi : look.roof.lo
-  const thatch = w.roofFace === MAT.thatch
-  const roof = w.roofFace === MAT.tileEast ? pick(look.tile, tone) : thatch ? pick(ROOF.thatch, tone) : pick(ROOF.shingle, tone)
+  const { wood, roof: skin } = boardShed(c, s)
+  const roof = skin.col
+  w.roofFace = skin.face
+  const thatch = skin.face === MAT.thatch
   w.roofTh = thatch ? 0.32 : 0.1
   w.gableFace = MAT.board
   const flatSite = g1 - g0 < 0.8
@@ -122,7 +146,7 @@ function shed(c: Ctx, s: Site) {
     w.face = MAT.straw
     block(w, rectOf(sub(f, f.a * 0.3, -f.b * 0.4, f.a * 0.5, f.b * 0.4)), base, g1 + 0.9 + t3 * 0.5)
     w.face = 0
-    gable(w, f, y, look.pitch, 0.4, roof, wood)
+    gable(w, f, y, look.pitch, 0.4, roof, wood, 'straight', 0.6, false, sagOf(s))
     return
   }
   if (t4 < 0.34 && flatSite && f.b > 1.2 && f.a < 4.5) {
@@ -146,7 +170,7 @@ function shed(c: Ctx, s: Site) {
   w.face = 0
   if (thatch && f.b > 1.7 && t4 > 0.62) halfHip(w, f, y, look.pitch, 0.4, roof, wood, 0.45)
   else if (thatch && t4 > 0.5) hip(w, f, y, look.pitch, 0.4, roof)
-  else gable(w, f, y, look.pitch, 0.28, roof, wood)
+  else gable(w, f, y, look.pitch, 0.28, roof, wood, 'straight', 0.6, false, sagOf(s))
 }
 
 /** 土坯的棚屋：平顶、筒拱或一座小穹顶 */

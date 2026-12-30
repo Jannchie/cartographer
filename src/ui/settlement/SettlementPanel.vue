@@ -279,6 +279,17 @@ const zoningLegend = computed(() =>
       <Swatches :items="swatches" :model-value="tv.ground" @update:model-value="(g) => S.setTown3d({ ground: g })" />
       <Legend :items="townToggles" @toggle="(i) => S.setTown3d({ [townToggles[i].key]: !townToggles[i].on })" />
       <Scale
+        label="风化"
+        title="建得越早的房屋越旧"
+        :min="0"
+        :max="100"
+        :step="1"
+        :reset="50"
+        :fmt="(x) => `${x}%`"
+        :model-value="Math.round(tv.wear * 100)"
+        @update:model-value="(x) => S.setTown3d({ wear: x / 100 })"
+      />
+      <Scale
         v-if="optics"
         label="移轴景深"
         :min="0"
